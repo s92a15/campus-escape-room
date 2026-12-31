@@ -1,0 +1,135 @@
+begin;
+
+do $$
+declare
+  v_host uuid := gen_random_uuid();
+  v_room text := 'solo_' || v_host;
+  v_team_room text := 'team_' || v_host;
+  v_random_room text := 'random_' || v_host;
+  v_first jsonb;
+  v_second jsonb;
+  v_token text;
+  v_team text;
+  v_state jsonb;
+  v_board jsonb;
+  v_frozen bigint;
+  v_blueprint jsonb := '{
+    "title":"Clock", "outroTimeoutContent":"Time up", "scoringConfig":{"completionBonus":50},
+    "stages":[{"id":"gate","orderIndex":0,"title":"Gate","arrivalMode":"SELF_CONFIRM",
+      "badgeConfig":{"label":"Gate","iconName":"Star","color":"green"},
+      "acceptedAnswers":["yes"],"baseScore":100,"firstBloodBonus":20,
+      "routeHints":[{"id":"route","penaltyPoints":7}],
+      "puzzleHints":[{"id":"hint","penaltyPoints":13}]}]
+  }';
+begin
+  insert into auth.users (id, email) values (v_host, v_host || '@example.invalid');
+  perform set_config('request.jwt.claim.sub', v_host::text, true);
+  insert into public.room_sessions (id, room_code, host_id, play_mode, blueprint_snapshot, time_limit_sec)
+    values (v_room, v_room, v_host, 'SOLO', v_blueprint, 60);
+  update public.room_sessions set require_class_seat = true where id = v_room;
+  begin
+    perform public.rpc_join_room(v_room, 'A', E'　\t ');
+    raise exception 'accepted blank class and seat';
+  exception when raise_exception then
+    if sqlerrm not like '%班級座號%' then raise; end if;
+  end;
+  begin
+    perform public.rpc_join_room(v_room, repeat('名', 21), '602-15');
+    raise exception 'accepted long nickname';
+  exception when raise_exception then
+    if sqlerrm not like '%暱稱%' then raise; end if;
+  end;
+  v_first := public.rpc_join_room(v_room, ' A ', ' 602-15 ');
+  if not exists (select from public.players where room_id = v_room and display_name = 'A' and student_meta = '602-15') then
+    raise exception 'join fields not trimmed';
+  end if;
+  update public.room_sessions set require_class_seat = false where id = v_room;
+  v_second := public.rpc_join_room(v_room, 'B');
+  v_token := v_first->>'sessionToken';
+  perform public.rpc_host_room_clock(v_room, 'PLAYING');
+  perform public.rpc_select_stage(v_room, v_token, 'gate');
+  perform public.rpc_verify_arrival(v_room, v_token, 'gate');
+  update public.room_sessions set started_at = clock_timestamp() - interval '120 seconds' where id = v_room;
+  if (public.rpc_verify_arrival(v_room, v_token, 'gate')->>'ok')::boolean is distinct from false
+    or (public.rpc_unlock_hint(v_room, v_token, 'gate', 'hint')->>'ok')::boolean is distinct from false
+    or (public.rpc_unlock_hint(v_room, v_token, 'gate', 'route', 'route')->>'ok')::boolean is distinct from false
+    or (public.rpc_submit_answer(v_room, v_token, 'gate', '["yes"]')->>'correct')::boolean is distinct from false
+    or exists (select from public.stage_progress where room_id = v_room and (status <> 'SOLVING' or wrong_attempts <> 0
+      or unlocked_hint_ids <> '[]' or unlocked_route_hint_ids <> '[]')) then raise exception 'expired mutation'; end if;
+  perform public.rpc_host_room_clock(v_room, null, 30);
+  perform public.rpc_unlock_hint(v_room, v_token, 'gate', 'route', 'route');
+  perform public.rpc_unlock_hint(v_room, v_token, 'gate', 'hint');
+  perform public.rpc_unlock_hint(v_room, v_token, 'gate', 'hint');
+  perform public.rpc_submit_answer(v_room, v_token, 'gate', '["yes"]');
+  perform public.rpc_verify_arrival(v_room, v_second->>'sessionToken', 'gate');
+  perform public.rpc_submit_answer(v_room, v_second->>'sessionToken', 'gate', '["yes"]');
+  perform public.rpc_host_adjust_score(v_room, v_first->>'playerId', 15);
+  v_state := public.rpc_get_player_state(v_room, v_token);
+  v_board := public.rpc_host_leaderboard(v_room);
+  if v_state->>'totalScore' is distinct from '165' or v_board#>>'{0,totalScore}' is distinct from '165'
+    or v_board#>>'{1,totalScore}' is distinct from '150' or v_board#>>'{0,totalHintsUnlocked}' is distinct from '2'
+    or v_board is distinct from v_state->'leaderboard'
+    or v_board is distinct from public.rpc_get_projector_state(v_room)->'leaderboard' then raise exception 'inconsistent scores: %', v_board; end if;
+  if (select count(*) from public.stage_progress where room_id = v_room and is_first_blood) <> 1
+    or (select participant_id from public.stage_first_clears where room_id = v_room and stage_id = 'gate') is distinct from v_first->>'playerId'
+    then raise exception 'incorrect first clear'; end if;
+  begin
+    insert into public.stage_first_clears values (v_room, 'gate', v_second->>'playerId');
+    raise exception 'duplicate winner accepted';
+  exception when unique_violation then null;
+  end;
+  v_frozen := (v_board#>>'{0,effectiveElapsedMs}')::bigint;
+  perform public.rpc_host_room_clock(v_room, 'PAUSED');
+  update public.room_sessions set paused_at = paused_at - interval '20 seconds' where id = v_room;
+  perform public.rpc_host_room_clock(v_room, 'PLAYING');
+  perform public.rpc_host_override_progress(v_room, v_first->>'playerId', 'gate', 'clear');
+  if v_frozen is null or v_frozen < 120000 or v_board is distinct from public.rpc_host_leaderboard(v_room)
+    then raise exception 'completion changed after pause'; end if;
+
+  v_blueprint := jsonb_set(v_blueprint, '{stages}', (v_blueprint->'stages') || '[
+    {"id":"second","orderIndex":1,"arrivalMode":"SELF_CONFIRM"},
+    {"id":"final","orderIndex":2,"isFinalStage":true,"arrivalMode":"SELF_CONFIRM"}]'::jsonb);
+  insert into public.room_sessions (id, room_code, host_id, play_mode, team_rule, allow_split_team, blueprint_snapshot)
+    values (v_team_room, v_team_room, v_host, 'TEAM', 'PLAYER_CREATE', false, v_blueprint),
+      (v_random_room, v_random_room, v_host, 'TEAM', 'HOST_RANDOM', false, v_blueprint || '{"orderMode":"SEQUENTIAL"}');
+  v_first := public.rpc_join_room(v_team_room, 'A', '', null, 'Group');
+  v_token := v_first->>'sessionToken';
+  v_state := public.rpc_get_player_state(v_team_room, v_token);
+  v_team := v_state->>'participantId';
+  v_second := public.rpc_join_room(v_team_room, 'B', '', v_team);
+  if v_state#>>'{stages,0,isRecommendedStart}' is distinct from 'true' or v_state#>>'{stages,2,status}' is distinct from 'LOCKED'
+    then raise exception 'incorrect team map'; end if;
+  perform public.rpc_host_room_clock(v_team_room, 'PLAYING');
+  perform public.rpc_select_stage(v_team_room, v_token, 'gate');
+  begin
+    perform public.rpc_select_stage(v_team_room, v_second->>'sessionToken', 'second');
+    raise exception 'split selection accepted';
+  exception when raise_exception then
+    if position('分頭' in sqlerrm) = 0 then raise; end if;
+  end;
+  if (public.rpc_verify_arrival(v_team_room, v_second->>'sessionToken', 'second')->>'ok')::boolean is distinct from false
+    then raise exception 'split arrival accepted'; end if;
+  perform public.rpc_verify_arrival(v_team_room, v_token, 'gate');
+  perform public.rpc_submit_answer(v_team_room, v_token, 'gate', '["no"]');
+  perform public.rpc_submit_answer(v_team_room, v_second->>'sessionToken', 'gate', '["no"]');
+  if (select wrong_attempts from public.stage_progress where room_id = v_team_room and stage_id = 'gate') is distinct from 2
+    then raise exception 'lost team attempts'; end if;
+  perform public.rpc_host_override_progress(v_team_room, v_team, 'gate', 'clear');
+  perform public.rpc_host_override_progress(v_team_room, v_team, 'second', 'clear');
+  perform public.rpc_host_adjust_score(v_team_room, v_team, -10);
+  v_state := public.rpc_get_player_state(v_team_room, v_token);
+  if v_state#>>'{stages,2,status}' is distinct from 'AVAILABLE' or v_state->>'totalScore' is distinct from '190'
+    then raise exception 'team score or final unlock failed'; end if;
+
+  v_token := public.rpc_join_room(v_random_room, 'Random')->>'sessionToken';
+  if exists (select from public.teams where room_id = v_random_room) then raise exception 'unexpected random team'; end if;
+  perform public.rpc_host_randomize_teams(v_random_room, 2);
+  perform public.rpc_host_room_clock(v_random_room, 'PLAYING');
+  v_state := public.rpc_get_player_state(v_random_room, v_token);
+  if v_state#>>'{stages,1,status}' is distinct from 'LOCKED' or v_state#>>'{stages,0,isRecommendedStart}' is distinct from 'true'
+    or (public.rpc_verify_arrival(v_random_room, v_token, 'second')->>'ok')::boolean is distinct from false
+    then raise exception 'sequential gate bypass'; end if;
+end;
+$$;
+
+rollback;

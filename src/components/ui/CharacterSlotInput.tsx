@@ -7,6 +7,7 @@ interface CharacterSlotInputProps {
   slotCount: number;
   mode?: AnswerInputMode;
   allowOverflow?: boolean;
+  preserveOverflow?: boolean;
   label?: string;
   placeholder?: string;
   disabled?: boolean;
@@ -26,6 +27,7 @@ export function CharacterSlotInput({
   slotCount,
   mode = 'BOXED',
   allowOverflow = false,
+  preserveOverflow = false,
   label,
   placeholder = '輸入通關答案',
   disabled = false,
@@ -76,7 +78,7 @@ export function CharacterSlotInput({
       return;
     }
     const clean = next.replace(/\s+/g, '');
-    if (!allowOverflow) {
+    if (!allowOverflow && !preserveOverflow) {
       onChange(Array.from(clean).slice(0, slotCount).join(''));
     } else {
       onChange(clean);
@@ -112,7 +114,7 @@ export function CharacterSlotInput({
             setIsComposing(false);
             const raw = uppercase ? e.currentTarget.value.toUpperCase() : e.currentTarget.value;
             const clean = raw.replace(/\s+/g, '');
-            onChange(allowOverflow ? clean : Array.from(clean).slice(0, slotCount).join(''));
+            onChange(allowOverflow || preserveOverflow ? clean : Array.from(clean).slice(0, slotCount).join(''));
           }}
           onChange={(e) => handleChange(e.target.value)}
           onKeyDown={(e) => {

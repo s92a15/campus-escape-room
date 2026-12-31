@@ -4,11 +4,16 @@
 
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { invalidResponse, parseSuggestions } from './contract.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
+
+function failure(status: number, error: string, message: string) {
+  return Response.json({ error, message }, { status, headers: corsHeaders });
+}
 
 interface LlmRequest {
   systemPrompt: string;
@@ -34,9 +39,9 @@ const geminiAdapter: LlmProviderAdapter = {
         generationConfig: { temperature: 0.7, responseMimeType: 'application/json' },
       }),
     });
-    if (!res.ok) throw new Error(`Gemini API HTTP ${res.status}`);
-    const data = await res.json();
-    return data.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
+    if (!res.ok) throw new Error(`Gemini 請求失敗（HTTP ${res.status}）。`);
+    const data = await res.json().catch(() => null);
+    return data?.candidates?.[0]?.content?.parts?.[0]?.text;
   },
 };
 
@@ -59,9 +64,9 @@ const openAiCompatibleAdapter: LlmProviderAdapter = {
         ],
       }),
     });
-    if (!res.ok) throw new Error(`OpenAI-compatible API HTTP ${res.status}`);
-    const data = await res.json();
-    return data.choices?.[0]?.message?.content ?? '{}';
+    if (!res.ok) throw new Error(`OpenAI 相容服務請求失敗（HTTP ${res.status}）。`);
+    const data = await res.json().catch(() => null);
+    return data?.choices?.[0]?.message?.content;
   },
 };
 
@@ -78,38 +83,34 @@ serve(async (req) => {
 
     const { data: userData, error: authErr } = await supabase.auth.getUser();
     if (authErr || !userData.user) {
-      return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      return failure(401, 'UNAUTHORIZED', '請先登入主持人帳號。');
     }
 
     const body = await req.json();
-    const { action, systemPrompt, userPrompt, useReviewModel } = body;
+    const { action, field, systemPrompt, userPrompt, useReviewModel } = body;
 
     const admin = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     );
 
-    const { data: profile } = await admin
+    const { data: profile, error: profileError } = await admin
       .from('host_profiles')
       .select('is_approved, daily_ai_quota')
       .eq('id', userData.user.id)
       .single();
+    if (profileError) throw new Error('無法確認主持人權限。');
 
     if (!profile?.is_approved) {
-      return new Response(JSON.stringify({ error: 'Host account not approved' }), {
-        status: 403,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      return failure(403, 'NOT_APPROVED', '主持人帳號尚未核准。');
     }
 
-    const { data: settings } = await admin
+    const { data: settings, error: settingsError } = await admin
       .from('host_ai_settings')
       .select('*')
       .eq('host_id', userData.user.id)
       .maybeSingle();
+    if (settingsError) throw new Error('無法讀取 AI 設定。');
 
     const useByok = Boolean(settings?.use_byok && settings?.api_key_encrypted);
     let provider: 'gemini' | 'openai_compatible' = 'gemini';
@@ -125,18 +126,16 @@ serve(async (req) => {
     } else {
       const startOfDay = new Date();
       startOfDay.setUTCHours(0, 0, 0, 0);
-      const { count } = await admin
+      const { count, error: quotaError } = await admin
         .from('ai_usage_logs')
         .select('id', { count: 'exact', head: true })
         .eq('host_id', userData.user.id)
         .eq('source', 'platform')
         .gte('created_at', startOfDay.toISOString());
+      if (quotaError || count === null) throw new Error('無法確認 AI 使用配額。');
 
-      if ((count ?? 0) >= (profile.daily_ai_quota ?? 120)) {
-        return new Response(
-          JSON.stringify({ error: 'QUOTA_EXCEEDED', message: '今日平台 AI 配額已達上限，請切換為 BYOK 或複製提示詞使用。' }),
-          { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
+      if (count >= (profile.daily_ai_quota ?? 120)) {
+        return failure(429, 'QUOTA_EXCEEDED', '今日平台 AI 配額已達上限，請切換為 BYOK 或複製提示詞使用。');
       }
 
       provider = (Deno.env.get('PLATFORM_AI_PROVIDER') as 'gemini' | 'openai_compatible') || 'gemini';
@@ -148,30 +147,35 @@ serve(async (req) => {
     }
 
     if (!apiKey) {
-      return new Response(
-        JSON.stringify({ error: 'NO_API_KEY', message: '尚未設定平台或個人 AI API Key，請使用複製提示詞模式。' }),
-        { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+      return failure(503, 'NO_API_KEY', '尚未設定平台或個人 AI API Key，請使用複製提示詞模式。');
     }
 
     const adapter = provider === 'openai_compatible' ? openAiCompatibleAdapter : geminiAdapter;
-    const rawText = await adapter.generate({ systemPrompt, userPrompt, model, apiKey, apiBaseUrl });
+    const content = await adapter.generate({ systemPrompt, userPrompt, model, apiKey, apiBaseUrl });
+    const rawText = typeof content === 'string' ? content : '';
 
-    await admin.from('ai_usage_logs').insert({
+    const { error: logError } = await admin.from('ai_usage_logs').insert({
       host_id: userData.user.id,
       source: useByok ? 'byok' : 'platform',
       provider,
       action_type: String(action || 'field_assist'),
       token_estimate: Math.ceil((String(userPrompt).length + rawText.length) / 3),
     });
+    if (logError) throw new Error('AI 已執行，但使用紀錄寫入失敗。');
 
-    return new Response(rawText, {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(rawText);
+    } catch {
+      return failure(502, 'INVALID_AI_RESPONSE', invalidResponse);
+    }
+    const result = parseSuggestions(decoded, field);
+    if (!result) return failure(502, 'INVALID_AI_RESPONSE', invalidResponse);
+    return Response.json({
+      ...result, providerLabel: provider === 'openai_compatible' ? 'OpenAI 相容服務' : 'Gemini',
+      fallbackPrompt: userPrompt, isFallbackCopyOnly: false,
+    }, { headers: corsHeaders });
   } catch (err) {
-    return new Response(JSON.stringify({ error: err instanceof Error ? err.message : 'Unknown error' }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return failure(500, 'AI_ERROR', err instanceof Error && !(err instanceof TypeError) ? err.message : 'AI 服務暫時無法使用，請稍後再試。');
   }
 });

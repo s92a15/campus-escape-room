@@ -170,6 +170,7 @@ export interface Team {
 }
 
 export interface Player {
+  scoreAdjustment?: number;
   id: string;
   roomId: string;
   teamId: string | null;
@@ -183,6 +184,7 @@ export interface Player {
 }
 
 export interface StageProgress {
+  clearedElapsedMs?: number;
   id: string;
   roomId: string;
   participantId: string;
@@ -296,6 +298,7 @@ export interface PlayerSafeStageView {
 }
 
 export interface PlayerSessionState {
+  serverNowMs?: number;
   room: {
     id: string;
     roomCode: string;
@@ -459,7 +462,7 @@ export interface BackendAdapter {
   // Blueprints
   listBlueprints(): Promise<GameBlueprint[]>;
   getBlueprint(id: string): Promise<GameBlueprint | null>;
-  saveBlueprint(bp: GameBlueprint): Promise<GameBlueprint>;
+  saveBlueprint(bp: GameBlueprint, mode?: 'insert' | 'update'): Promise<GameBlueprint>;
   duplicateBlueprint(id: string): Promise<GameBlueprint>;
   deleteBlueprint(id: string): Promise<void>;
   // Rooms (host)
@@ -495,7 +498,7 @@ export interface BackendAdapter {
   } | null>;
   joinRoom(params: JoinRoomParams): Promise<{ roomId: string; playerId: string; sessionToken: string }>;
   recoverSession(roomCode: string, recoveryCode: string): Promise<{ roomId: string; playerId: string; sessionToken: string }>;
-  getPlayerState(roomId: string, sessionToken: string): Promise<PlayerSessionState | null>;
+  getPlayerState(roomId: string, sessionToken: string, signal?: AbortSignal): Promise<PlayerSessionState | null>;
   selectStage(roomId: string, sessionToken: string, stageId: string): Promise<void>;
   verifyArrival(
     roomId: string,
@@ -523,5 +526,5 @@ export interface BackendAdapter {
   planStageProps(blueprint: GameBlueprint, stage: StageBlueprint): Promise<PropAsset[]>;
   runBlueprintQa(blueprint: GameBlueprint): Promise<AiQaReport>;
   // Realtime subscription
-  subscribeRoom(roomId: string, onChange: () => void): () => void;
+  subscribeRoom(roomId: string, onChange: () => void, audience?: 'host' | 'player', onDisconnect?: () => void): () => void;
 }

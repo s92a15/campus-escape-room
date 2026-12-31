@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   AiFieldAssistRequest,
   AiFieldAssistResult,
@@ -22,8 +22,18 @@ import type {
   SubmitAnswerResult,
   Team,
 } from '../types/domain';
-import { buildLeaderboard, generateCode, generateId } from '../lib/gameLogic';
+import { generateCode, generateId, presetTeamNames, recommendedStart } from '../lib/gameLogic';
+import { answerResult, parseLeaderboard, parsePlayerState, playerSession, stageActionResult } from '../lib/contracts';
+import { aiFailure, invalidResponse, parseSuggestions } from '../../supabase/functions/ai-copilot/contract';
 import { localAdapter } from './localAdapter';
+import { prepareNewBlueprint } from './importBlueprint';
+import * as z from 'zod/v4/mini';
+
+const savedVersion = z.object({ ownerId: z.string(), createdAt: z.string(), updatedAt: z.string() });
+
+function checkError({ error }: { error: unknown }) {
+  if (error) throw error;
+}
 
 export function createSupabaseAdapter(url: string, anonKey: string): BackendAdapter {
   const supabase: SupabaseClient = createClient(url, anonKey);
@@ -32,7 +42,8 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
     mode: 'supabase',
 
     async getHostAccount(): Promise<HostAccount | null> {
-      const { data } = await supabase.auth.getUser();
+      const { data, error } = await supabase.auth.getUser();
+      if (error && error.name !== 'AuthSessionMissingError') throw error;
       if (!data.user) return null;
       const { data: profile, error: profileErr } = await supabase
         .from('host_profiles')
@@ -86,7 +97,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
     },
 
     async signOutHost(): Promise<void> {
-      await supabase.auth.signOut();
+      checkError(await supabase.auth.signOut());
     },
 
     async listBlueprints(): Promise<GameBlueprint[]> {
@@ -104,18 +115,14 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         .select('*, stages:stage_blueprints(*), props:prop_assets(*)')
         .eq('id', id)
         .maybeSingle();
-      if (error || !data) return null;
+      if (error) throw error;
+      if (!data) return null;
       return mapBlueprintRow(data);
     },
 
-    async saveBlueprint(bp: GameBlueprint): Promise<GameBlueprint> {
-      const { data: authData } = await supabase.auth.getUser();
-      const ownerId = authData.user?.id ?? bp.ownerId;
-      const now = new Date().toISOString();
-
-      const { error: bpErr } = await supabase.from('game_blueprints').upsert({
+    async saveBlueprint(bp, mode = 'update') {
+      const header = {
         id: bp.id,
-        owner_id: ownerId,
         title: bp.title,
         description: bp.description,
         target_audience: bp.targetAudience,
@@ -131,11 +138,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         time_limit_sec: bp.timeLimitSec,
         scoring_config: bp.scoringConfig,
         anti_cheat_config: bp.antiCheatConfig,
-        updated_at: now,
-      });
-      if (bpErr) throw bpErr;
-
-      // Sync stage_blueprints
+      };
       const stageRows = bp.stages.map((s, idx) => ({
         id: s.id,
         blueprint_id: bp.id,
@@ -165,16 +168,6 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         explanation: s.explanation,
         story_fragment: s.storyFragment,
       }));
-      if (stageRows.length > 0) {
-        const { error: stErr } = await supabase.from('stage_blueprints').upsert(stageRows);
-        if (stErr) throw stErr;
-        const keepIds = `(${stageRows.map((r) => r.id).join(',')})`;
-        await supabase.from('stage_blueprints').delete().eq('blueprint_id', bp.id).not('id', 'in', keepIds);
-      } else {
-        await supabase.from('stage_blueprints').delete().eq('blueprint_id', bp.id);
-      }
-
-      // Sync prop_assets
       const propRows = bp.props.map((p) => ({
         id: p.id,
         blueprint_id: bp.id,
@@ -193,33 +186,25 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         file_url: p.fileUrl ?? null,
         print_note: p.printNote,
       }));
-      if (propRows.length > 0) {
-        const { error: pErr } = await supabase.from('prop_assets').upsert(propRows);
-        if (pErr) throw pErr;
-        const keepPropIds = `(${propRows.map((r) => r.id).join(',')})`;
-        await supabase.from('prop_assets').delete().eq('blueprint_id', bp.id).not('id', 'in', keepPropIds);
-      } else {
-        await supabase.from('prop_assets').delete().eq('blueprint_id', bp.id);
-      }
-
-      return { ...bp, ownerId, updatedAt: now };
+      const { data, error } = await supabase.rpc('rpc_save_blueprint', {
+        p_blueprint: header,
+        p_stages: stageRows,
+        p_props: propRows,
+        p_expected_updated_at: mode === 'insert' ? null : bp.updatedAt,
+      });
+      if (error) throw error;
+      return { ...bp, ...savedVersion.parse(data), stages: bp.stages.map((stage, orderIndex) => ({ ...stage, orderIndex })) };
     },
 
     async duplicateBlueprint(id: string): Promise<GameBlueprint> {
       const orig = await this.getBlueprint(id);
       if (!orig) throw new Error('找不到劇本');
-      const newId = generateId('bp');
-      return this.saveBlueprint({
-        ...orig,
-        id: newId,
-        title: `${orig.title}（副本）`,
-        stages: orig.stages.map((s) => ({ ...s, id: generateId('st'), blueprintId: newId })),
-        props: orig.props.map((p) => ({ ...p, id: generateId('prop'), blueprintId: newId })),
-      });
+      const copy = prepareNewBlueprint(orig, orig.ownerId);
+      return this.saveBlueprint({ ...copy, title: `${orig.title}（副本）` }, 'insert');
     },
 
     async deleteBlueprint(id: string): Promise<void> {
-      await supabase.from('game_blueprints').delete().eq('id', id);
+      checkError(await supabase.from('game_blueprints').delete().eq('id', id).select('id').single());
     },
 
     async listRooms(): Promise<RoomSession[]> {
@@ -232,9 +217,12 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
     },
 
     async createRoom(params: CreateRoomParams): Promise<RoomSession> {
+      const names = presetTeamNames(params);
       const bp = await this.getBlueprint(params.blueprintId);
       if (!bp) throw new Error('找不到劇本');
-      const { data: authData } = await supabase.auth.getUser();
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!authData.user) throw new Error('請先登入主持人帳號。');
       const id = generateId('room');
       const code = generateCode(6);
       const { data, error } = await supabase
@@ -244,7 +232,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
           room_code: code,
           blueprint_id: bp.id,
           blueprint_snapshot: bp,
-          host_id: authData.user?.id,
+          host_id: authData.user.id,
           play_mode: params.playMode,
           team_rule: params.teamRule,
           allow_split_team: params.allowSplitTeam,
@@ -257,109 +245,82 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         .single();
       if (error) throw error;
 
-      if (params.playMode === 'TEAM' && params.presetTeamNames && params.presetTeamNames.length > 0) {
-        const normalStages = bp.stages.filter((s) => !s.isFinalStage);
-        const rows = params.presetTeamNames
-          .map((name) => name.trim())
-          .filter(Boolean)
-          .map((name, idx) => ({
-            id: generateId('tm'),
-            room_id: id,
-            name,
-            recommended_start_stage_id: normalStages.length > 0 ? normalStages[idx % normalStages.length].id : null,
-            score_adjustment: 0,
-          }));
-        if (rows.length > 0) {
-          await supabase.from('teams').insert(rows);
-        }
+      if (names.length) {
+        const rows = names.map((name, index) => ({
+          id: generateId('tm'),
+          room_id: id,
+          name,
+          recommended_start_stage_id: recommendedStart(bp, index),
+          score_adjustment: 0,
+        }));
+        checkError(await supabase.from('teams').insert(rows));
       }
 
       return mapRoomRow(data);
     },
 
     async getHostConsoleState(roomId: string): Promise<HostConsoleState> {
-      const [roomRes, teamsRes, playersRes, progRes, brRes, logRes] = await Promise.all([
+      const [roomRes, teamsRes, playersRes, progRes, brRes, logRes, boardRes] = await Promise.all([
         supabase.from('room_sessions').select('*').eq('id', roomId).single(),
         supabase.from('teams').select('*').eq('room_id', roomId).order('created_at', { ascending: true }),
         supabase.from('players').select('*').eq('room_id', roomId),
         supabase.from('stage_progress').select('*').eq('room_id', roomId),
         supabase.from('broadcasts').select('*').eq('room_id', roomId).order('created_at', { ascending: false }),
         supabase.from('event_logs').select('*').eq('room_id', roomId).order('created_at', { ascending: false }).limit(60),
+        supabase.rpc('rpc_host_leaderboard', { p_room_id: roomId }),
       ]);
+      [roomRes, teamsRes, playersRes, progRes, brRes, logRes, boardRes].forEach(checkError);
       const room = mapRoomRow(roomRes.data);
       const teams = (teamsRes.data ?? []).map(mapTeamRow);
       const players = (playersRes.data ?? []).map(mapPlayerRow);
       const progress = (progRes.data ?? []).map(mapProgressRow);
       const broadcasts = (brRes.data ?? []).map(mapBroadcastRow);
       const eventLogs = (logRes.data ?? []).map(mapEventLogRow);
-      const leaderboard = buildLeaderboard({ room, teams, players, progress });
+      const leaderboard = parseLeaderboard(boardRes.data);
       return { room, teams, players, progress, broadcasts, eventLogs, leaderboard };
     },
 
     async updateRoomStatus(roomId: string, status: RoomStatus): Promise<void> {
-      const { data: current } = await supabase
-        .from('room_sessions')
-        .select('started_at, paused_at, total_paused_ms')
-        .eq('id', roomId)
-        .single();
-      const now = Date.now();
-      const patch: Record<string, unknown> = { status };
-      if (status === 'PLAYING') {
-        if (!current?.started_at) patch.started_at = new Date(now).toISOString();
-        if (current?.paused_at) {
-          patch.total_paused_ms = Number(current.total_paused_ms ?? 0) + Math.max(0, now - new Date(String(current.paused_at)).getTime());
-          patch.paused_at = null;
-        }
-      } else if (status === 'PAUSED' && !current?.paused_at) {
-        patch.paused_at = new Date(now).toISOString();
-      } else if (status === 'ENDED') {
-        if (current?.paused_at) {
-          patch.total_paused_ms = Number(current.total_paused_ms ?? 0) + Math.max(0, now - new Date(String(current.paused_at)).getTime());
-          patch.paused_at = null;
-        }
-        patch.ended_at = new Date(now).toISOString();
-      }
-      await supabase.from('room_sessions').update(patch).eq('id', roomId);
+      checkError(await supabase.rpc('rpc_host_room_clock', { p_room_id: roomId, p_status: status }));
     },
 
     async extendRoomTime(roomId: string, addSeconds: number): Promise<void> {
-      const { data } = await supabase.from('room_sessions').select('time_limit_sec').eq('id', roomId).single();
-      await supabase.from('room_sessions').update({ time_limit_sec: (data?.time_limit_sec ?? 3600) + addSeconds }).eq('id', roomId);
+      checkError(await supabase.rpc('rpc_host_room_clock', { p_room_id: roomId, p_add_seconds: addSeconds }));
     },
 
     async randomizeTeams(roomId: string, teamCount: number): Promise<void> {
-      await supabase.rpc('rpc_host_randomize_teams', { p_room_id: roomId, p_team_count: teamCount });
+      checkError(await supabase.rpc('rpc_host_randomize_teams', { p_room_id: roomId, p_team_count: teamCount }));
     },
 
     async sendBroadcast(roomId: string, content: string): Promise<void> {
-      await supabase.from('broadcasts').insert({ id: generateId('br'), room_id: roomId, content });
+      checkError(await supabase.from('broadcasts').insert({ id: generateId('br'), room_id: roomId, content }));
     },
 
     async overrideForceArrive(roomId: string, participantId: string, stageId: string): Promise<void> {
-      await supabase.rpc('rpc_host_override_progress', {
+      checkError(await supabase.rpc('rpc_host_override_progress', {
         p_room_id: roomId,
         p_participant_id: participantId,
         p_stage_id: stageId,
         p_action: 'arrive',
-      });
+      }));
     },
 
     async overrideForceClear(roomId: string, participantId: string, stageId: string): Promise<void> {
-      await supabase.rpc('rpc_host_override_progress', {
+      checkError(await supabase.rpc('rpc_host_override_progress', {
         p_room_id: roomId,
         p_participant_id: participantId,
         p_stage_id: stageId,
         p_action: 'clear',
-      });
+      }));
     },
 
     async adjustParticipantScore(roomId: string, participantId: string, delta: number, note?: string): Promise<void> {
-      await supabase.rpc('rpc_host_adjust_score', {
+      checkError(await supabase.rpc('rpc_host_adjust_score', {
         p_room_id: roomId,
         p_participant_id: participantId,
         p_delta: delta,
         p_note: note ?? '',
-      });
+      }));
     },
 
     async generateRecoveryCode(roomId: string, playerId: string): Promise<string> {
@@ -368,11 +329,16 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         p_player_id: playerId,
       });
       if (error) throw error;
-      return String(data);
+      if (typeof data !== 'string' || data.length !== 6) throw new Error('重連碼格式無效。');
+      const stored = await supabase.from('players').select('recovery_code')
+        .eq('room_id', roomId).eq('id', playerId).eq('is_kicked', false).single();
+      checkError(stored);
+      if (stored.data?.recovery_code !== data) throw new Error('重連碼未生效，請重新產生。');
+      return data;
     },
 
     async kickPlayer(roomId: string, playerId: string): Promise<void> {
-      await supabase.from('players').update({ is_kicked: true }).eq('room_id', roomId).eq('id', playerId);
+      checkError(await supabase.from('players').update({ is_kicked: true }).eq('room_id', roomId).eq('id', playerId).select('id').single());
     },
 
     async uploadMediaFile(file: File, folder: string): Promise<string> {
@@ -384,21 +350,16 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
     },
 
     async getProjectorState(roomCode: string): Promise<HostConsoleState | null> {
-      const { data } = await supabase.rpc('rpc_get_projector_state', { p_room_code: roomCode });
+      const { data, error } = await supabase.rpc('rpc_get_projector_state', { p_room_code: roomCode });
+      if (error) throw error;
       if (!data) return null;
-      const raw = data as HostConsoleState;
-      const leaderboard = buildLeaderboard({
-        room: raw.room,
-        teams: raw.teams ?? [],
-        players: raw.players ?? [],
-        progress: raw.progress ?? [],
-      });
-      return { ...raw, leaderboard };
+      return { ...data, leaderboard: parseLeaderboard(data.leaderboard) };
     },
 
     async peekRoomInfo(roomCode: string) {
       const { data, error } = await supabase.rpc('rpc_peek_room_info', { p_room_code: roomCode });
-      if (error || !data) return null;
+      if (error) throw error;
+      if (!data) return null;
       return data;
     },
 
@@ -411,7 +372,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         p_new_team_name: params.newTeamName ?? null,
       });
       if (error) throw error;
-      return data;
+      return playerSession.parse(data);
     },
 
     async recoverSession(roomCode: string, recoveryCode: string) {
@@ -420,20 +381,23 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         p_recovery_code: recoveryCode,
       });
       if (error) throw error;
-      return data;
+      return playerSession.parse(data);
     },
 
-    async getPlayerState(roomId: string, sessionToken: string): Promise<PlayerSessionState | null> {
-      const { data, error } = await supabase.rpc('rpc_get_player_state', {
+    async getPlayerState(roomId: string, sessionToken: string, signal?: AbortSignal): Promise<PlayerSessionState | null> {
+      const request = supabase.rpc('rpc_get_player_state', {
         p_room_id: roomId,
         p_session_token: sessionToken,
       });
-      if (error || !data) return null;
-      return data as PlayerSessionState;
+      if (signal) request.abortSignal(signal);
+      const { data, error, status } = await request;
+      if (error) throw error;
+      if (status !== undefined && status !== 200) throw new Error('未收到玩家狀態，請稍後重試。');
+      return data === null ? null : parsePlayerState(data);
     },
 
     async selectStage(roomId: string, sessionToken: string, stageId: string): Promise<void> {
-      await supabase.rpc('rpc_select_stage', { p_room_id: roomId, p_session_token: sessionToken, p_stage_id: stageId });
+      checkError(await supabase.rpc('rpc_select_stage', { p_room_id: roomId, p_session_token: sessionToken, p_stage_id: stageId }));
     },
 
     async verifyArrival(roomId, sessionToken, stageId, proof) {
@@ -444,8 +408,8 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         p_qr_token: proof.qrToken ?? null,
         p_location_code: proof.locationCode ?? null,
       });
-      if (error) return { ok: false, message: error.message };
-      return data;
+      if (error) throw error;
+      return stageActionResult.parse(data);
     },
 
     async submitAnswer(roomId, sessionToken, stageId, submitted): Promise<SubmitAnswerResult> {
@@ -456,7 +420,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         p_submitted: Array.isArray(submitted) ? submitted : [submitted],
       });
       if (error) throw error;
-      return data as SubmitAnswerResult;
+      return answerResult.parse(data);
     },
 
     async unlockHint(roomId, sessionToken, stageId, hintId, kind) {
@@ -467,13 +431,14 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         p_hint_id: hintId,
         p_kind: kind,
       });
-      if (error) return { ok: false, message: error.message };
-      return data;
+      if (error) throw error;
+      return stageActionResult.parse(data);
     },
 
     async getAiSettings(): Promise<HostAiSettings> {
-      const { data: authData } = await supabase.auth.getUser();
-      if (!authData.user) return localAdapter.getAiSettings();
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!authData.user) throw new Error('請先登入主持人帳號。');
       const startOfDay = new Date();
       startOfDay.setUTCHours(0, 0, 0, 0);
       const [settingsRes, profileRes, usageRes] = await Promise.all([
@@ -486,6 +451,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
           .eq('source', 'platform')
           .gte('created_at', startOfDay.toISOString()),
       ]);
+      [settingsRes, profileRes, usageRes].forEach(checkError);
       const s = settingsRes.data;
       return {
         useByok: Boolean(s?.use_byok),
@@ -501,28 +467,45 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
     },
 
     async saveAiSettings(settings: HostAiSettings): Promise<HostAiSettings> {
-      const { data: authData } = await supabase.auth.getUser();
-      if (authData.user) {
-        await supabase.from('host_ai_settings').upsert({
-          host_id: authData.user.id,
-          use_byok: settings.useByok,
-          provider: settings.provider,
-          api_base_url: settings.apiBaseUrl,
-          model: settings.model,
-          review_model: settings.reviewModel,
-          api_key_encrypted: settings.apiKey,
-          enable_direct_image_api: settings.enableDirectImageApi,
-        });
-      }
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!authData.user) throw new Error('請先登入主持人帳號。');
+      checkError(await supabase.from('host_ai_settings').upsert({
+        host_id: authData.user.id,
+        use_byok: settings.useByok,
+        provider: settings.provider,
+        api_base_url: settings.apiBaseUrl,
+        model: settings.model,
+        review_model: settings.reviewModel,
+        api_key_encrypted: settings.apiKey,
+        enable_direct_image_api: settings.enableDirectImageApi,
+      }));
       return settings;
     },
 
     async runFieldAssist(req: AiFieldAssistRequest): Promise<AiFieldAssistResult> {
+      const userPrompt = JSON.stringify(req);
+      const draftFormat = req.field === 'puzzleHints'
+        ? '另附非空 hintsDraft 陣列，各項包含 title、content 字串及 unlockDelaySec、penaltyPoints 非負整數。'
+        : req.field === 'acceptedAnswers' ? '另附非空 answersDraft 字串陣列。' : '';
+      const systemPrompt = `只回傳 JSON 物件，suggestions 為非空的繁體中文建議字串陣列。${draftFormat}`;
       const { data, error } = await supabase.functions.invoke('ai-copilot', {
-        body: { action: 'field_assist', userPrompt: JSON.stringify(req), systemPrompt: 'Return JSON suggestions array.' },
+        body: { action: 'field_assist', field: req.field, userPrompt, systemPrompt },
       });
-      if (error || !data) return localAdapter.runFieldAssist(req);
-      return data as AiFieldAssistResult;
+      if (error?.context instanceof Response) {
+        const failure = aiFailure.safeParse(await error.context.json().catch(() => null));
+        throw new Error(failure.success ? failure.data.message : `AI 服務請求失敗（HTTP ${error.context.status}）。`);
+      }
+      if (error instanceof SyntaxError) throw new Error(invalidResponse);
+      if (error) throw new Error(`AI 服務請求失敗：${error.message || '請稍後再試。'}`);
+      const failure = aiFailure.safeParse(data);
+      if (failure.success) throw new Error(failure.data.message);
+      const result = parseSuggestions(data, req.field);
+      if (!result) throw new Error(invalidResponse);
+      return {
+        ...result, providerLabel: result.providerLabel ?? 'AI 助手',
+        fallbackPrompt: result.fallbackPrompt ?? userPrompt, isFallbackCopyOnly: false,
+      };
     },
 
     async planStageProps(blueprint: GameBlueprint, stage: StageBlueprint): Promise<PropAsset[]> {
@@ -533,18 +516,68 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       return localAdapter.runBlueprintQa(blueprint);
     },
 
-    subscribeRoom(roomId: string, onChange: () => void): () => void {
+    subscribeRoom(roomId, onChange, audience = 'host', onDisconnect) {
+      if (audience === 'player') return subscribePlayerRoom(supabase, roomId, onChange, onDisconnect);
+      let stopped = false;
       const ch = supabase
         .channel(`room:${roomId}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'room_sessions', filter: `id=eq.${roomId}` }, onChange)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'stage_progress', filter: `room_id=eq.${roomId}` }, onChange)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'broadcasts', filter: `room_id=eq.${roomId}` }, onChange)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'teams', filter: `room_id=eq.${roomId}` }, onChange)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'players', filter: `room_id=eq.${roomId}` }, onChange)
-        .subscribe();
+        .subscribe(status => {
+          if (stopped) return;
+          if (status === 'SUBSCRIBED') onChange();
+          else onDisconnect?.();
+        });
       return () => {
-        supabase.removeChannel(ch);
+        stopped = true;
+        void supabase.removeChannel(ch);
       };
     },
+  };
+}
+
+function subscribePlayerRoom(supabase: SupabaseClient, roomId: string, onChange: () => void, onDisconnect?: () => void) {
+  let stopped = false;
+  let active: RealtimeChannel | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let retryMs = 2000;
+
+  function connect() {
+    if (stopped) return;
+    const channel = supabase.channel(`player-room:${roomId}`);
+    active = channel;
+    channel.on('broadcast', { event: 'changed' }, () => {
+      if (active === channel) onChange();
+    }).subscribe(status => {
+      if (active !== channel) return;
+      if (status === 'SUBSCRIBED') {
+        clearTimeout(retry);
+        retry = undefined;
+        retryMs = 2000;
+        onChange();
+      } else if (!retry) {
+        onDisconnect?.();
+        retry = setTimeout(async () => {
+          retry = undefined;
+          active = undefined;
+          await supabase.removeChannel(channel).catch(() => { if (!stopped) onDisconnect?.(); });
+          connect();
+        }, retryMs);
+        retryMs = Math.min(retryMs * 2, 30000);
+      }
+    });
+  }
+
+  queueMicrotask(connect);
+  return () => {
+    stopped = true;
+    clearTimeout(retry);
+    const channel = active;
+    active = undefined;
+    if (channel) void supabase.removeChannel(channel);
   };
 }
 
@@ -679,6 +712,7 @@ function mapPlayerRow(row: Record<string, unknown>): Player {
     recoveryExpiresAt: row.recovery_expires_at ? String(row.recovery_expires_at) : null,
     lastSeenAt: String(row.last_seen_at),
     isKicked: Boolean(row.is_kicked),
+    scoreAdjustment: Number(row.score_adjustment ?? 0),
   };
 }
 
@@ -698,6 +732,7 @@ function mapProgressRow(row: Record<string, unknown>): StageProgress {
     unlockedHintIds: (row.unlocked_hint_ids as string[]) ?? [],
     unlockedRouteHintIds: (row.unlocked_route_hint_ids as string[]) ?? [],
     earnedScore: Number(row.earned_score ?? 0),
+    clearedElapsedMs: row.cleared_elapsed_ms == null ? undefined : Number(row.cleared_elapsed_ms),
     isFirstBlood: Boolean(row.is_first_blood),
     clearedByPlayerId: row.cleared_by_player_id ? String(row.cleared_by_player_id) : null,
     hostOverrideNote: row.host_override_note ? String(row.host_override_note) : undefined,

@@ -9,5 +9,12 @@ export default defineConfig({
     target: 'esnext',
     outDir: 'dist',
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/lucide-react/')) return 'icons';
+        },
+      },
+    },
   },
 });

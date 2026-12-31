@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Award,
@@ -19,6 +19,8 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { backend } from '../../services/backend';
+import { startPlayerSync } from '../../services/playerSync';
+import { errorMessage, useAction } from '../../lib/useAction';
 import { computeRemainingSeconds, formatDurationMs } from '../../lib/gameLogic';
 import { applyTheme } from '../../themes/themes';
 import type { PlayerSafeStageView, PlayerSessionState } from '../../types/domain';
@@ -36,9 +38,70 @@ export function PlayPage() {
   const navigate = useNavigate();
   const [session] = useState(() => loadPlayerSession());
   const [state, setState] = useState<PlayerSessionState | null>(null);
+  const [nowMs, setNowMs] = useState(Date.now());
+  const [syncFailed, setSyncFailed] = useState(false);
+  const sync = useRef<ReturnType<typeof startPlayerSync> | null>(null);
+  const clockOffset = useRef(0);
+  useEffect(() => {
+    if (!session) {
+      navigate('/');
+      return;
+    }
+    const current = startPlayerSync({
+      backend,
+      session,
+      onState(next) {
+        clockOffset.current = next.serverNowMs === undefined ? 0 : next.serverNowMs - Date.now();
+        setNowMs(Date.now() + clockOffset.current);
+        setState(next);
+        setSyncFailed(false);
+        applyTheme(next.room.themeId);
+      },
+      onError: () => setSyncFailed(true),
+      onInvalid() {
+        clearPlayerSession();
+        navigate('/');
+      },
+    });
+    sync.current = current;
+    const tick = setInterval(() => setNowMs(Date.now() + clockOffset.current), 1000);
+    return () => {
+      sync.current = null;
+      current.stop();
+      clearInterval(tick);
+    };
+  }, [session, navigate]);
+
+  const refresh = () => sync.current?.refresh();
+  const syncWarning = syncFailed && (
+    <div role="status" className="p-3 text-center text-sm bg-[var(--warning-bg)] text-[var(--warning)]">
+      暫時無法同步進度，正在重新連線。<button type="button" className="underline" onClick={refresh}>立即重試</button>
+    </div>
+  );
+
+  if (!state || !session) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center p-6 text-[var(--ink-muted)]">
+        {syncWarning || '載入冒險進度中...'}
+      </div>
+    );
+  }
+
+  return <PlayerGame state={state} session={session} nowMs={nowMs} refresh={refresh} syncWarning={syncWarning} />;
+}
+
+interface PlayerGameProps {
+  state: PlayerSessionState;
+  session: NonNullable<ReturnType<typeof loadPlayerSession>>;
+  nowMs: number;
+  refresh: () => Promise<void> | undefined;
+  syncWarning: ReactNode;
+}
+
+export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: PlayerGameProps) {
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<PlayerTab>('map');
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(Date.now());
   const [dismissedBroadcastId, setDismissedBroadcastId] = useState<string | null>(null);
   const [answerText, setAnswerText] = useState('');
   const [selectedChoices, setSelectedChoices] = useState<string[]>([]);
@@ -47,54 +110,53 @@ export function PlayPage() {
   const [qrOpen, setQrOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null);
   const [hintConfirm, setHintConfirm] = useState<{ id: string; title: string; penalty: number; kind: 'puzzle' | 'route' } | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  const refresh = useCallback(async () => {
-    if (!session) return;
-    const next = await backend.getPlayerState(session.roomId, session.sessionToken);
-    if (!next) {
-      clearPlayerSession();
-      navigate('/');
-      return;
-    }
-    setState(next);
-    applyTheme(next.room.themeId);
-    setLoading(false);
-  }, [session, navigate]);
-
-  useEffect(() => {
-    if (!session) {
-      navigate('/');
-      return;
-    }
-    refresh();
-    const unsub = backend.subscribeRoom(session.roomId, refresh);
-    const tick = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => {
-      unsub();
-      clearInterval(tick);
-    };
-  }, [session, refresh, navigate]);
-
-  if (loading || !state || !session) {
-    return (
-      <div className="min-h-dvh flex items-center justify-center p-6 text-[var(--ink-muted)]">
-        載入冒險進度中...
-      </div>
-    );
-  }
+  const { pending, run } = useAction(error => {
+    setHintConfirm(null);
+    setFeedback({ kind: 'err', text: errorMessage(error) });
+    void refresh();
+  });
 
   const remainingSec = computeRemainingSeconds(state.room, nowMs);
-  const activeStage: PlayerSafeStageView | undefined = state.stages.find((s) => s.id === selectedStageId) ?? state.stages.find((s) => s.status === 'SOLVING') ?? state.stages[0];
+  const timedOut = !state.isCompleted && Boolean(state.room.startedAt) && remainingSec === 0;
+  useEffect(() => {
+    if (timedOut || state.room.status !== 'PLAYING') {
+      setHintConfirm(null);
+      setQrOpen(false);
+      setLightbox(null);
+    }
+  }, [timedOut, state.room.status]);
+  const teamStage = state.room.playMode === 'TEAM' && !state.room.allowSplitTeam
+    ? state.stages.find(stage => stage.status === 'SOLVING' || stage.status === 'NAVIGATING') : undefined;
+  const activeStage = state.stages.find(stage => stage.id === selectedStageId) ?? teamStage
+    ?? state.stages.find(stage => stage.status === 'SOLVING') ?? state.stages[0];
+  const myRank = state.leaderboard.findIndex(entry => entry.participantId === state.participantId) + 1;
   const latestBroadcast = state.broadcasts[0];
   const showBroadcast = latestBroadcast && latestBroadcast.id !== dismissedBroadcastId;
+  const broadcast = showBroadcast && (
+    <div className="bg-[var(--warning-bg)] border-t border-[var(--border)] px-3 py-2">
+      <div className="max-w-2xl mx-auto flex items-center justify-between gap-2 text-sm text-[var(--warning)]">
+        <div className="flex items-center gap-2 min-w-0">
+          <Megaphone size={16} className="shrink-0" />
+          <span className="font-medium break-words">廣播：{latestBroadcast.content}</span>
+        </div>
+        <button
+          type="button"
+          aria-label="關閉廣播通知"
+          className="p-1 cursor-pointer shrink-0"
+          onClick={() => setDismissedBroadcastId(latestBroadcast.id)}
+        >
+          <X size={16} />
+        </button>
+      </div>
+    </div>
+  );
 
   const cooldownRemainingSec =
     activeStage?.cooldownUntil ? Math.max(0, Math.ceil((new Date(activeStage.cooldownUntil).getTime() - nowMs) / 1000)) : 0;
 
-  const handleSelectStage = async (stage: PlayerSafeStageView) => {
+  const handleSelectStage = (stage: PlayerSafeStageView) => run(async () => {
     if (stage.status === 'LOCKED') return;
-    await backend.selectStage(session.roomId, session.sessionToken, stage.id);
+    if (stage.status !== 'CLEARED') await backend.selectStage(session.roomId, session.sessionToken, stage.id);
     setSelectedStageId(stage.id);
     setAnswerText('');
     setSelectedChoices([]);
@@ -102,16 +164,16 @@ export function PlayPage() {
     setFeedback(null);
     setActiveTab('stage');
     await refresh();
-  };
+  });
 
-  const handleVerifyArrival = async (proof: { qrToken?: string; locationCode?: string; selfConfirm?: boolean }) => {
+  const handleVerifyArrival = (proof: { qrToken?: string; locationCode?: string; selfConfirm?: boolean }) => run(async () => {
     if (!activeStage) return;
     const res = await backend.verifyArrival(session.roomId, session.sessionToken, activeStage.id, proof);
     setFeedback({ kind: res.ok ? 'ok' : 'err', text: res.message });
     await refresh();
-  };
+  });
 
-  const handleSubmitAnswer = async () => {
+  const handleSubmitAnswer = () => run(async () => {
     if (!activeStage || cooldownRemainingSec > 0) return;
     const payload = activeStage.questionType === 'PASSWORD' ? answerText : selectedChoices;
     const res = await backend.submitAnswer(session.roomId, session.sessionToken, activeStage.id, payload);
@@ -121,20 +183,42 @@ export function PlayPage() {
       setSelectedChoices([]);
     }
     await refresh();
-  };
+  });
 
-  const handleUnlockHint = async () => {
+  const handleUnlockHint = () => run(async () => {
     if (!hintConfirm || !activeStage) return;
     const res = await backend.unlockHint(session.roomId, session.sessionToken, activeStage.id, hintConfirm.id, hintConfirm.kind);
     setFeedback({ kind: res.ok ? 'ok' : 'err', text: res.message });
     setHintConfirm(null);
     await refresh();
-  };
+  });
+
+  if (timedOut) {
+    return (
+      <main className="min-h-dvh flex items-center justify-center p-6">
+        <section className="surface-panel max-w-md p-6 flex flex-col gap-4 text-center" role="status">
+          {syncWarning}
+          {broadcast}
+          <Clock className="mx-auto text-[var(--primary)]" size={36} />
+          <h1 className="text-2xl font-bold">遊戲時間已到</h1>
+          <p className="whitespace-pre-wrap">{state.room.outroTimeoutContent}</p>
+          <p>總積分：{state.totalScore} 分｜徽章 {state.clearedCount} / {state.totalRequired}</p>
+          {myRank > 0 && <p>目前排名：第 {myRank} 名</p>}
+          {state.room.status !== 'ENDED' && state.room.status !== 'ARCHIVED' && (
+            <p className="text-sm text-[var(--ink-muted)]">若主持人加時，將自動回到遊戲。</p>
+          )}
+          <button type="button" className="btn-outline" onClick={() => { clearPlayerSession(); navigate('/'); }}>離開房間</button>
+        </section>
+      </main>
+    );
+  }
 
   if (state.room.status === 'WAITING') {
     return (
       <div className="min-h-dvh flex flex-col items-center justify-center px-4 py-10">
         <div className="surface-panel max-w-[460px] w-full p-6 flex flex-col gap-5 text-center">
+          {syncWarning}
+          {broadcast}
           <div className="mx-auto w-14 h-14 rounded-full border-2 border-[var(--primary)] text-[var(--primary)] flex items-center justify-center">
             <Compass size={28} />
           </div>
@@ -168,6 +252,7 @@ export function PlayPage() {
   return (
     <div className="min-h-dvh flex flex-col pb-24">
       <header className="sticky top-0 z-30 bg-[var(--surface)] border-b border-[var(--border)]">
+        {state.room.status !== 'PAUSED' && syncWarning}
         <div className="max-w-2xl mx-auto px-3 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <Clock size={16} className="text-[var(--primary)] shrink-0" />
@@ -197,24 +282,7 @@ export function PlayPage() {
             <LogOut size={17} />
           </button>
         </div>
-        {showBroadcast && (
-          <div className="bg-[var(--warning-bg)] border-t border-[var(--border)] px-3 py-2">
-            <div className="max-w-2xl mx-auto flex items-center justify-between gap-2 text-sm text-[var(--warning)]">
-              <div className="flex items-center gap-2 min-w-0">
-                <Megaphone size={16} className="shrink-0" />
-                <span className="font-medium truncate">廣播：{latestBroadcast.content}</span>
-              </div>
-              <button
-                type="button"
-                aria-label="關閉廣播通知"
-                className="p-1 cursor-pointer shrink-0"
-                onClick={() => setDismissedBroadcastId(latestBroadcast.id)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-          </div>
-        )}
+        {state.room.status !== 'PAUSED' && broadcast}
       </header>
 
       {state.room.status === 'PAUSED' && (
@@ -222,12 +290,17 @@ export function PlayPage() {
           <div className="surface-panel max-w-sm w-full p-6 text-center flex flex-col items-center gap-3">
             <PauseCircle size={40} className="text-[var(--primary)]" />
             <h2 className="text-xl font-bold">遊戲已暫停</h2>
+            {syncWarning}
+            {broadcast}
             <p className="text-sm text-[var(--ink-muted)]">全場計時已凍結，請聽從主持人指示，恢復後將自動解鎖作答。</p>
           </div>
         </div>
       )}
 
       <main className="flex-1 max-w-2xl w-full mx-auto px-4 py-5 flex flex-col gap-5">
+        {activeTab !== 'stage' && feedback?.kind === 'err' && (
+          <p role="alert" className="p-3 text-sm text-[var(--danger)] bg-[var(--danger-bg)]">{feedback.text}</p>
+        )}
         {state.isCompleted && (
           <div className="surface-panel p-5 border-2 border-[var(--success)] bg-[var(--success-bg)] flex flex-col gap-2">
             <div className="flex items-center gap-2 text-[var(--success)] font-bold text-lg">
@@ -252,8 +325,13 @@ export function PlayPage() {
               </div>
             </div>
 
+            {teamStage && <p role="status" className="text-sm text-[var(--ink-muted)]">
+              本場不可分頭挑戰，請與隊友一起完成「{teamStage.title}」。
+            </p>}
             <div className="grid grid-cols-1 gap-3">
               {state.stages.map((stage) => {
+                const teamBlocked = Boolean(teamStage) && stage.status === 'AVAILABLE';
+                const locked = stage.status === 'LOCKED' || teamBlocked;
                 const statusLabel =
                   stage.status === 'CLEARED'
                     ? '已獲得徽章'
@@ -263,6 +341,8 @@ export function PlayPage() {
                     ? '前往中'
                     : stage.status === 'LOCKED'
                     ? '未解鎖'
+                    : teamBlocked
+                    ? '請先完成隊伍目前的關卡'
                     : '可前往挑戰';
                 const badgeClass =
                   stage.status === 'CLEARED'
@@ -275,10 +355,10 @@ export function PlayPage() {
                   <button
                     key={stage.id}
                     type="button"
-                    disabled={stage.status === 'LOCKED'}
+                    disabled={pending || locked}
                     onClick={() => handleSelectStage(stage)}
                     className={`surface-panel p-4 flex items-center gap-4 text-left w-full ${
-                      stage.status === 'LOCKED' ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer hover:border-[var(--primary)]'
+                      locked ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer hover:border-[var(--primary)]'
                     }`}
                   >
                     <BadgeEmblem badge={stage.badgeConfig} themeId={state.room.themeId} unlocked={stage.status === 'CLEARED'} size="md" />
@@ -287,7 +367,7 @@ export function PlayPage() {
                         <span className="font-bold text-base">
                           {stage.isFinalStage ? '最終壓軸關' : `第 ${stage.orderIndex + 1} 關`} · {stage.title}
                         </span>
-                        {stage.isRecommendedStart && (
+                        {stage.isRecommendedStart && !locked && (
                           <span className="text-xs px-2 py-0.5 rounded-[var(--radius-sm)] bg-[var(--primary)] text-[var(--primary-ink)]">
                             推薦起點
                           </span>
@@ -299,11 +379,11 @@ export function PlayPage() {
                         </span>
                         <span className="text-[var(--ink-muted)] tabular-nums">基礎 {stage.baseScore} 分</span>
                         {stage.status === 'CLEARED' && (
-                          <span className="text-[var(--success)] font-semibold tabular-nums">+{stage.earnedScore} 分</span>
+                          <span className="text-[var(--success)] font-semibold tabular-nums">{stage.earnedScore} 分</span>
                         )}
                       </div>
                     </div>
-                    {stage.status === 'LOCKED' && <Lock size={18} className="text-[var(--ink-muted)] shrink-0" />}
+                    {locked && <Lock size={18} className="text-[var(--ink-muted)] shrink-0" />}
                   </button>
                 );
               })}
@@ -393,6 +473,7 @@ export function PlayPage() {
                       <button
                         type="button"
                         className="btn-primary w-full"
+                        disabled={pending || state.room.status !== 'PLAYING'}
                         onClick={() => handleVerifyArrival({ locationCode: arrivalCode })}
                       >
                         驗證抵達並看題
@@ -403,6 +484,7 @@ export function PlayPage() {
                     <button
                       type="button"
                       className="btn-primary w-full"
+                      disabled={pending || state.room.status !== 'PLAYING'}
                       onClick={() => handleVerifyArrival({ selfConfirm: true })}
                     >
                       我已到達目的地，開始解謎
@@ -505,7 +587,7 @@ export function PlayPage() {
                           已獲得「{activeStage.badgeConfig.label}」
                         </p>
                         <p className="text-sm font-semibold tabular-nums">
-                          本關得分 +{activeStage.earnedScore} 分{activeStage.isFirstBlood ? '（含首殺加分）' : ''}
+                          本關得分 {activeStage.earnedScore} 分{activeStage.isFirstBlood ? '（含首殺加分）' : ''}
                         </p>
                       </div>
                     </div>
@@ -523,7 +605,7 @@ export function PlayPage() {
                         slotCount={activeStage.answerSlotCount}
                         mode={activeStage.answerInputMode}
                         allowOverflow={activeStage.allowAnswerOverflow}
-                        disabled={cooldownRemainingSec > 0 || state.room.status !== 'PLAYING'}
+                        disabled={pending || cooldownRemainingSec > 0 || state.room.status !== 'PLAYING'}
                         onEnter={handleSubmitAnswer}
                       />
                     ) : (
@@ -562,10 +644,10 @@ export function PlayPage() {
                     <button
                       type="button"
                       className="btn-primary w-full text-base"
-                      disabled={cooldownRemainingSec > 0 || state.room.status !== 'PLAYING'}
+                      disabled={pending || cooldownRemainingSec > 0 || state.room.status !== 'PLAYING'}
                       onClick={handleSubmitAnswer}
                     >
-                      {cooldownRemainingSec > 0 ? `冷卻鎖定中（${cooldownRemainingSec}s）` : '提交答案驗證'}
+                      {pending ? '提交中…' : cooldownRemainingSec > 0 ? `冷卻鎖定中（${cooldownRemainingSec}s）` : '提交答案驗證'}
                     </button>
 
                     <p className="text-xs text-[var(--ink-muted)] flex items-center justify-center gap-1.5">
@@ -598,7 +680,7 @@ export function PlayPage() {
               ))}
             </div>
             <div className="surface-panel p-4 flex flex-col gap-2">
-              <h2 className="font-bold text-base">即時排行榜</h2>
+              <h2 className="font-bold text-base">即時排行榜{myRank > 0 && `｜目前第 ${myRank} 名`}</h2>
               {state.leaderboard.slice(0, 8).map((entry, idx) => (
                 <div
                   key={entry.participantId}
@@ -672,7 +754,7 @@ export function PlayPage() {
               <button type="button" className="btn-outline" onClick={() => setHintConfirm(null)}>
                 取消
               </button>
-              <button type="button" className="btn-primary" onClick={handleUnlockHint}>
+              <button type="button" className="btn-primary" disabled={pending || state.room.status !== 'PLAYING'} onClick={handleUnlockHint}>
                 確定開啟
               </button>
             </div>

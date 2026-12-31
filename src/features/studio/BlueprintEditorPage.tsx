@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Link2, Plus, Printer, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
 import { backend } from '../../services/backend';
+import { errorMessage, showError, useAction } from '../../lib/useAction';
 import { applyTheme, THEME_LIST, THEMES } from '../../themes/themes';
 import { computeAnswerSlotCount, generateArrivalToken, generateId } from '../../lib/gameLogic';
 import type {
@@ -15,8 +16,14 @@ import type {
   StageBlueprint,
   ThemeId,
 } from '../../types/domain';
-import { AiCopilotPanel } from '../ai-assistant/AiCopilotPanel';
 import { SwitchControl } from '../../components/ui/SwitchControl';
+
+const AiCopilotPanel = lazy(() => import('../ai-assistant/AiCopilotPanel').then(module => ({ default: module.AiCopilotPanel })));
+
+export function reconcileSave(current: GameBlueprint | null, submitted: GameBlueprint, saved: GameBlueprint) {
+  if (!current || current.id !== submitted.id || current.updatedAt !== submitted.updatedAt) return current;
+  return current === submitted ? saved : { ...current, updatedAt: saved.updatedAt };
+}
 
 export function BlueprintEditorPage() {
   const { blueprintId } = useParams();
@@ -27,8 +34,9 @@ export function BlueprintEditorPage() {
   const [newChoiceText, setNewChoiceText] = useState('');
   const [newLinkTitle, setNewLinkTitle] = useState('');
   const [newLinkUrl, setNewLinkUrl] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [savedToast, setSavedToast] = useState(false);
+  const [error, setError] = useState('');
+  const [lastSaved, setLastSaved] = useState<GameBlueprint | null>(null);
+  const { pending: saving, run: save } = useAction(failure => setError(errorMessage(failure)));
 
   const [aiTab, setAiTab] = useState<'assist' | 'props' | 'qa'>('props');
   const [assistResult, setAssistResult] = useState<AiFieldAssistResult | null>(null);
@@ -39,7 +47,11 @@ export function BlueprintEditorPage() {
 
   useEffect(() => {
     if (!blueprintId) return;
+    let active = true;
+    setBp(null);
+    setError('');
     backend.getBlueprint(blueprintId).then((loaded) => {
+      if (!active) return;
       if (!loaded) {
         navigate('/host/dashboard');
         return;
@@ -47,11 +59,12 @@ export function BlueprintEditorPage() {
       setBp(loaded);
       applyTheme(loaded.themeId);
       if (loaded.stages[0]) setSelectedStageId(loaded.stages[0].id);
-    });
+    }).catch(failure => { if (active) setError(errorMessage(failure)); });
+    return () => { active = false; };
   }, [blueprintId, navigate]);
 
   if (!bp) {
-    return <div className="min-h-dvh flex items-center justify-center text-[var(--ink-muted)]">載入劇本中...</div>;
+    return <div className="min-h-dvh flex items-center justify-center text-[var(--ink-muted)]">{error || '載入劇本中...'}</div>;
   }
 
   const activeStage = bp.stages.find((s) => s.id === selectedStageId) ?? bp.stages[0];
@@ -65,14 +78,13 @@ export function BlueprintEditorPage() {
     });
   };
 
-  const handleSave = async () => {
-    setSaving(true);
+  const handleSave = () => save(async () => {
+    setError('');
+    setLastSaved(null);
     const saved = await backend.saveBlueprint(bp);
-    setBp(saved);
-    setSaving(false);
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 1800);
-  };
+    setBp(current => reconcileSave(current, bp, saved));
+    setLastSaved(saved);
+  });
 
   const handleThemeChange = (themeId: ThemeId) => {
     applyTheme(themeId);
@@ -83,17 +95,16 @@ export function BlueprintEditorPage() {
     setAiTab('assist');
     setAssistField(field);
     setAssistLoading(true);
-    const res = await backend.runFieldAssist({ field, blueprint: bp, stage: activeStage });
-    setAssistResult(res);
-    setAssistLoading(false);
+    setAssistResult(null);
+    await backend.runFieldAssist({ field, blueprint: bp, stage: activeStage })
+      .then(setAssistResult).catch(showError).finally(() => setAssistLoading(false));
   };
 
   const handleRunQa = async () => {
     setAiTab('qa');
     setQaLoading(true);
-    const report = await backend.runBlueprintQa(bp);
-    setQaReport(report);
-    setQaLoading(false);
+    setQaReport(null);
+    await backend.runBlueprintQa(bp).then(setQaReport).catch(showError).finally(() => setQaLoading(false));
   };
 
   const handleAddStage = () => {
@@ -132,6 +143,7 @@ export function BlueprintEditorPage() {
   return (
     <div className="min-h-dvh flex flex-col">
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]">
+        {error && <p role="alert" className="p-3 text-[var(--danger)]">儲存失敗：{error}</p>}
         <div className="px-4 h-16 flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2 min-w-0">
             <button type="button" className="btn-outline min-h-[38px] px-2.5" onClick={() => navigate('/host/dashboard')}>
@@ -144,7 +156,7 @@ export function BlueprintEditorPage() {
               value={bp.title}
               onChange={(e) => setBp({ ...bp, title: e.target.value })}
             />
-            {savedToast && <span className="text-xs text-[var(--success)] font-medium">已儲存</span>}
+            {lastSaved?.id === bp.id && <span role="status" className="text-xs font-medium">{lastSaved === bp ? '已儲存' : '尚有未儲存的變更'}</span>}
           </div>
 
           <div className="hidden xl:flex items-center gap-1 p-1 rounded-[var(--radius-sm)] bg-[var(--surface-muted)] border border-[var(--border)]">
@@ -248,7 +260,7 @@ export function BlueprintEditorPage() {
                     className="btn-outline text-[var(--danger)] mt-5"
                     onClick={() => {
                       const next = bp.stages.filter((s) => s.id !== activeStage.id);
-                      setBp({ ...bp, stages: next });
+                      setBp({ ...bp, stages: next, props: bp.props.filter(prop => prop.stageId !== activeStage.id) });
                       setSelectedStageId(next[0]?.id ?? '');
                     }}
                   >
@@ -394,19 +406,19 @@ export function BlueprintEditorPage() {
                         onChange={async (e) => {
                           const file = e.target.files?.[0];
                           if (!file) return;
-                          const url = await backend.uploadMediaFile(file, 'clues');
+                          e.target.value = '';
+                          const url = await backend.uploadMediaFile(file, 'clues').catch(showError);
+                          if (!url) return;
                           const type: MediaAttachment['type'] = file.type.startsWith('audio/')
                             ? 'audio'
                             : file.type === 'application/pdf'
                             ? 'pdf'
                             : 'image';
-                          updateStage({
-                            mediaAttachments: [
-                              ...activeStage.mediaAttachments,
-                              { id: generateId('att'), type, title: file.name, url },
-                            ],
-                          });
-                          e.target.value = '';
+                          const attachment = { id: generateId('att'), type, title: file.name, url };
+                          setBp(current => current && ({
+                            ...current, stages: current.stages.map(stage => stage.id === activeStage.id
+                              ? { ...stage, mediaAttachments: [...stage.mediaAttachments, attachment] } : stage),
+                          }));
                         }}
                       />
                     </label>
@@ -779,6 +791,7 @@ export function BlueprintEditorPage() {
 
         {/* 右欄：AI 助手與道具 Prompt 工坊 */}
         {activeStage && (
+          <Suspense fallback={<aside role="status" className="p-5">載入 AI 助手中…</aside>}>
           <AiCopilotPanel
             blueprint={bp}
             stage={activeStage}
@@ -801,11 +814,13 @@ export function BlueprintEditorPage() {
                 acceptedAnswers: Array.from(new Set([...activeStage.acceptedAnswers, ...answers])),
               })
             }
-            onUpdateProps={(props) => setBp({ ...bp, props })}
+            onUpdateProps={update => setBp(current => current && current.id === bp.id
+              ? { ...current, props: update(current.props) } : current)}
             qaReport={qaReport}
             qaLoading={qaLoading}
             onRunQa={handleRunQa}
           />
+          </Suspense>
         )}
       </div>
     </div>

@@ -1,0 +1,194 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createSupabaseAdapter } from '../supabaseAdapter';
+import { createSeedBlueprint } from '../../data/seedBlueprint';
+import { localAdapter } from '../localAdapter';
+
+const client = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn(), auth: { signOut: vi.fn(), getUser: vi.fn() }, functions: { invoke: vi.fn() } }));
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => client }));
+const remote = createSupabaseAdapter('', '');
+const failure = { data: null, error: new Error('unavailable') };
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  client.rpc.mockResolvedValue(failure);
+  client.auth.signOut.mockResolvedValue(failure);
+  client.auth.getUser.mockResolvedValue({ data: { user: { id: 'owner' } }, error: null });
+  client.functions.invoke.mockResolvedValue(failure);
+  const chain = {
+    ...failure, select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), maybeSingle: vi.fn().mockReturnThis(),
+    insert: vi.fn().mockReturnThis(), update: vi.fn().mockReturnThis(), delete: vi.fn().mockReturnThis(),
+    upsert: vi.fn().mockReturnThis(), single: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
+    limit: vi.fn().mockReturnThis(), gte: vi.fn().mockReturnThis(),
+  };
+  client.from.mockReturnValue(chain);
+});
+
+it.each([
+  ['sign out', () => remote.signOutHost()], ['read blueprint', () => remote.getBlueprint('bp')],
+  ['delete blueprint', () => remote.deleteBlueprint('bp')], ['host console', () => remote.getHostConsoleState('room')],
+  ['status', () => remote.updateRoomStatus('room', 'PLAYING')], ['extension', () => remote.extendRoomTime('room', 60)],
+  ['randomize', () => remote.randomizeTeams('room', 2)], ['broadcast', () => remote.sendBroadcast('room', 'hello')],
+  ['arrive override', () => remote.overrideForceArrive('room', 'a', 'b')], ['clear override', () => remote.overrideForceClear('room', 'a', 'b')],
+  ['adjust', () => remote.adjustParticipantScore('room', 'a', 20)], ['kick', () => remote.kickPlayer('room', 'a')],
+  ['projector', () => remote.getProjectorState('room')], ['peek', () => remote.peekRoomInfo('room')],
+  ['select', () => remote.selectStage('room', 'a', 'b')], ['arrival', () => remote.verifyArrival('room', 'a', 'b', {})],
+  ['hint', () => remote.unlockHint('room', 'a', 'b', 'c', 'route')], ['settings', () => remote.getAiSettings()],
+  ['AI suggestions', () => remote.runFieldAssist({ field: 'routeHint', blueprint: createSeedBlueprint() })],
+  ['save settings', () => remote.saveAiSettings({
+    useByok: false, provider: 'gemini', apiBaseUrl: '', model: '', reviewModel: '', apiKey: '',
+    enableDirectImageApi: false, platformQuotaUsed: 0, platformQuotaLimit: 0,
+  })],
+] as const)('propagates remote errors: %s', async (_name, operation) => {
+  await expect(operation()).rejects.toThrow('unavailable');
+});
+
+it.each([
+  ['join', () => remote.joinRoom({ roomCode: 'ABCDEF', displayName: 'A' })],
+  ['recover', () => remote.recoverSession('ABCDEF', 'GHT234')],
+  ['recovery code', () => remote.generateRecoveryCode('room', 'player')],
+  ['arrival', () => remote.verifyArrival('room', 'session', 'stage', {})],
+  ['hint', () => remote.unlockHint('room', 'session', 'stage', 'hint', 'route')],
+  ['answer', () => remote.submitAnswer('room', 'session', 'stage', 'yes')],
+] as const)('rejects missing or malformed RPC results: %s', async (_name, operation) => {
+  for (const data of [null, { roomId: 'room', ok: 'false', correct: 'false' }]) {
+    client.rpc.mockResolvedValueOnce({ data, error: null });
+    await expect(operation()).rejects.toThrow();
+  }
+});
+
+it('preserves valid sessions, rejected actions and first-clear results returned by the RPCs', async () => {
+  const session = { roomId: 'room', playerId: 'A', sessionToken: 'session' };
+  const denied = { ok: false, message: '時間已到' };
+  const clear = { correct: true, cooldownUntil: null, remainingAttemptsBeforeCooldown: 3,
+    earnedScore: 120, isFirstBlood: true, isRoomCompleted: true, message: '首殺通關！' };
+  for (const data of [session, denied, clear]) client.rpc.mockResolvedValueOnce({ data, error: null });
+  await expect(remote.joinRoom({ roomCode: 'ABCDEF', displayName: 'A' })).resolves.toEqual(session);
+  await expect(remote.verifyArrival('room', 'session', 'stage', {})).resolves.toEqual(denied);
+  await expect(remote.submitAnswer('room', 'session', 'stage', 'yes')).resolves.toEqual(clear);
+});
+
+it('does not display a recovery code for a player the RPC failed to update', async () => {
+  client.rpc.mockResolvedValue({ data: 'GHT234', error: null });
+  await expect(remote.generateRecoveryCode('room', 'gone')).rejects.toThrow();
+  client.from.mockReturnValue({
+    select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
+    single: vi.fn().mockResolvedValueOnce({ data: { recovery_code: null }, error: null })
+      .mockResolvedValueOnce({ data: { recovery_code: 'GHT234' }, error: null }),
+  });
+  await expect(remote.generateRecoveryCode('room', 'stale')).rejects.toThrow();
+  await expect(remote.generateRecoveryCode('room', 'active')).resolves.toBe('GHT234');
+});
+
+it('does not treat a malformed AI response as usable suggestions', async () => {
+  const request = { field: 'routeHint', blueprint: createSeedBlueprint() } as const;
+  client.functions.invoke.mockResolvedValueOnce({ data: {}, error: null });
+  await expect(remote.runFieldAssist(request)).rejects.toThrow();
+  client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['go north'] }, error: null });
+  await expect(remote.runFieldAssist(request)).resolves.toMatchObject({ suggestions: ['go north'] });
+});
+
+it.each([
+  ['routeRiddle', { suggestions: [] }], ['routeRiddle', { suggestions: ['OK', '  '] }],
+  ['routeRiddle', { suggestions: ['OK'], error: 'failed' }],
+  ['acceptedAnswers', { suggestions: ['OK'], answersDraft: [''] }],
+  ['puzzleHints', { suggestions: ['OK'] }],
+  ['puzzleHints', { suggestions: ['OK'], hintsDraft: [{ title: 'one', content: 'x', unlockDelaySec: 1, penaltyPoints: -1 }] }],
+] as const)('rejects unusable %s responses: %j', async (field, data) => {
+  client.functions.invoke.mockResolvedValueOnce({ data, error: null });
+  await expect(remote.runFieldAssist({ field, blueprint: createSeedBlueprint() })).rejects.toThrow(/格式/);
+});
+
+it('preserves actionable AI errors for both HTTP and JSON failures', async () => {
+  const failure = { error: 'QUOTA_EXCEEDED', message: '今日平台 AI 配額已達上限。' };
+  for (const result of [
+    { data: null, error: { message: 'non-2xx', context: Response.json(failure, { status: 429 }) } },
+    { data: failure, error: null },
+  ]) {
+    client.functions.invoke.mockResolvedValueOnce(result);
+    await expect(remote.runFieldAssist({ field: 'routeRiddle', blueprint: createSeedBlueprint() })).rejects.toThrow(failure.message);
+  }
+});
+
+it('returns usable AI drafts with provider, prompt and application metadata', async () => {
+  const hintsDraft = [{ title: '觀察', content: '向北看', unlockDelaySec: 5, penaltyPoints: 0 }];
+  client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['提示'], hintsDraft, providerLabel: 'Gemini' }, error: null });
+  const result = await remote.runFieldAssist({ field: 'puzzleHints', blueprint: createSeedBlueprint() });
+  expect(result).toMatchObject({ hintsDraft, suggestions: ['提示'], providerLabel: 'Gemini', isFallbackCopyOnly: false });
+  expect(result.fallbackPrompt).toContain('puzzleHints');
+});
+
+it.each(['PRESET_SELECT', 'PLAYER_CREATE', 'HOST_RANDOM'] as const)('creates only configured Supabase teams in %s', async teamRule => {
+  const bp = createSeedBlueprint();
+  vi.spyOn(remote, 'getBlueprint').mockResolvedValue(bp);
+  const addTeams = vi.fn().mockResolvedValue({ error: null });
+  client.from.mockImplementation((table: string) => table === 'teams' ? { insert: addTeams } : {
+    insert: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(), single: () => ({ data: { id: 'room' }, error: null }),
+  });
+  const create = () => remote.createRoom({ playMode: 'TEAM', teamRule, presetTeamNames: ['A', 'B'],
+    blueprintId: bp.id, allowLateJoin: true, allowSplitTeam: false, requireClassSeat: false });
+  await create();
+  if (teamRule === 'PRESET_SELECT') {
+    expect(addTeams.mock.calls[0][0]).toMatchObject([
+      { name: 'A', recommended_start_stage_id: bp.stages[0].id }, { name: 'B', recommended_start_stage_id: bp.stages[1].id },
+    ]);
+    addTeams.mockResolvedValueOnce(failure);
+    await expect(create()).rejects.toThrow('unavailable');
+  } else expect(addTeams).not.toHaveBeenCalled();
+});
+
+it.each([[' ', ''], ['A', ' A ']])('rejects invalid presets (%s, %s) before inserting the room', async (first, second) => {
+  const blueprint = createSeedBlueprint();
+  vi.spyOn(remote, 'getBlueprint').mockResolvedValue(blueprint);
+  await expect(remote.createRoom({ playMode: 'TEAM', teamRule: 'PRESET_SELECT', presetTeamNames: [first, second],
+    blueprintId: blueprint.id, allowLateJoin: true, allowSplitTeam: false, requireClassSeat: false })).rejects.toThrow(/隊伍/);
+  expect(client.from).not.toHaveBeenCalledWith('room_sessions');
+});
+
+it('passes the whole versioned graph to one atomic RPC and propagates rollback', async () => {
+  const bp = createSeedBlueprint('owner');
+  await expect(remote.saveBlueprint(bp)).rejects.toThrow('unavailable');
+  expect(client.from).not.toHaveBeenCalled();
+  expect(client.rpc).toHaveBeenCalledExactlyOnceWith('rpc_save_blueprint', expect.objectContaining({
+    p_expected_updated_at: bp.updatedAt, p_blueprint: expect.objectContaining({ id: bp.id }),
+    p_stages: expect.arrayContaining([expect.objectContaining({ id: bp.stages[0].id })]),
+    p_props: expect.arrayContaining([expect.objectContaining({ stage_id: bp.props[0].stageId })]),
+  }));
+});
+
+it('uses the server ranking on every screen, not incomplete client-side progress rows', async () => {
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() });
+  const state = await localAdapter.getHostConsoleState('room_demo_k7m9p2');
+  const player = await localAdapter.getPlayerState(state.room.id, state.players[0].sessionToken);
+  if (!player) throw new Error('missing demo player');
+  const board = player.leaderboard.map((entry, index) => ({ ...entry, totalScore: 1000 - index }));
+  const roomRow = { id: state.room.id, blueprint_snapshot: state.room.blueprintSnapshot, play_mode: 'TEAM' };
+  client.from.mockImplementation((name: string) => ({
+    data: name === 'room_sessions' ? roomRow : [], error: null,
+    select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), single: vi.fn().mockReturnThis(),
+    order: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+  }));
+  client.rpc.mockImplementation((name: string) => {
+    if (name === 'rpc_host_leaderboard') return { data: board, error: null };
+    if (name === 'rpc_get_player_state') return { data: { ...player, leaderboard: board }, error: null };
+    return { data: { ...state, progress: [], leaderboard: board }, error: null };
+  });
+  expect((await remote.getHostConsoleState(state.room.id)).leaderboard).toEqual(board);
+  expect((await remote.getPlayerState(state.room.id, 'fixture'))?.leaderboard).toEqual(board);
+  expect((await remote.getProjectorState(state.room.roomCode))?.leaderboard).toEqual(board);
+});
+
+it('keeps the old save token on failure and uses the precise server revision on the next save', async () => {
+  const blueprint = createSeedBlueprint('owner');
+  const version = { ownerId: 'owner', createdAt: blueprint.createdAt, updatedAt: '2026-12-31T00:00:00.123456+00:00' };
+  client.rpc.mockResolvedValueOnce({ data: version, error: null });
+  const saved = await remote.saveBlueprint(blueprint);
+  expect(saved.updatedAt).toBe(version.updatedAt);
+  await expect(remote.saveBlueprint(saved)).rejects.toThrow('unavailable');
+  expect(client.rpc.mock.lastCall?.[1].p_expected_updated_at).toBe(version.updatedAt);
+  expect(saved.updatedAt).toBe(version.updatedAt);
+});

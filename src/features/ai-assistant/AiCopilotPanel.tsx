@@ -11,6 +11,7 @@ import type {
   StageBlueprint,
 } from '../../types/domain';
 import { SwitchControl } from '../../components/ui/SwitchControl';
+import { showError } from '../../lib/useAction';
 
 interface AiCopilotPanelProps {
   blueprint: GameBlueprint;
@@ -22,7 +23,7 @@ interface AiCopilotPanelProps {
   onApplyText: (text: string) => void;
   onApplyHints: (hints: NonNullable<AiFieldAssistResult['hintsDraft']>) => void;
   onApplyAnswers: (answers: string[]) => void;
-  onUpdateProps: (nextProps: PropAsset[]) => void;
+  onUpdateProps: (update: (props: PropAsset[]) => PropAsset[]) => void;
   qaReport: AiQaReport | null;
   qaLoading: boolean;
   onRunQa: () => void;
@@ -51,12 +52,12 @@ export function AiCopilotPanel({
 
   const handlePlanProps = async () => {
     const suggested = await backend.planStageProps(blueprint, stage);
-    onUpdateProps([...blueprint.props, ...suggested]);
+    onUpdateProps(props => [...props, ...suggested]);
   };
 
   const updateOneProp = (id: string, patch: Partial<PropAsset>) => {
-    onUpdateProps(
-      blueprint.props.map((p) => {
+    onUpdateProps(props =>
+      props.map((p) => {
         if (p.id !== id) return p;
         const merged = { ...p, ...patch };
         const rebuilt = buildPropImagePrompt(merged, blueprint, promptFormat);
@@ -162,7 +163,7 @@ export function AiCopilotPanel({
           <div className="flex flex-col gap-4">
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold">本關道具卡（{stageProps.length}）</span>
-              <button type="button" className="btn-primary text-xs min-h-[36px] px-3" onClick={handlePlanProps}>
+              <button type="button" className="btn-primary text-xs min-h-[36px] px-3" onClick={() => handlePlanProps().catch(showError)}>
                 <Sparkles size={14} />
                 AI 規劃新道具
               </button>
@@ -282,7 +283,7 @@ export function AiCopilotPanel({
                         className="hidden"
                         onChange={(e) => {
                           const f = e.target.files?.[0];
-                          if (f) handleUploadPropImage(prop.id, f);
+                          if (f) handleUploadPropImage(prop.id, f).catch(showError);
                         }}
                       />
                     </label>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -17,65 +17,61 @@ import {
   UserX,
 } from 'lucide-react';
 import { backend } from '../../services/backend';
+import { startHostSync } from '../../services/hostSync';
+import { useHostProgress } from './useHostProgress';
+import { ProgressMatrix } from './ProgressMatrix';
+import { errorMessage, useAction } from '../../lib/useAction';
 import { applyTheme } from '../../themes/themes';
-import { computeRemainingSeconds, downloadTextFile, exportLeaderboardCsv, formatDurationMs } from '../../lib/gameLogic';
+import { downloadTextFile, exportLeaderboardCsv } from '../../lib/gameLogic';
+import { RoomCountdown } from '../../components/ui/RoomCountdown';
 import type { HostConsoleState } from '../../types/domain';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 
 export function HostConsolePage() {
   const { roomId } = useParams();
+  return roomId ? <RoomConsole key={roomId} roomId={roomId} /> : null;
+}
+
+function RoomConsole({ roomId }: { roomId: string }) {
   const navigate = useNavigate();
   const [state, setState] = useState<HostConsoleState | null>(null);
   const [selectedParticipantId, setSelectedParticipantId] = useState<string | null>(null);
-  const [filter, setFilter] = useState<'all' | 'stuck' | 'done'>('all');
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [broadcastText, setBroadcastText] = useState('');
   const [recoveryInfo, setRecoveryInfo] = useState<{ name: string; code: string } | null>(null);
-  const [nowMs, setNowMs] = useState(Date.now());
-
-  const refresh = useCallback(async () => {
-    if (!roomId) return;
-    const next = await backend.getHostConsoleState(roomId);
-    setState(next);
-    applyTheme(next.room.blueprintSnapshot.themeId);
-    if (!selectedParticipantId && next.leaderboard[0]) {
-      setSelectedParticipantId(next.leaderboard[0].participantId);
-    }
-  }, [roomId, selectedParticipantId]);
+  const { pending, run } = useAction();
+  const [loadError, setLoadError] = useState('');
+  const sync = useRef<ReturnType<typeof startHostSync> | null>(null);
+  const refresh = () => sync.current?.refresh();
+  const progress = useHostProgress(state);
+  const { byParticipant, stuckCount, doneCount } = progress;
+  const activePlayers = useMemo(() => state?.players.filter(player => !player.isKicked) ?? [], [state]);
 
   useEffect(() => {
-    if (!roomId) return;
-    refresh();
-    const unsub = backend.subscribeRoom(roomId, refresh);
-    const tick = setInterval(() => setNowMs(Date.now()), 1000);
+    const current = startHostSync({
+      backend, roomId,
+      onState(next) {
+        setLoadError('');
+        setState(next);
+        applyTheme(next.room.blueprintSnapshot.themeId);
+        setSelectedParticipantId(selected => next.leaderboard.some(entry => entry.participantId === selected)
+          ? selected : next.leaderboard[0]?.participantId ?? null);
+      },
+      onError: error => setLoadError(errorMessage(error)),
+    });
+    sync.current = current;
     return () => {
-      unsub();
-      clearInterval(tick);
+      sync.current = null;
+      current.stop();
     };
-  }, [roomId, refresh]);
+  }, [roomId]);
 
-  if (!state || !roomId) {
-    return <div className="min-h-dvh flex items-center justify-center text-[var(--ink-muted)]">載入控場台中...</div>;
+  if (!state) {
+    return <div className="min-h-dvh flex items-center justify-center text-[var(--ink-muted)]">{loadError || '載入控場台中...'}</div>;
   }
 
-  const { room, teams, players, progress, broadcasts, leaderboard } = state;
+  const { room, teams, broadcasts, leaderboard } = state;
   const stages = room.blueprintSnapshot.stages;
-  const remainingSec = computeRemainingSeconds(room, nowMs);
-  const stuckMs = room.blueprintSnapshot.antiCheatConfig.stuckAlertMinutes * 60_000;
-  const activePlayers = players.filter((p) => !p.isKicked);
-
-  const isParticipantStuck = (participantId: string) =>
-    progress.some((pr) => {
-      if (pr.participantId !== participantId || pr.status === 'CLEARED') return false;
-      const ref = pr.arrivedAt ?? pr.startedNavigatingAt;
-      return ref ? nowMs - new Date(ref).getTime() >= stuckMs : false;
-    });
-
-  const filteredEntries = leaderboard.filter((e) => {
-    if (filter === 'done') return e.isCompleted;
-    if (filter === 'stuck') return isParticipantStuck(e.participantId);
-    return true;
-  });
 
   const selectedEntry = leaderboard.find((e) => e.participantId === selectedParticipantId) ?? leaderboard[0];
   const selectedMembers = selectedEntry
@@ -83,9 +79,6 @@ export function HostConsolePage() {
       ? activePlayers.filter((p) => p.teamId === selectedEntry.participantId)
       : activePlayers.filter((p) => p.id === selectedEntry.participantId)
     : [];
-
-  const stuckCount = leaderboard.filter((e) => isParticipantStuck(e.participantId)).length;
-  const doneCount = leaderboard.filter((e) => e.isCompleted).length;
 
   const handleExportCsv = () => {
     const csv = exportLeaderboardCsv(room, leaderboard);
@@ -96,6 +89,7 @@ export function HostConsolePage() {
     <div className="min-h-dvh flex flex-col">
       {/* 頂部指令列 */}
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]">
+        {loadError && <p role="alert" className="p-3 text-[var(--danger)]">同步失敗：{loadError}</p>}
         <div className="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button type="button" className="btn-outline min-h-[38px] px-2.5" onClick={() => navigate('/host/dashboard')}>
@@ -107,22 +101,23 @@ export function HostConsolePage() {
             </span>
             <span className="inline-flex items-center gap-1.5 font-mono-code font-bold text-base text-[var(--primary)]">
               <Clock size={16} />
-              {formatDurationMs(remainingSec * 1000)}
+              <RoomCountdown room={room} />
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {room.status === 'WAITING' && (
               <>
-                {room.playMode === 'TEAM' && (
+                {room.playMode === 'TEAM' && room.teamRule === 'HOST_RANDOM' && (
                   <button
                     type="button"
                     className="btn-outline text-sm min-h-[38px]"
-                    onClick={async () => {
+                    disabled={pending}
+                    onClick={() => run(async () => {
                       const count = Math.max(2, Math.ceil(activePlayers.length / 4));
                       await backend.randomizeTeams(roomId, count);
-                      refresh();
-                    }}
+                      await refresh();
+                    })}
                   >
                     <Shuffle size={15} />
                     隨機分組
@@ -131,10 +126,11 @@ export function HostConsolePage() {
                 <button
                   type="button"
                   className="btn-primary text-sm min-h-[38px]"
-                  onClick={async () => {
+                  disabled={pending}
+                  onClick={() => run(async () => {
                     await backend.updateRoomStatus(roomId, 'PLAYING');
-                    refresh();
-                  }}
+                    await refresh();
+                  })}
                 >
                   <Play size={15} />
                   統一開始遊戲
@@ -145,10 +141,11 @@ export function HostConsolePage() {
               <button
                 type="button"
                 className="btn-outline text-sm min-h-[38px]"
-                onClick={async () => {
+                disabled={pending}
+                onClick={() => run(async () => {
                   await backend.updateRoomStatus(roomId, 'PAUSED');
-                  refresh();
-                }}
+                  await refresh();
+                })}
               >
                 <Pause size={15} />
                 暫停全場
@@ -158,10 +155,11 @@ export function HostConsolePage() {
               <button
                 type="button"
                 className="btn-primary text-sm min-h-[38px]"
-                onClick={async () => {
+                disabled={pending}
+                onClick={() => run(async () => {
                   await backend.updateRoomStatus(roomId, 'PLAYING');
-                  refresh();
-                }}
+                  await refresh();
+                })}
               >
                 <Play size={15} />
                 繼續遊戲
@@ -170,10 +168,11 @@ export function HostConsolePage() {
             <button
               type="button"
               className="btn-outline text-sm min-h-[38px]"
-              onClick={async () => {
+              disabled={pending}
+              onClick={() => run(async () => {
                 await backend.extendRoomTime(roomId, 300);
-                refresh();
-              }}
+                await refresh();
+              })}
             >
               <Plus size={15} />
               加時 5 分
@@ -194,12 +193,13 @@ export function HostConsolePage() {
               <button
                 type="button"
                 className="btn-outline text-sm min-h-[38px] text-[var(--danger)]"
-                onClick={async () => {
+                disabled={pending}
+                onClick={() => run(async () => {
                   if (confirm('確定要結束本場遊戲並鎖定作答嗎？')) {
                     await backend.updateRoomStatus(roomId, 'ENDED');
-                    refresh();
+                    await refresh();
                   }
-                }}
+                })}
               >
                 <Square size={14} />
                 結束
@@ -217,9 +217,9 @@ export function HostConsolePage() {
         {/* 單排 KPI 摘要條 */}
         <section className="surface-panel grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border)]">
           <div className="p-4">
-            <p className="text-xs text-[var(--ink-muted)]">在線單位</p>
+            <p className="text-xs text-[var(--ink-muted)]">已加入人數</p>
             <p className="text-2xl font-bold mt-1 tabular-nums">
-              {room.playMode === 'TEAM' ? `${teams.length} 隊（${activePlayers.length} 人）` : `${activePlayers.length} 人`}
+              {activePlayers.length} 人{room.playMode === 'TEAM' && `（共 ${teams.length} 隊）`}
             </p>
           </div>
           <div className="p-4">
@@ -240,92 +240,7 @@ export function HostConsolePage() {
 
         {/* 左 70% 即時戰況矩陣 / 右 30% 隊伍救援抽屜 */}
         <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-5 items-start">
-          <div className="flex flex-col gap-3 min-w-0">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <h2 className="font-bold text-lg">各隊即時進度矩陣</h2>
-              <div className="flex gap-1.5">
-                {[
-                  { id: 'all' as const, label: '全部' },
-                  { id: 'stuck' as const, label: `卡關預警 (${stuckCount})` },
-                  { id: 'done' as const, label: `已完賽 (${doneCount})` },
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setFilter(f.id)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] border cursor-pointer ${
-                      filter === f.id
-                        ? 'bg-[var(--primary)] text-[var(--primary-ink)] border-[var(--primary)]'
-                        : 'bg-[var(--surface)] border-[var(--border-strong)]'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="matrix-table-wrapper" tabIndex={0} role="region" aria-label="即時進度矩陣">
-              <table className="matrix-table">
-                <thead>
-                  <tr>
-                    <th>名稱</th>
-                    <th>積分</th>
-                    <th>有效耗時</th>
-                    {stages.map((s, idx) => (
-                      <th key={s.id}>{s.isFinalStage ? '最終壓軸' : `第 ${idx + 1} 關`}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredEntries.map((entry) => {
-                    const selected = entry.participantId === selectedEntry?.participantId;
-                    return (
-                      <tr
-                        key={entry.participantId}
-                        className={`cursor-pointer ${selected ? 'is-selected' : ''}`}
-                        onClick={() => setSelectedParticipantId(entry.participantId)}
-                      >
-                        <th>{entry.name}</th>
-                        <td data-label="積分" className="font-mono-code font-bold">{entry.totalScore}</td>
-                        <td data-label="有效耗時" className="font-mono-code">{formatDurationMs(entry.effectiveElapsedMs)}</td>
-                        {stages.map((s, idx) => {
-                          const pr = progress.find((p) => p.participantId === entry.participantId && p.stageId === s.id);
-                          const stuck =
-                            pr &&
-                            pr.status !== 'CLEARED' &&
-                            (pr.arrivedAt ?? pr.startedNavigatingAt) &&
-                            nowMs - new Date(pr.arrivedAt ?? pr.startedNavigatingAt!).getTime() >= stuckMs;
-                          const label = !pr
-                            ? '未開始'
-                            : pr.status === 'CLEARED'
-                            ? '已過關'
-                            : pr.status === 'SOLVING'
-                            ? stuck
-                              ? '解題中·卡關'
-                              : '解題中'
-                            : '前往中';
-                          const cls =
-                            pr?.status === 'CLEARED'
-                              ? 'bg-[var(--success-bg)] text-[var(--success)]'
-                              : stuck
-                              ? 'bg-[var(--danger-bg)] text-[var(--danger)] font-bold'
-                              : pr?.status === 'NAVIGATING' || pr?.status === 'SOLVING'
-                              ? 'bg-[var(--warning-bg)] text-[var(--warning)]'
-                              : 'bg-[var(--surface-muted)] text-[var(--ink-muted)]';
-                          return (
-                            <td key={s.id} data-label={s.isFinalStage ? '最終壓軸' : `第 ${idx + 1} 關`}>
-                              <span className={`px-2 py-0.5 text-xs rounded-[var(--radius-sm)] ${cls}`}>{label}</span>
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <ProgressMatrix state={state} progress={progress} selectedId={selectedEntry?.participantId} onSelect={setSelectedParticipantId} />
 
           <aside className="surface-panel p-5 flex flex-col gap-4">
             {selectedEntry ? (
@@ -343,10 +258,11 @@ export function HostConsolePage() {
                           type="button"
                           title={`產生 ${m.displayName} 重連碼`}
                           className="text-[var(--primary)] cursor-pointer"
-                          onClick={async () => {
+                          disabled={pending}
+                          onClick={() => run(async () => {
                             const code = await backend.generateRecoveryCode(roomId, m.id);
                             setRecoveryInfo({ name: m.displayName, code });
-                          }}
+                          })}
                         >
                           <KeyRound size={13} />
                         </button>
@@ -354,12 +270,13 @@ export function HostConsolePage() {
                           type="button"
                           title={`移除 ${m.displayName}`}
                           className="text-[var(--danger)] cursor-pointer"
-                          onClick={async () => {
+                          disabled={pending}
+                          onClick={() => run(async () => {
                             if (confirm(`確定要移除「${m.displayName}」嗎？`)) {
                               await backend.kickPlayer(roomId, m.id);
-                              refresh();
+                              await refresh();
                             }
-                          }}
+                          })}
                         >
                           <UserX size={13} />
                         </button>
@@ -371,7 +288,7 @@ export function HostConsolePage() {
                 <div className="flex flex-col gap-2 border-t border-[var(--border)] pt-3">
                   <p className="text-xs font-semibold text-[var(--ink-muted)]">關卡救援操作</p>
                   {stages.map((s) => {
-                    const pr = progress.find((p) => p.participantId === selectedEntry.participantId && p.stageId === s.id);
+                    const pr = byParticipant.get(selectedEntry.participantId)?.get(s.id);
                     return (
                       <div key={s.id} className="flex items-center justify-between gap-2 text-sm py-1.5 border-b border-[var(--border)]">
                         <span className="truncate">{s.title}</span>
@@ -381,10 +298,11 @@ export function HostConsolePage() {
                               type="button"
                               title="強制解鎖到達"
                               className="px-2 py-1 text-xs rounded-[var(--radius-sm)] border border-[var(--border-strong)] hover:bg-[var(--surface-muted)] cursor-pointer"
-                              onClick={async () => {
+                              disabled={pending}
+                              onClick={() => run(async () => {
                                 await backend.overrideForceArrive(roomId, selectedEntry.participantId, s.id);
-                                refresh();
-                              }}
+                                await refresh();
+                              })}
                             >
                               <QrCode size={14} />
                             </button>
@@ -394,10 +312,11 @@ export function HostConsolePage() {
                               type="button"
                               title="補發本關徽章"
                               className="px-2 py-1 text-xs rounded-[var(--radius-sm)] bg-[var(--secondary)] text-[var(--secondary-ink)] cursor-pointer"
-                              onClick={async () => {
+                              disabled={pending}
+                              onClick={() => run(async () => {
                                 await backend.overrideForceClear(roomId, selectedEntry.participantId, s.id);
-                                refresh();
-                              }}
+                                await refresh();
+                              })}
                             >
                               <Award size={14} />
                             </button>
@@ -412,20 +331,22 @@ export function HostConsolePage() {
                   <button
                     type="button"
                     className="btn-outline text-xs flex-1"
-                    onClick={async () => {
+                    disabled={pending}
+                    onClick={() => run(async () => {
                       await backend.adjustParticipantScore(roomId, selectedEntry.participantId, 20, '現場任務獎勵');
-                      refresh();
-                    }}
+                      await refresh();
+                    })}
                   >
                     +20 分
                   </button>
                   <button
                     type="button"
                     className="btn-outline text-xs flex-1"
-                    onClick={async () => {
+                    disabled={pending}
+                    onClick={() => run(async () => {
                       await backend.adjustParticipantScore(roomId, selectedEntry.participantId, -20, '違規扣分');
-                      refresh();
-                    }}
+                      await refresh();
+                    })}
                   >
                     -20 分
                   </button>
@@ -463,12 +384,13 @@ export function HostConsolePage() {
             <button
               type="button"
               className="btn-primary"
-              onClick={async () => {
+              disabled={pending}
+              onClick={() => run(async () => {
                 await backend.sendBroadcast(roomId, broadcastText);
                 setBroadcastText('');
                 setBroadcastOpen(false);
-                refresh();
-              }}
+                await refresh();
+              })}
             >
               立即廣播
             </button>

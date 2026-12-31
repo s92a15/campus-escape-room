@@ -1,5 +1,4 @@
-import { useEffect, useId, useState } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
+import { useEffect, useEffectEvent, useId, useState } from 'react';
 import { ModalDialog } from './ModalDialog';
 
 interface QrScannerModalProps {
@@ -20,25 +19,35 @@ export function QrScannerModal({
   const elementId = useId().replace(/:/g, '');
   const [error, setError] = useState<string | null>(null);
   const [manualValue, setManualValue] = useState('');
+  const handleDecode = useEffectEvent((text: string) => {
+    onScan(text);
+    onClose();
+  });
 
   useEffect(() => {
     if (!open) return;
-    let scanner: Html5Qrcode | null = null;
+    setError(null);
+    let stop: (() => void) | undefined;
     let active = true;
 
     const timer = setTimeout(async () => {
       try {
-        scanner = new Html5Qrcode(elementId);
+        const { Html5Qrcode } = await import('html5-qrcode');
+        if (!active) return;
+        const scanner = new Html5Qrcode(elementId);
         await scanner.start(
           { facingMode: 'environment' },
           { fps: 10, qrbox: { width: 220, height: 220 } },
           (decodedText) => {
             if (!active) return;
-            onScan(decodedText);
-            onClose();
+            active = false;
+            handleDecode(decodedText);
           },
           () => {}
         );
+        const release = () => { void scanner.stop().catch(() => {}); };
+        if (active) stop = release;
+        else release();
       } catch {
         if (active) setError('無法啟動相機，請確認瀏覽器權限，或使用下方手動輸入。');
       }
@@ -47,11 +56,9 @@ export function QrScannerModal({
     return () => {
       active = false;
       clearTimeout(timer);
-      if (scanner && scanner.isScanning) {
-        scanner.stop().catch(() => {});
-      }
+      stop?.();
     };
-  }, [open, elementId, onScan, onClose]);
+  }, [open, elementId]);
 
   return (
     <ModalDialog open={open} onClose={onClose} title={title}>

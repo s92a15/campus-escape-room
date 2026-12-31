@@ -9,6 +9,7 @@ import type {
   Team,
 } from '../types/domain';
 import { THEMES } from '../themes/themes';
+import { SEED_ROOM_CODE } from './demoRoom';
 
 const SAMPLE_CLUE_MAP_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(`
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500">
@@ -38,7 +39,7 @@ const SAMPLE_CLUE_MAP_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(`
 
 export const SEED_BLUEPRINT_ID = 'bp_school_history_1928';
 export const SEED_ROOM_ID = 'room_demo_k7m9p2';
-export const SEED_ROOM_CODE = 'K7M9P2';
+export { SEED_ROOM_CODE };
 
 export function createSeedBlueprint(ownerId = 'host_demo'): GameBlueprint {
   const now = new Date().toISOString();

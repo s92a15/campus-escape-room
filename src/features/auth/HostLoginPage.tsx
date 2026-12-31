@@ -18,7 +18,7 @@ export function HostLoginPage() {
     applyTheme('campus');
     backend.getHostAccount().then((acc) => {
       if (acc?.isApproved) navigate('/host/dashboard');
-    });
+    }).catch(() => setError('無法檢查登入狀態，請稍後再試。'));
   }, [navigate]);
 
   const handleEmailSubmit = async (e: FormEvent) => {

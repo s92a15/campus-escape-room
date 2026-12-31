@@ -58,17 +58,14 @@ describe('computeAnswerSlotCount', () => {
 });
 
 describe('computeStageScore', () => {
-  it('applies first blood bonus, hint penalties, free wrong attempts, and floor clamping', () => {
+  it('adds first blood and subtracts both hint types without extra deductions or clamping', () => {
     expect(
       computeStageScore({
         baseScore: 100,
         firstBloodBonus: 20,
         isFirstBlood: true,
-        hintPenaltyTotal: 15,
-        wrongAttempts: 4,
-        freeWrongAttempts: 2,
-        wrongAnswerPenalty: 5,
-        minStageScore: 10,
+        puzzlePenalty: 15,
+        routePenalty: 10,
       })
     ).toBe(95);
 
@@ -77,13 +74,10 @@ describe('computeStageScore', () => {
         baseScore: 50,
         firstBloodBonus: 0,
         isFirstBlood: false,
-        hintPenaltyTotal: 80,
-        wrongAttempts: 5,
-        freeWrongAttempts: 1,
-        wrongAnswerPenalty: 10,
-        minStageScore: 10,
+        puzzlePenalty: 80,
+        routePenalty: 0,
       })
-    ).toBe(10);
+    ).toBe(-30);
   });
 });
 

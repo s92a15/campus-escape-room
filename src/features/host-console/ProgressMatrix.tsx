@@ -1,0 +1,105 @@
+import { memo, useState } from 'react';
+import { formatDurationMs } from '../../lib/gameLogic';
+import type { HostConsoleState } from '../../types/domain';
+import type { useHostProgress } from './useHostProgress';
+
+interface ProgressMatrixProps {
+  state: HostConsoleState;
+  progress: ReturnType<typeof useHostProgress>;
+  selectedId?: string;
+  onSelect: (id: string) => void;
+}
+
+export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, selectedId, onSelect }: ProgressMatrixProps) {
+  const [filter, setFilter] = useState<'all' | 'stuck' | 'done'>('all');
+  const { leaderboard } = state;
+  const stages = state.room.blueprintSnapshot.stages;
+  const { byParticipant, stuckParticipants, stuckStages, stuckCount, doneCount } = progress;
+
+  return (
+    <div className="flex flex-col gap-3 min-w-0">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <h2 className="font-bold text-lg">各隊即時進度矩陣</h2>
+        <div className="flex gap-1.5">
+          {[
+            { id: 'all' as const, label: '全部' },
+            { id: 'stuck' as const, label: `卡關預警 (${stuckCount})` },
+            { id: 'done' as const, label: `已完賽 (${doneCount})` },
+          ].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setFilter(f.id)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] border cursor-pointer ${
+                filter === f.id
+                  ? 'bg-[var(--primary)] text-[var(--primary-ink)] border-[var(--primary)]'
+                  : 'bg-[var(--surface)] border-[var(--border-strong)]'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="matrix-table-wrapper" tabIndex={0} role="region" aria-label="即時進度矩陣">
+        <table className="matrix-table">
+          <thead>
+            <tr>
+              <th>名稱</th>
+              <th>積分</th>
+              <th>有效耗時</th>
+              {stages.map((s, idx) => (
+                <th key={s.id}>{s.isFinalStage ? '最終壓軸' : `第 ${idx + 1} 關`}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {leaderboard.map((entry, rank) => {
+              if (filter === 'done' && !entry.isCompleted) return null;
+              if (filter === 'stuck' && !stuckParticipants.has(entry.participantId)) return null;
+              const selected = entry.participantId === selectedId;
+              return (
+                <tr
+                  key={entry.participantId}
+                  className={`cursor-pointer ${selected ? 'is-selected' : ''}`}
+                  onClick={() => onSelect(entry.participantId)}
+                >
+                  <th>#{rank + 1} {entry.name}</th>
+                  <td data-label="積分" className="font-mono-code font-bold">{entry.totalScore}</td>
+                  <td data-label="有效耗時" className="font-mono-code">{formatDurationMs(entry.effectiveElapsedMs)}</td>
+                  {stages.map((s, idx) => {
+                    const pr = byParticipant.get(entry.participantId)?.get(s.id);
+                    const stuck = pr && stuckStages.has(pr);
+                    const label = !pr
+                      ? '未開始'
+                      : pr.status === 'CLEARED'
+                      ? '已過關'
+                      : pr.status === 'SOLVING'
+                      ? stuck
+                        ? '解題中·卡關'
+                        : '解題中'
+                      : '前往中';
+                    const cls =
+                      pr?.status === 'CLEARED'
+                        ? 'bg-[var(--success-bg)] text-[var(--success)]'
+                        : stuck
+                        ? 'bg-[var(--danger-bg)] text-[var(--danger)] font-bold'
+                        : pr?.status === 'NAVIGATING' || pr?.status === 'SOLVING'
+                        ? 'bg-[var(--warning-bg)] text-[var(--warning)]'
+                        : 'bg-[var(--surface-muted)] text-[var(--ink-muted)]';
+                    return (
+                      <td key={s.id} data-label={s.isFinalStage ? '最終壓軸' : `第 ${idx + 1} 關`}>
+                        <span className={`px-2 py-0.5 text-xs rounded-[var(--radius-sm)] ${cls}`}>{label}</span>
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+});

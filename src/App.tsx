@@ -1,17 +1,20 @@
+import { lazy, Suspense } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { JoinPage } from './features/player/JoinPage';
-import { PlayPage } from './features/player/PlayPage';
-import { HostLoginPage } from './features/auth/HostLoginPage';
-import { HostDashboardPage } from './features/studio/HostDashboardPage';
-import { BlueprintEditorPage } from './features/studio/BlueprintEditorPage';
-import { PrintableKitPage } from './features/printable-kit/PrintableKitPage';
-import { HostConsolePage } from './features/host-console/HostConsolePage';
-import { ProjectorPage } from './features/projector/ProjectorPage';
+
+const PlayPage = lazy(() => import('./features/player/PlayPage').then(module => ({ default: module.PlayPage })));
+const HostLoginPage = lazy(() => import('./features/auth/HostLoginPage').then(module => ({ default: module.HostLoginPage })));
+const HostDashboardPage = lazy(() => import('./features/studio/HostDashboardPage').then(module => ({ default: module.HostDashboardPage })));
+const BlueprintEditorPage = lazy(() => import('./features/studio/BlueprintEditorPage').then(module => ({ default: module.BlueprintEditorPage })));
+const PrintableKitPage = lazy(() => import('./features/printable-kit/PrintableKitPage').then(module => ({ default: module.PrintableKitPage })));
+const HostConsolePage = lazy(() => import('./features/host-console/HostConsolePage').then(module => ({ default: module.HostConsolePage })));
+const ProjectorPage = lazy(() => import('./features/projector/ProjectorPage').then(module => ({ default: module.ProjectorPage })));
 
 export function App() {
   return (
     <HashRouter>
-      <Routes>
+      <Suspense fallback={<div role="status" className="min-h-dvh grid place-items-center">載入中…</div>}>
+        <Routes>
         <Route path="/" element={<JoinPage />} />
         <Route path="/play" element={<PlayPage />} />
         <Route path="/host" element={<HostLoginPage />} />
@@ -21,7 +24,8 @@ export function App() {
         <Route path="/host/room/:roomId" element={<HostConsolePage />} />
         <Route path="/projector/:roomCode" element={<ProjectorPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+        </Routes>
+      </Suspense>
     </HashRouter>
   );
 }

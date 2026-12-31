@@ -15,6 +15,8 @@ import {
   Upload,
 } from 'lucide-react';
 import { backend, isDemoMode } from '../../services/backend';
+import { showError, useAction } from '../../lib/useAction';
+import { importBlueprintJson, prepareNewBlueprint } from '../../services/importBlueprint';
 import { applyTheme, THEMES } from '../../themes/themes';
 import { createSeedBlueprint } from '../../data/seedBlueprint';
 import { downloadTextFile, generateArrivalToken, generateId } from '../../lib/gameLogic';
@@ -24,6 +26,7 @@ import { SwitchControl } from '../../components/ui/SwitchControl';
 
 export function HostDashboardPage() {
   const navigate = useNavigate();
+  const { pending, run } = useAction();
   const [blueprints, setBlueprints] = useState<GameBlueprint[]>([]);
   const [rooms, setRooms] = useState<RoomSession[]>([]);
   const [hostAccount, setHostAccount] = useState<HostAccount | null>(null);
@@ -52,34 +55,14 @@ export function HostDashboardPage() {
   }, []);
 
   const buildFreshSeedBlueprint = useCallback((ownerId: string): GameBlueprint => {
-    const raw = createSeedBlueprint(ownerId);
-    const bpId = generateId('bp');
-    const stageIdMap = new Map<string, string>();
-    const stages = raw.stages.map((s) => {
-      const nextStageId = generateId('st');
-      stageIdMap.set(s.id, nextStageId);
-      return {
-        ...structuredClone(s),
-        id: nextStageId,
-        blueprintId: bpId,
-        arrivalToken: generateArrivalToken(),
-      };
-    });
-    const props = raw.props.map((p) => ({
-      ...structuredClone(p),
-      id: generateId('prop'),
-      blueprintId: bpId,
-      stageId: stageIdMap.get(p.stageId) ?? stages[0]?.id ?? '',
-    }));
-    const now = new Date().toISOString();
-    return { ...raw, id: bpId, ownerId, stages, props, createdAt: now, updatedAt: now };
+    return prepareNewBlueprint(createSeedBlueprint(ownerId), ownerId);
   }, []);
 
   const handleImportDemoBlueprint = async () => {
     const ownerId = hostAccount?.id ?? 'host_demo';
     setSeeding(true);
     try {
-      await backend.saveBlueprint(buildFreshSeedBlueprint(ownerId));
+      await backend.saveBlueprint(buildFreshSeedBlueprint(ownerId), 'insert');
       await loadAll();
     } finally {
       setSeeding(false);
@@ -102,10 +85,11 @@ export function HostDashboardPage() {
       const seedFlagKey = `campus_escape_seeded_${acc.id}`;
       if (bps.length === 0 && !localStorage.getItem(seedFlagKey)) {
         try {
-          const seeded = await backend.saveBlueprint(buildFreshSeedBlueprint(acc.id));
+          const seeded = await backend.saveBlueprint(buildFreshSeedBlueprint(acc.id), 'insert');
           localStorage.setItem(seedFlagKey, '1');
           setBlueprints([seeded]);
-        } catch {
+        } catch (error) {
+          showError(error);
           setBlueprints(bps);
         }
       } else {
@@ -113,7 +97,7 @@ export function HostDashboardPage() {
       }
       setRooms(rms);
       setAiSettings(ai);
-    });
+    }).catch(showError);
   }, [navigate, buildFreshSeedBlueprint]);
 
   const handleCreateBlueprint = async () => {
@@ -184,20 +168,18 @@ export function HostDashboardPage() {
       createdAt: now,
       updatedAt: now,
     };
-    await backend.saveBlueprint(bp);
+    await backend.saveBlueprint(bp, 'insert');
     navigate(`/host/studio/${id}`);
   };
 
   const handleImportJson = async (file: File) => {
     try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as GameBlueprint;
-      parsed.id = generateId('bp');
-      parsed.title = `${parsed.title || '匯入劇本'}（匯入）`;
-      await backend.saveBlueprint(parsed);
+      if (!hostAccount) return;
+      await importBlueprintJson(await file.text(), hostAccount.id, backend);
       await loadAll();
-    } catch {
-      alert('JSON 格式錯誤，無法匯入劇本。');
+    } catch (error) {
+      alert(error instanceof SyntaxError ? 'JSON 格式錯誤，無法匯入劇本。' :
+        error instanceof Error ? error.message : '匯入失敗，請確認劇本格式與連線狀態。');
     }
   };
 
@@ -207,7 +189,7 @@ export function HostDashboardPage() {
       blueprintId: createRoomBp.id,
       playMode,
       teamRule,
-      presetTeamNames: presetTeamsText.split('\n').map((s) => s.trim()).filter(Boolean),
+      presetTeamNames: teamRule === 'PRESET_SELECT' ? presetTeamsText.split('\n').map((s) => s.trim()).filter(Boolean) : undefined,
       allowSplitTeam,
       allowLateJoin,
       requireClassSeat,
@@ -240,10 +222,11 @@ export function HostDashboardPage() {
             <button
               type="button"
               className="btn-outline text-sm"
-              onClick={async () => {
+              disabled={pending}
+              onClick={() => run(async () => {
                 await backend.signOutHost();
                 navigate('/');
-              }}
+              })}
             >
               <LogOut size={16} />
               <span className="hidden sm:inline">登出</span>
@@ -261,7 +244,7 @@ export function HostDashboardPage() {
               <p className="text-sm text-[var(--ink-muted)]">事先建立並測試多場劇本；活動當天點「建立房間」即會凍結快照。</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" className="btn-outline text-sm" disabled={seeding} onClick={handleImportDemoBlueprint}>
+              <button type="button" className="btn-outline text-sm" disabled={seeding || pending} onClick={() => run(handleImportDemoBlueprint)}>
                 <BookOpen size={16} />
                 {seeding ? '匯入中...' : '匯入範例劇本'}
               </button>
@@ -273,12 +256,13 @@ export function HostDashboardPage() {
                   accept="application/json"
                   className="hidden"
                   onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) handleImportJson(f);
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) handleImportJson(file);
                   }}
                 />
               </label>
-              <button type="button" className="btn-primary text-sm" onClick={handleCreateBlueprint}>
+              <button type="button" className="btn-primary text-sm" disabled={pending} onClick={() => run(handleCreateBlueprint)}>
                 <Plus size={16} />
                 新增劇本
               </button>
@@ -327,10 +311,11 @@ export function HostDashboardPage() {
                       type="button"
                       className="btn-outline text-sm"
                       aria-label="複製劇本"
-                      onClick={async () => {
+                      disabled={pending}
+                      onClick={() => run(async () => {
                         await backend.duplicateBlueprint(bp.id);
-                        loadAll();
-                      }}
+                        await loadAll();
+                      })}
                     >
                       <Copy size={15} />
                     </button>
@@ -346,12 +331,13 @@ export function HostDashboardPage() {
                       type="button"
                       className="btn-outline text-sm text-[var(--danger)]"
                       aria-label="刪除劇本"
-                      onClick={async () => {
+                      disabled={pending}
+                      onClick={() => run(async () => {
                         if (confirm(`確定要刪除劇本「${bp.title}」嗎？`)) {
                           await backend.deleteBlueprint(bp.id);
-                          loadAll();
+                          await loadAll();
                         }
-                      }}
+                      })}
                     >
                       <Trash2 size={15} />
                     </button>
@@ -486,7 +472,7 @@ export function HostDashboardPage() {
             <button type="button" className="btn-outline" onClick={() => setCreateRoomBp(null)}>
               取消
             </button>
-            <button type="button" className="btn-primary" onClick={handleCreateRoom}>
+            <button type="button" className="btn-primary" disabled={pending} onClick={() => run(handleCreateRoom)}>
               建立並進入控場台
             </button>
           </div>
@@ -591,10 +577,11 @@ export function HostDashboardPage() {
               <button
                 type="button"
                 className="btn-primary"
-                onClick={async () => {
+                disabled={pending}
+                onClick={() => run(async () => {
                   await backend.saveAiSettings(aiSettings);
                   setAiOpen(false);
-                }}
+                })}
               >
                 儲存設定
               </button>

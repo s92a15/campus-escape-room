@@ -1,4 +1,5 @@
 import type {
+  CreateRoomParams,
   GameBlueprint,
   LeaderboardEntry,
   MatchOptions,
@@ -124,20 +125,10 @@ export function computeStageScore(params: {
   baseScore: number;
   firstBloodBonus: number;
   isFirstBlood: boolean;
-  hintPenaltyTotal: number;
-  wrongAttempts: number;
-  freeWrongAttempts: number;
-  wrongAnswerPenalty: number;
-  minStageScore: number;
+  puzzlePenalty: number;
+  routePenalty: number;
 }): number {
-  const penalizedWrongs = Math.max(0, params.wrongAttempts - params.freeWrongAttempts);
-  const wrongPenaltyTotal = penalizedWrongs * params.wrongAnswerPenalty;
-  const raw =
-    params.baseScore +
-    (params.isFirstBlood ? params.firstBloodBonus : 0) -
-    params.hintPenaltyTotal -
-    wrongPenaltyTotal;
-  return Math.max(params.minStageScore, raw);
+  return params.baseScore + (params.isFirstBlood ? params.firstBloodBonus : 0) - params.puzzlePenalty - params.routePenalty;
 }
 
 export function computeEffectiveElapsedMs(room: Pick<RoomSession, 'startedAt' | 'pausedAt' | 'totalPausedMs' | 'endedAt'>, nowMs = Date.now()): number {
@@ -201,7 +192,7 @@ export function buildLeaderboard(params: {
             name: player.displayName,
             memberNames: [player.displayName],
             progressRows: pProg,
-            scoreAdjustment: 0,
+            scoreAdjustment: player.scoreAdjustment ?? 0,
             totalRequired,
             completionBonus,
             room,
@@ -237,7 +228,8 @@ function toLeaderboardEntry(params: {
 
   const effectiveElapsedMs =
     isCompleted && lastClearedAt && room.startedAt
-      ? Math.max(0, new Date(lastClearedAt).getTime() - new Date(room.startedAt).getTime() - room.totalPausedMs)
+      ? cleared.find(row => row.clearedAt === lastClearedAt)?.clearedElapsedMs
+        ?? Math.max(0, Date.parse(lastClearedAt) - Date.parse(room.startedAt) - room.totalPausedMs)
       : computeEffectiveElapsedMs(room, nowMs);
 
   return {
@@ -253,7 +245,7 @@ function toLeaderboardEntry(params: {
     effectiveElapsedMs,
     lastClearedAt,
     totalWrongAttempts: progressRows.reduce((acc, r) => acc + r.wrongAttempts, 0),
-    totalHintsUnlocked: progressRows.reduce((acc, r) => acc + r.unlockedHintIds.length, 0),
+    totalHintsUnlocked: progressRows.reduce((acc, row) => acc + row.unlockedHintIds.length + row.unlockedRouteHintIds.length, 0),
   };
 }
 
@@ -270,10 +262,10 @@ export function sortLeaderboard(entries: LeaderboardEntry[]): LeaderboardEntry[]
     // 3. Shorter effective elapsed time
     if (a.effectiveElapsedMs !== b.effectiveElapsedMs) return a.effectiveElapsedMs - b.effectiveElapsedMs;
     // 4. Earlier last cleared timestamp
-    if (a.lastClearedAt && b.lastClearedAt) {
+    if (a.lastClearedAt && b.lastClearedAt && a.lastClearedAt !== b.lastClearedAt) {
       return new Date(a.lastClearedAt).getTime() - new Date(b.lastClearedAt).getTime();
     }
-    return 0;
+    return a.participantId < b.participantId ? -1 : a.participantId > b.participantId ? 1 : 0;
   });
 }
 
@@ -380,7 +372,18 @@ export function isStageUnlockedForParticipant(
     return normalStages.every((s) => clearedStageIds.has(s.id));
   }
   if (orderMode === 'FREE') return true;
-  const idx = normalStages.findIndex((s) => s.id === stage.id);
-  if (idx <= 0) return true;
-  return clearedStageIds.has(normalStages[idx - 1].id);
+  return normalStages.every(previous => previous.orderIndex >= stage.orderIndex || clearedStageIds.has(previous.id));
+}
+
+export function presetTeamNames(params: CreateRoomParams): string[] {
+  if (params.playMode !== 'TEAM' || params.teamRule !== 'PRESET_SELECT') return [];
+  const names = (params.presetTeamNames ?? []).map(name => name.trim()).filter(Boolean);
+  if (!names.length) throw new Error('請至少設定一支預設隊伍。');
+  if (new Set(names).size !== names.length) throw new Error('隊伍名稱不可重複。');
+  return names;
+}
+
+export function recommendedStart(blueprint: GameBlueprint, index: number) {
+  const stages = blueprint.stages.filter(stage => !stage.isFinalStage).sort((left, right) => left.orderIndex - right.orderIndex);
+  return stages[blueprint.orderMode === 'SEQUENTIAL' ? 0 : index % stages.length]?.id ?? null;
 }

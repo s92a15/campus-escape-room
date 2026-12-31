@@ -10,6 +10,7 @@ export function PrintableKitPage() {
   const { blueprintId } = useParams();
   const navigate = useNavigate();
   const [bp, setBp] = useState<GameBlueprint | null>(null);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (!blueprintId) return;
@@ -17,12 +18,12 @@ export function PrintableKitPage() {
       if (loaded) {
         setBp(loaded);
         applyTheme(loaded.themeId);
-      }
-    });
+      } else setError('找不到劇本。');
+    }).catch(() => setError('載入列印包失敗，請稍後再試。'));
   }, [blueprintId]);
 
   if (!bp) {
-    return <div className="min-h-dvh flex items-center justify-center text-[var(--ink-muted)]">載入列印包中...</div>;
+    return <div className="min-h-dvh flex items-center justify-center text-[var(--ink-muted)]">{error || '載入列印包中...'}</div>;
   }
 
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
