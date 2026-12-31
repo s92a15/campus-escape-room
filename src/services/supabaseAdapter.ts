@@ -34,11 +34,14 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
     async getHostAccount(): Promise<HostAccount | null> {
       const { data } = await supabase.auth.getUser();
       if (!data.user) return null;
-      const { data: profile } = await supabase
+      const { data: profile, error: profileErr } = await supabase
         .from('host_profiles')
         .select('email, display_name, is_approved, is_admin')
         .eq('id', data.user.id)
         .maybeSingle();
+      if (profileErr) {
+        throw new Error(`讀取主持人權限失敗：${profileErr.message}`);
+      }
       return {
         id: data.user.id,
         email: profile?.email ?? data.user.email ?? '',
