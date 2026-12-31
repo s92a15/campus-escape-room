@@ -1,0 +1,154 @@
+import { useRef, useState } from 'react';
+import type { AnswerInputMode } from '../../types/domain';
+
+interface CharacterSlotInputProps {
+  value: string;
+  onChange: (next: string) => void;
+  slotCount: number;
+  mode?: AnswerInputMode;
+  allowOverflow?: boolean;
+  label?: string;
+  placeholder?: string;
+  disabled?: boolean;
+  onEnter?: () => void;
+  uppercase?: boolean;
+  id?: string;
+}
+
+/**
+ * IME-safe character-slot answer input.
+ * Uses a single transparent native <input> so Zhuyin/Cangjie/Pinyin composition
+ * and multi-character paste never break across slots.
+ */
+export function CharacterSlotInput({
+  value,
+  onChange,
+  slotCount,
+  mode = 'BOXED',
+  allowOverflow = false,
+  label,
+  placeholder = '輸入通關答案',
+  disabled = false,
+  onEnter,
+  uppercase = false,
+  id,
+}: CharacterSlotInputProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [focused, setFocused] = useState(false);
+  const [isComposing, setIsComposing] = useState(false);
+
+  if (mode === 'TEXT') {
+    return (
+      <div className="flex flex-col gap-1.5">
+        {label && (
+          <label htmlFor={id} className="text-sm font-medium text-[var(--ink-muted)]">
+            {label}
+          </label>
+        )}
+        <input
+          ref={inputRef}
+          id={id}
+          type="text"
+          className="field-input"
+          value={value}
+          placeholder={placeholder}
+          disabled={disabled}
+          onChange={(e) => onChange(uppercase ? e.target.value.toUpperCase() : e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && onEnter) {
+              e.preventDefault();
+              onEnter();
+            }
+          }}
+        />
+      </div>
+    );
+  }
+
+  const chars = Array.from(value);
+  const visibleSlots = Math.max(slotCount, allowOverflow ? chars.length : slotCount);
+  const activeIndex = Math.min(chars.length, Math.max(0, visibleSlots - 1));
+
+  const handleChange = (raw: string) => {
+    const next = uppercase ? raw.toUpperCase() : raw;
+    if (isComposing) {
+      onChange(next);
+      return;
+    }
+    const clean = next.replace(/\s+/g, '');
+    if (!allowOverflow) {
+      onChange(Array.from(clean).slice(0, slotCount).join(''));
+    } else {
+      onChange(clean);
+    }
+  };
+
+  return (
+    <div className="flex flex-col items-center gap-2">
+      {label && (
+        <label htmlFor={id} className="text-sm font-medium text-[var(--ink-muted)]">
+          {label}（共 {slotCount} 字{allowOverflow ? '，可依寫法延伸' : ''}）
+        </label>
+      )}
+      <div
+        className="relative flex flex-wrap items-center justify-center gap-2 w-full"
+        onClick={() => inputRef.current?.focus()}
+      >
+        <input
+          ref={inputRef}
+          id={id}
+          type="text"
+          value={value}
+          disabled={disabled}
+          autoComplete="off"
+          autoCapitalize={uppercase ? 'characters' : 'off'}
+          spellCheck={false}
+          aria-label={label ? `${label}（共 ${slotCount} 字）` : `輸入通關答案（共 ${slotCount} 字）`}
+          className="absolute inset-0 w-full h-full opacity-0 cursor-text z-10"
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onCompositionStart={() => setIsComposing(true)}
+          onCompositionEnd={(e) => {
+            setIsComposing(false);
+            const raw = uppercase ? e.currentTarget.value.toUpperCase() : e.currentTarget.value;
+            const clean = raw.replace(/\s+/g, '');
+            onChange(allowOverflow ? clean : Array.from(clean).slice(0, slotCount).join(''));
+          }}
+          onChange={(e) => handleChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !isComposing && !e.nativeEvent.isComposing && onEnter) {
+              e.preventDefault();
+              onEnter();
+            }
+          }}
+        />
+        {Array.from({ length: visibleSlots }).map((_, idx) => {
+          const ch = chars[idx] ?? '';
+          const isActive = focused && !disabled && idx === activeIndex;
+          return (
+            <div
+              key={idx}
+              aria-hidden="true"
+              className="flex items-center justify-center min-w-[46px] min-h-[50px] px-1 text-xl font-bold font-mono-code select-none"
+              style={{
+                backgroundColor: disabled ? 'var(--surface-muted)' : 'var(--surface)',
+                color: 'var(--ink)',
+                borderWidth: isActive ? '2px' : '1.5px',
+                borderStyle: 'solid',
+                borderColor: isActive ? 'var(--primary)' : ch ? 'var(--border-strong)' : 'var(--border)',
+                borderRadius: 'var(--radius-sm)',
+                opacity: disabled ? 0.65 : 1,
+                transform: isActive ? 'translateY(-1px)' : 'none',
+              }}
+            >
+              {ch || (isActive ? <span className="inline-block w-0.5 h-6 bg-[var(--primary)] animate-pulse" /> : '')}
+            </div>
+          );
+        })}
+      </div>
+      {isComposing && (
+        <p className="text-xs text-[var(--ink-muted)]">組字中：{value}</p>
+      )}
+    </div>
+  );
+}

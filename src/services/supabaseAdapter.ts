@@ -1,0 +1,698 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type {
+  AiFieldAssistRequest,
+  AiFieldAssistResult,
+  AiQaReport,
+  BackendAdapter,
+  BroadcastMessage,
+  CreateRoomParams,
+  EventLog,
+  GameBlueprint,
+  HostAccount,
+  HostAiSettings,
+  HostConsoleState,
+  JoinRoomParams,
+  Player,
+  PlayerSessionState,
+  PropAsset,
+  RoomSession,
+  RoomStatus,
+  StageBlueprint,
+  StageProgress,
+  SubmitAnswerResult,
+  Team,
+} from '../types/domain';
+import { buildLeaderboard, generateCode, generateId } from '../lib/gameLogic';
+import { localAdapter } from './localAdapter';
+
+export function createSupabaseAdapter(url: string, anonKey: string): BackendAdapter {
+  const supabase: SupabaseClient = createClient(url, anonKey);
+
+  return {
+    mode: 'supabase',
+
+    async getHostAccount(): Promise<HostAccount | null> {
+      const { data } = await supabase.auth.getUser();
+      if (!data.user) return null;
+      const { data: profile } = await supabase
+        .from('host_profiles')
+        .select('email, display_name, is_approved, is_admin')
+        .eq('id', data.user.id)
+        .maybeSingle();
+      return {
+        id: data.user.id,
+        email: profile?.email ?? data.user.email ?? '',
+        name: profile?.display_name ?? data.user.user_metadata?.full_name ?? '主持人',
+        isApproved: Boolean(profile?.is_approved),
+        isAdmin: Boolean(profile?.is_admin),
+      };
+    },
+
+    async signInHostWithGoogle(): Promise<HostAccount> {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: window.location.origin + window.location.pathname + '#/host' },
+      });
+      if (error) throw error;
+      return { id: 'pending', email: '', name: '重新導向 Google 登入中...', isApproved: false, isAdmin: false };
+    },
+
+    async signOutHost(): Promise<void> {
+      await supabase.auth.signOut();
+    },
+
+    async listBlueprints(): Promise<GameBlueprint[]> {
+      const { data, error } = await supabase
+        .from('game_blueprints')
+        .select('*, stages:stage_blueprints(*), props:prop_assets(*)')
+        .order('updated_at', { ascending: false });
+      if (error) throw error;
+      return (data ?? []).map(mapBlueprintRow);
+    },
+
+    async getBlueprint(id: string): Promise<GameBlueprint | null> {
+      const { data, error } = await supabase
+        .from('game_blueprints')
+        .select('*, stages:stage_blueprints(*), props:prop_assets(*)')
+        .eq('id', id)
+        .maybeSingle();
+      if (error || !data) return null;
+      return mapBlueprintRow(data);
+    },
+
+    async saveBlueprint(bp: GameBlueprint): Promise<GameBlueprint> {
+      const { data: authData } = await supabase.auth.getUser();
+      const ownerId = authData.user?.id ?? bp.ownerId;
+      const now = new Date().toISOString();
+
+      const { error: bpErr } = await supabase.from('game_blueprints').upsert({
+        id: bp.id,
+        owner_id: ownerId,
+        title: bp.title,
+        description: bp.description,
+        target_audience: bp.targetAudience,
+        theme_id: bp.themeId,
+        style_anchor: bp.styleAnchor,
+        cover_image_url: bp.coverImageUrl ?? null,
+        intro_title: bp.introTitle,
+        intro_content: bp.introContent,
+        outro_success_content: bp.outroSuccessContent,
+        outro_timeout_content: bp.outroTimeoutContent,
+        order_mode: bp.orderMode,
+        has_final_stage: bp.hasFinalStage,
+        time_limit_sec: bp.timeLimitSec,
+        scoring_config: bp.scoringConfig,
+        anti_cheat_config: bp.antiCheatConfig,
+        updated_at: now,
+      });
+      if (bpErr) throw bpErr;
+
+      // Sync stage_blueprints
+      const stageRows = bp.stages.map((s, idx) => ({
+        id: s.id,
+        blueprint_id: bp.id,
+        order_index: idx,
+        is_final_stage: s.isFinalStage,
+        title: s.title,
+        location_note: s.locationNote,
+        badge_config: s.badgeConfig,
+        route_riddle: s.routeRiddle,
+        route_riddle_image_url: s.routeRiddleImageUrl ?? null,
+        route_hints: s.routeHints,
+        arrival_mode: s.arrivalMode,
+        arrival_token: s.arrivalToken,
+        arrival_code: s.arrivalCode,
+        arrival_input_mode: s.arrivalInputMode,
+        question_content: s.questionContent,
+        media_attachments: s.mediaAttachments,
+        question_type: s.questionType,
+        choices: s.choices,
+        accepted_answers: s.acceptedAnswers,
+        match_options: s.matchOptions,
+        answer_input_mode: s.answerInputMode,
+        answer_slot_count_override: s.answerSlotCountOverride,
+        puzzle_hints: s.puzzleHints,
+        base_score: s.baseScore,
+        first_blood_bonus: s.firstBloodBonus,
+        explanation: s.explanation,
+        story_fragment: s.storyFragment,
+      }));
+      if (stageRows.length > 0) {
+        const { error: stErr } = await supabase.from('stage_blueprints').upsert(stageRows);
+        if (stErr) throw stErr;
+        const keepIds = `(${stageRows.map((r) => `"${r.id}"`).join(',')})`;
+        await supabase.from('stage_blueprints').delete().eq('blueprint_id', bp.id).not('id', 'in', keepIds);
+      } else {
+        await supabase.from('stage_blueprints').delete().eq('blueprint_id', bp.id);
+      }
+
+      // Sync prop_assets
+      const propRows = bp.props.map((p) => ({
+        id: p.id,
+        blueprint_id: bp.id,
+        stage_id: p.stageId,
+        usage_type: p.usageType,
+        title: p.title,
+        clue_spec: p.clueSpec,
+        aspect_ratio: p.aspectRatio,
+        text_overlay_mode: p.textOverlayMode,
+        overlay_title: p.overlayTitle ?? null,
+        overlay_text: p.overlayText ?? null,
+        prompt_en: p.promptEn,
+        prompt_zh: p.promptZh,
+        negative_prompt: p.negativePrompt,
+        status: p.status,
+        file_url: p.fileUrl ?? null,
+        print_note: p.printNote,
+      }));
+      if (propRows.length > 0) {
+        const { error: pErr } = await supabase.from('prop_assets').upsert(propRows);
+        if (pErr) throw pErr;
+        const keepPropIds = `(${propRows.map((r) => `"${r.id}"`).join(',')})`;
+        await supabase.from('prop_assets').delete().eq('blueprint_id', bp.id).not('id', 'in', keepPropIds);
+      } else {
+        await supabase.from('prop_assets').delete().eq('blueprint_id', bp.id);
+      }
+
+      return { ...bp, ownerId, updatedAt: now };
+    },
+
+    async duplicateBlueprint(id: string): Promise<GameBlueprint> {
+      const orig = await this.getBlueprint(id);
+      if (!orig) throw new Error('找不到劇本');
+      const newId = generateId('bp');
+      return this.saveBlueprint({
+        ...orig,
+        id: newId,
+        title: `${orig.title}（副本）`,
+        stages: orig.stages.map((s) => ({ ...s, id: generateId('st'), blueprintId: newId })),
+        props: orig.props.map((p) => ({ ...p, id: generateId('prop'), blueprintId: newId })),
+      });
+    },
+
+    async deleteBlueprint(id: string): Promise<void> {
+      await supabase.from('game_blueprints').delete().eq('id', id);
+    },
+
+    async listRooms(): Promise<RoomSession[]> {
+      const { data, error } = await supabase
+        .from('room_sessions')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      return (data ?? []).map(mapRoomRow);
+    },
+
+    async createRoom(params: CreateRoomParams): Promise<RoomSession> {
+      const bp = await this.getBlueprint(params.blueprintId);
+      if (!bp) throw new Error('找不到劇本');
+      const { data: authData } = await supabase.auth.getUser();
+      const id = generateId('room');
+      const code = generateCode(6);
+      const { data, error } = await supabase
+        .from('room_sessions')
+        .insert({
+          id,
+          room_code: code,
+          blueprint_id: bp.id,
+          blueprint_snapshot: bp,
+          host_id: authData.user?.id,
+          play_mode: params.playMode,
+          team_rule: params.teamRule,
+          allow_split_team: params.allowSplitTeam,
+          allow_late_join: params.allowLateJoin,
+          require_class_seat: params.requireClassSeat,
+          status: 'WAITING',
+          time_limit_sec: params.timeLimitSec ?? bp.timeLimitSec,
+        })
+        .select('*')
+        .single();
+      if (error) throw error;
+
+      if (params.playMode === 'TEAM' && params.presetTeamNames && params.presetTeamNames.length > 0) {
+        const normalStages = bp.stages.filter((s) => !s.isFinalStage);
+        const rows = params.presetTeamNames
+          .map((name) => name.trim())
+          .filter(Boolean)
+          .map((name, idx) => ({
+            id: generateId('tm'),
+            room_id: id,
+            name,
+            recommended_start_stage_id: normalStages.length > 0 ? normalStages[idx % normalStages.length].id : null,
+            score_adjustment: 0,
+          }));
+        if (rows.length > 0) {
+          await supabase.from('teams').insert(rows);
+        }
+      }
+
+      return mapRoomRow(data);
+    },
+
+    async getHostConsoleState(roomId: string): Promise<HostConsoleState> {
+      const [roomRes, teamsRes, playersRes, progRes, brRes, logRes] = await Promise.all([
+        supabase.from('room_sessions').select('*').eq('id', roomId).single(),
+        supabase.from('teams').select('*').eq('room_id', roomId).order('created_at', { ascending: true }),
+        supabase.from('players').select('*').eq('room_id', roomId),
+        supabase.from('stage_progress').select('*').eq('room_id', roomId),
+        supabase.from('broadcasts').select('*').eq('room_id', roomId).order('created_at', { ascending: false }),
+        supabase.from('event_logs').select('*').eq('room_id', roomId).order('created_at', { ascending: false }).limit(60),
+      ]);
+      const room = mapRoomRow(roomRes.data);
+      const teams = (teamsRes.data ?? []).map(mapTeamRow);
+      const players = (playersRes.data ?? []).map(mapPlayerRow);
+      const progress = (progRes.data ?? []).map(mapProgressRow);
+      const broadcasts = (brRes.data ?? []).map(mapBroadcastRow);
+      const eventLogs = (logRes.data ?? []).map(mapEventLogRow);
+      const leaderboard = buildLeaderboard({ room, teams, players, progress });
+      return { room, teams, players, progress, broadcasts, eventLogs, leaderboard };
+    },
+
+    async updateRoomStatus(roomId: string, status: RoomStatus): Promise<void> {
+      const { data: current } = await supabase
+        .from('room_sessions')
+        .select('started_at, paused_at, total_paused_ms')
+        .eq('id', roomId)
+        .single();
+      const now = Date.now();
+      const patch: Record<string, unknown> = { status };
+      if (status === 'PLAYING') {
+        if (!current?.started_at) patch.started_at = new Date(now).toISOString();
+        if (current?.paused_at) {
+          patch.total_paused_ms = Number(current.total_paused_ms ?? 0) + Math.max(0, now - new Date(String(current.paused_at)).getTime());
+          patch.paused_at = null;
+        }
+      } else if (status === 'PAUSED' && !current?.paused_at) {
+        patch.paused_at = new Date(now).toISOString();
+      } else if (status === 'ENDED') {
+        if (current?.paused_at) {
+          patch.total_paused_ms = Number(current.total_paused_ms ?? 0) + Math.max(0, now - new Date(String(current.paused_at)).getTime());
+          patch.paused_at = null;
+        }
+        patch.ended_at = new Date(now).toISOString();
+      }
+      await supabase.from('room_sessions').update(patch).eq('id', roomId);
+    },
+
+    async extendRoomTime(roomId: string, addSeconds: number): Promise<void> {
+      const { data } = await supabase.from('room_sessions').select('time_limit_sec').eq('id', roomId).single();
+      await supabase.from('room_sessions').update({ time_limit_sec: (data?.time_limit_sec ?? 3600) + addSeconds }).eq('id', roomId);
+    },
+
+    async randomizeTeams(roomId: string, teamCount: number): Promise<void> {
+      await supabase.rpc('rpc_host_randomize_teams', { p_room_id: roomId, p_team_count: teamCount });
+    },
+
+    async sendBroadcast(roomId: string, content: string): Promise<void> {
+      await supabase.from('broadcasts').insert({ id: generateId('br'), room_id: roomId, content });
+    },
+
+    async overrideForceArrive(roomId: string, participantId: string, stageId: string): Promise<void> {
+      await supabase.rpc('rpc_host_override_progress', {
+        p_room_id: roomId,
+        p_participant_id: participantId,
+        p_stage_id: stageId,
+        p_action: 'arrive',
+      });
+    },
+
+    async overrideForceClear(roomId: string, participantId: string, stageId: string): Promise<void> {
+      await supabase.rpc('rpc_host_override_progress', {
+        p_room_id: roomId,
+        p_participant_id: participantId,
+        p_stage_id: stageId,
+        p_action: 'clear',
+      });
+    },
+
+    async adjustParticipantScore(roomId: string, participantId: string, delta: number, note?: string): Promise<void> {
+      await supabase.rpc('rpc_host_adjust_score', {
+        p_room_id: roomId,
+        p_participant_id: participantId,
+        p_delta: delta,
+        p_note: note ?? '',
+      });
+    },
+
+    async generateRecoveryCode(roomId: string, playerId: string): Promise<string> {
+      const { data, error } = await supabase.rpc('rpc_host_generate_recovery_code', {
+        p_room_id: roomId,
+        p_player_id: playerId,
+      });
+      if (error) throw error;
+      return String(data);
+    },
+
+    async kickPlayer(roomId: string, playerId: string): Promise<void> {
+      await supabase.from('players').update({ is_kicked: true }).eq('room_id', roomId).eq('id', playerId);
+    },
+
+    async uploadMediaFile(file: File, folder: string): Promise<string> {
+      const ext = file.name.split('.').pop() || 'bin';
+      const path = `${folder}/${generateId('media')}.${ext}`;
+      const { error } = await supabase.storage.from('escape-media').upload(path, file, { upsert: true });
+      if (error) throw error;
+      return supabase.storage.from('escape-media').getPublicUrl(path).data.publicUrl;
+    },
+
+    async getProjectorState(roomCode: string): Promise<HostConsoleState | null> {
+      const { data } = await supabase.rpc('rpc_get_projector_state', { p_room_code: roomCode });
+      if (!data) return null;
+      const raw = data as HostConsoleState;
+      const leaderboard = buildLeaderboard({
+        room: raw.room,
+        teams: raw.teams ?? [],
+        players: raw.players ?? [],
+        progress: raw.progress ?? [],
+      });
+      return { ...raw, leaderboard };
+    },
+
+    async peekRoomInfo(roomCode: string) {
+      const { data, error } = await supabase.rpc('rpc_peek_room_info', { p_room_code: roomCode });
+      if (error || !data) return null;
+      return data;
+    },
+
+    async joinRoom(params: JoinRoomParams) {
+      const { data, error } = await supabase.rpc('rpc_join_room', {
+        p_room_code: params.roomCode,
+        p_display_name: params.displayName,
+        p_student_meta: params.studentMeta ?? '',
+        p_team_id: params.teamId ?? null,
+        p_new_team_name: params.newTeamName ?? null,
+      });
+      if (error) throw error;
+      return data;
+    },
+
+    async recoverSession(roomCode: string, recoveryCode: string) {
+      const { data, error } = await supabase.rpc('rpc_recover_session', {
+        p_room_code: roomCode,
+        p_recovery_code: recoveryCode,
+      });
+      if (error) throw error;
+      return data;
+    },
+
+    async getPlayerState(roomId: string, sessionToken: string): Promise<PlayerSessionState | null> {
+      const { data, error } = await supabase.rpc('rpc_get_player_state', {
+        p_room_id: roomId,
+        p_session_token: sessionToken,
+      });
+      if (error || !data) return null;
+      return data as PlayerSessionState;
+    },
+
+    async selectStage(roomId: string, sessionToken: string, stageId: string): Promise<void> {
+      await supabase.rpc('rpc_select_stage', { p_room_id: roomId, p_session_token: sessionToken, p_stage_id: stageId });
+    },
+
+    async verifyArrival(roomId, sessionToken, stageId, proof) {
+      const { data, error } = await supabase.rpc('rpc_verify_arrival', {
+        p_room_id: roomId,
+        p_session_token: sessionToken,
+        p_stage_id: stageId,
+        p_qr_token: proof.qrToken ?? null,
+        p_location_code: proof.locationCode ?? null,
+      });
+      if (error) return { ok: false, message: error.message };
+      return data;
+    },
+
+    async submitAnswer(roomId, sessionToken, stageId, submitted): Promise<SubmitAnswerResult> {
+      const { data, error } = await supabase.rpc('rpc_submit_answer', {
+        p_room_id: roomId,
+        p_session_token: sessionToken,
+        p_stage_id: stageId,
+        p_submitted: Array.isArray(submitted) ? submitted : [submitted],
+      });
+      if (error) throw error;
+      return data as SubmitAnswerResult;
+    },
+
+    async unlockHint(roomId, sessionToken, stageId, hintId, kind) {
+      const { data, error } = await supabase.rpc('rpc_unlock_hint', {
+        p_room_id: roomId,
+        p_session_token: sessionToken,
+        p_stage_id: stageId,
+        p_hint_id: hintId,
+        p_kind: kind,
+      });
+      if (error) return { ok: false, message: error.message };
+      return data;
+    },
+
+    async getAiSettings(): Promise<HostAiSettings> {
+      const { data: authData } = await supabase.auth.getUser();
+      if (!authData.user) return localAdapter.getAiSettings();
+      const startOfDay = new Date();
+      startOfDay.setUTCHours(0, 0, 0, 0);
+      const [settingsRes, profileRes, usageRes] = await Promise.all([
+        supabase.from('host_ai_settings').select('*').eq('host_id', authData.user.id).maybeSingle(),
+        supabase.from('host_profiles').select('daily_ai_quota').eq('id', authData.user.id).maybeSingle(),
+        supabase
+          .from('ai_usage_logs')
+          .select('id', { count: 'exact', head: true })
+          .eq('host_id', authData.user.id)
+          .eq('source', 'platform')
+          .gte('created_at', startOfDay.toISOString()),
+      ]);
+      const s = settingsRes.data;
+      return {
+        useByok: Boolean(s?.use_byok),
+        provider: s?.provider === 'openai_compatible' ? 'openai_compatible' : 'gemini',
+        apiBaseUrl: String(s?.api_base_url ?? 'https://api.openai.com/v1'),
+        model: String(s?.model ?? 'gemini-2.5-flash'),
+        reviewModel: String(s?.review_model ?? 'gemini-2.5-pro'),
+        apiKey: String(s?.api_key_encrypted ?? ''),
+        enableDirectImageApi: Boolean(s?.enable_direct_image_api),
+        platformQuotaUsed: Number(usageRes.count ?? 0),
+        platformQuotaLimit: Number(profileRes.data?.daily_ai_quota ?? 120),
+      };
+    },
+
+    async saveAiSettings(settings: HostAiSettings): Promise<HostAiSettings> {
+      const { data: authData } = await supabase.auth.getUser();
+      if (authData.user) {
+        await supabase.from('host_ai_settings').upsert({
+          host_id: authData.user.id,
+          use_byok: settings.useByok,
+          provider: settings.provider,
+          api_base_url: settings.apiBaseUrl,
+          model: settings.model,
+          review_model: settings.reviewModel,
+          api_key_encrypted: settings.apiKey,
+          enable_direct_image_api: settings.enableDirectImageApi,
+        });
+      }
+      return settings;
+    },
+
+    async runFieldAssist(req: AiFieldAssistRequest): Promise<AiFieldAssistResult> {
+      const { data, error } = await supabase.functions.invoke('ai-copilot', {
+        body: { action: 'field_assist', userPrompt: JSON.stringify(req), systemPrompt: 'Return JSON suggestions array.' },
+      });
+      if (error || !data) return localAdapter.runFieldAssist(req);
+      return data as AiFieldAssistResult;
+    },
+
+    async planStageProps(blueprint: GameBlueprint, stage: StageBlueprint): Promise<PropAsset[]> {
+      return localAdapter.planStageProps(blueprint, stage);
+    },
+
+    async runBlueprintQa(blueprint: GameBlueprint): Promise<AiQaReport> {
+      return localAdapter.runBlueprintQa(blueprint);
+    },
+
+    subscribeRoom(roomId: string, onChange: () => void): () => void {
+      const ch = supabase
+        .channel(`room:${roomId}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'room_sessions', filter: `id=eq.${roomId}` }, onChange)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'stage_progress', filter: `room_id=eq.${roomId}` }, onChange)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'broadcasts', filter: `room_id=eq.${roomId}` }, onChange)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'players', filter: `room_id=eq.${roomId}` }, onChange)
+        .subscribe();
+      return () => {
+        supabase.removeChannel(ch);
+      };
+    },
+  };
+}
+
+function mapStageRow(row: Record<string, unknown>): StageBlueprint {
+  return {
+    id: String(row.id),
+    blueprintId: String(row.blueprint_id),
+    orderIndex: Number(row.order_index ?? 0),
+    isFinalStage: Boolean(row.is_final_stage),
+    title: String(row.title ?? ''),
+    locationNote: String(row.location_note ?? ''),
+    badgeConfig: (row.badge_config as StageBlueprint['badgeConfig']) ?? { label: '徽章', iconName: 'Star', color: '#D96B27' },
+    routeRiddle: String(row.route_riddle ?? ''),
+    routeRiddleImageUrl: row.route_riddle_image_url ? String(row.route_riddle_image_url) : undefined,
+    routeHints: (row.route_hints as StageBlueprint['routeHints']) ?? [],
+    arrivalMode: (row.arrival_mode as StageBlueprint['arrivalMode']) ?? 'QR_CODE',
+    arrivalToken: String(row.arrival_token ?? ''),
+    arrivalCode: String(row.arrival_code ?? ''),
+    arrivalInputMode: (row.arrival_input_mode as StageBlueprint['arrivalInputMode']) ?? 'BOXED',
+    questionContent: String(row.question_content ?? ''),
+    mediaAttachments: (row.media_attachments as StageBlueprint['mediaAttachments']) ?? [],
+    questionType: (row.question_type as StageBlueprint['questionType']) ?? 'PASSWORD',
+    choices: (row.choices as string[]) ?? [],
+    acceptedAnswers: (row.accepted_answers as string[]) ?? [],
+    matchOptions: (row.match_options as StageBlueprint['matchOptions']) ?? {
+      ignoreCase: true,
+      ignoreWhitespace: true,
+      normalizeFullWidth: true,
+      ignorePunctuation: true,
+    },
+    answerInputMode: (row.answer_input_mode as StageBlueprint['answerInputMode']) ?? 'BOXED',
+    answerSlotCountOverride: row.answer_slot_count_override != null ? Number(row.answer_slot_count_override) : null,
+    puzzleHints: (row.puzzle_hints as StageBlueprint['puzzleHints']) ?? [],
+    baseScore: Number(row.base_score ?? 100),
+    firstBloodBonus: Number(row.first_blood_bonus ?? 20),
+    explanation: String(row.explanation ?? ''),
+    storyFragment: String(row.story_fragment ?? ''),
+  };
+}
+
+function mapPropRow(row: Record<string, unknown>): PropAsset {
+  return {
+    id: String(row.id),
+    blueprintId: String(row.blueprint_id),
+    stageId: String(row.stage_id),
+    usageType: (row.usage_type as PropAsset['usageType']) ?? 'PRINTABLE_POSTER',
+    title: String(row.title ?? ''),
+    clueSpec: (row.clue_spec as string[]) ?? [],
+    aspectRatio: (row.aspect_ratio as PropAsset['aspectRatio']) ?? '3:4',
+    textOverlayMode: (row.text_overlay_mode as PropAsset['textOverlayMode']) ?? 'BLANK_ZONE_OVERLAY',
+    overlayTitle: row.overlay_title ? String(row.overlay_title) : undefined,
+    overlayText: row.overlay_text ? String(row.overlay_text) : undefined,
+    promptEn: String(row.prompt_en ?? ''),
+    promptZh: String(row.prompt_zh ?? ''),
+    negativePrompt: String(row.negative_prompt ?? ''),
+    status: (row.status as PropAsset['status']) ?? 'PROMPT_ONLY',
+    fileUrl: row.file_url ? String(row.file_url) : undefined,
+    printNote: String(row.print_note ?? ''),
+  };
+}
+
+function mapBlueprintRow(row: Record<string, unknown>): GameBlueprint {
+  const rawStages = Array.isArray(row.stages) ? (row.stages as Record<string, unknown>[]) : [];
+  const rawProps = Array.isArray(row.props) ? (row.props as Record<string, unknown>[]) : [];
+  return {
+    id: String(row.id),
+    ownerId: String(row.owner_id),
+    title: String(row.title),
+    description: String(row.description ?? ''),
+    targetAudience: String(row.target_audience ?? '國小高年級'),
+    themeId: (row.theme_id as GameBlueprint['themeId']) ?? 'campus',
+    styleAnchor: String(row.style_anchor ?? ''),
+    coverImageUrl: row.cover_image_url ? String(row.cover_image_url) : undefined,
+    introTitle: String(row.intro_title ?? ''),
+    introContent: String(row.intro_content ?? ''),
+    outroSuccessContent: String(row.outro_success_content ?? ''),
+    outroTimeoutContent: String(row.outro_timeout_content ?? ''),
+    orderMode: (row.order_mode as GameBlueprint['orderMode']) ?? 'FREE',
+    hasFinalStage: Boolean(row.has_final_stage),
+    timeLimitSec: Number(row.time_limit_sec ?? 3600),
+    scoringConfig: row.scoring_config as GameBlueprint['scoringConfig'],
+    antiCheatConfig: row.anti_cheat_config as GameBlueprint['antiCheatConfig'],
+    stages: rawStages.map(mapStageRow).sort((a, b) => a.orderIndex - b.orderIndex),
+    props: rawProps.map(mapPropRow),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function mapRoomRow(row: Record<string, unknown>): RoomSession {
+  return {
+    id: String(row.id),
+    roomCode: String(row.room_code),
+    blueprintId: String(row.blueprint_id ?? ''),
+    blueprintSnapshot: row.blueprint_snapshot as GameBlueprint,
+    hostId: String(row.host_id),
+    playMode: row.play_mode as RoomSession['playMode'],
+    teamRule: row.team_rule as RoomSession['teamRule'],
+    allowSplitTeam: Boolean(row.allow_split_team),
+    allowLateJoin: Boolean(row.allow_late_join),
+    requireClassSeat: Boolean(row.require_class_seat),
+    status: row.status as RoomSession['status'],
+    timeLimitSec: Number(row.time_limit_sec ?? 3600),
+    startedAt: row.started_at ? String(row.started_at) : null,
+    pausedAt: row.paused_at ? String(row.paused_at) : null,
+    totalPausedMs: Number(row.total_paused_ms ?? 0),
+    endedAt: row.ended_at ? String(row.ended_at) : null,
+    createdAt: String(row.created_at),
+  };
+}
+
+function mapTeamRow(row: Record<string, unknown>): Team {
+  return {
+    id: String(row.id),
+    roomId: String(row.room_id),
+    name: String(row.name),
+    recommendedStartStageId: row.recommended_start_stage_id ? String(row.recommended_start_stage_id) : null,
+    scoreAdjustment: Number(row.score_adjustment ?? 0),
+    createdAt: String(row.created_at),
+  };
+}
+
+function mapPlayerRow(row: Record<string, unknown>): Player {
+  return {
+    id: String(row.id),
+    roomId: String(row.room_id),
+    teamId: row.team_id ? String(row.team_id) : null,
+    displayName: String(row.display_name),
+    studentMeta: String(row.student_meta ?? ''),
+    sessionToken: String(row.session_token ?? ''),
+    recoveryCode: row.recovery_code ? String(row.recovery_code) : null,
+    recoveryExpiresAt: row.recovery_expires_at ? String(row.recovery_expires_at) : null,
+    lastSeenAt: String(row.last_seen_at),
+    isKicked: Boolean(row.is_kicked),
+  };
+}
+
+function mapProgressRow(row: Record<string, unknown>): StageProgress {
+  return {
+    id: String(row.id),
+    roomId: String(row.room_id),
+    participantId: String(row.participant_id),
+    stageId: String(row.stage_id),
+    status: row.status as StageProgress['status'],
+    startedNavigatingAt: row.started_navigating_at ? String(row.started_navigating_at) : null,
+    arrivedAt: row.arrived_at ? String(row.arrived_at) : null,
+    clearedAt: row.cleared_at ? String(row.cleared_at) : null,
+    wrongAttempts: Number(row.wrong_attempts ?? 0),
+    consecutiveWrong: Number(row.consecutive_wrong ?? 0),
+    cooldownUntil: row.cooldown_until ? String(row.cooldown_until) : null,
+    unlockedHintIds: (row.unlocked_hint_ids as string[]) ?? [],
+    unlockedRouteHintIds: (row.unlocked_route_hint_ids as string[]) ?? [],
+    earnedScore: Number(row.earned_score ?? 0),
+    isFirstBlood: Boolean(row.is_first_blood),
+    clearedByPlayerId: row.cleared_by_player_id ? String(row.cleared_by_player_id) : null,
+    hostOverrideNote: row.host_override_note ? String(row.host_override_note) : undefined,
+  };
+}
+
+function mapBroadcastRow(row: Record<string, unknown>): BroadcastMessage {
+  return {
+    id: String(row.id),
+    roomId: String(row.room_id),
+    content: String(row.content),
+    createdAt: String(row.created_at),
+  };
+}
+
+function mapEventLogRow(row: Record<string, unknown>): EventLog {
+  return {
+    id: String(row.id),
+    roomId: String(row.room_id),
+    actorType: row.actor_type as EventLog['actorType'],
+    actorId: String(row.actor_id),
+    eventType: row.event_type as EventLog['eventType'],
+    payload: (row.payload as Record<string, unknown>) ?? {},
+    createdAt: String(row.created_at),
+  };
+}

@@ -1,0 +1,136 @@
+import { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, Printer } from 'lucide-react';
+import { backend } from '../../services/backend';
+import { applyTheme } from '../../themes/themes';
+import type { GameBlueprint } from '../../types/domain';
+import { QrCodeCanvas } from '../../components/ui/QrCodeCanvas';
+
+export function PrintableKitPage() {
+  const { blueprintId } = useParams();
+  const navigate = useNavigate();
+  const [bp, setBp] = useState<GameBlueprint | null>(null);
+
+  useEffect(() => {
+    if (!blueprintId) return;
+    backend.getBlueprint(blueprintId).then((loaded) => {
+      if (loaded) {
+        setBp(loaded);
+        applyTheme(loaded.themeId);
+      }
+    });
+  }, [blueprintId]);
+
+  if (!bp) {
+    return <div className="min-h-dvh flex items-center justify-center text-[var(--ink-muted)]">載入列印包中...</div>;
+  }
+
+  const baseUrl = `${window.location.origin}${window.location.pathname}`;
+  const printableProps = bp.props.filter((p) => p.usageType === 'PRINTABLE_POSTER');
+
+  return (
+    <div className="min-h-dvh bg-[var(--bg)]">
+      <header className="no-print sticky top-0 z-20 border-b border-[var(--border)] bg-[var(--surface)] px-4 h-16 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <button type="button" className="btn-outline text-sm" onClick={() => navigate(`/host/studio/${bp.id}`)}>
+            <ArrowLeft size={16} />
+            返回編輯器
+          </button>
+          <span className="font-bold truncate">A4 現場道具列印包：{bp.title}</span>
+        </div>
+        <button type="button" className="btn-primary text-sm" onClick={() => window.print()}>
+          <Printer size={16} />
+          列印 / 存成 PDF
+        </button>
+      </header>
+
+      <main className="print-container max-w-[820px] mx-auto px-4 py-6">
+        {/* 第 1 頁：各關卡到達驗證 QR */}
+        {bp.stages.map((stage, idx) => (
+          <section key={stage.id} className="print-sheet flex flex-col items-center justify-between text-center gap-6">
+            <div>
+              <p className="text-sm font-medium text-[var(--ink-muted)]">{bp.title}</p>
+              <h1 className="text-3xl font-bold mt-2">
+                {stage.isFinalStage ? '最終壓軸關' : `第 ${idx + 1} 關`} · {stage.title}
+              </h1>
+            </div>
+
+            {stage.arrivalMode === 'QR_CODE' ? (
+              <div className="flex flex-col items-center gap-4">
+                <div className="p-5 bg-white border-2 border-[var(--border-strong)] rounded-[var(--radius-md)]">
+                  <QrCodeCanvas value={stage.arrivalToken} size={260} />
+                </div>
+                <p className="text-lg font-bold">抵達現場後，請開啟遊戲掃描此 QR Code 解鎖題目</p>
+                <p className="text-sm font-mono-code text-[var(--ink-muted)]">驗證代碼：{stage.arrivalToken}</p>
+              </div>
+            ) : stage.arrivalMode === 'LOCATION_CODE' ? (
+              <div className="p-10 border-2 border-[var(--border-strong)] rounded-[var(--radius-md)] bg-[var(--surface-muted)]">
+                <p className="text-lg mb-3">現場地點暗號</p>
+                <p className="text-5xl font-bold font-mono-code tracking-widest">{stage.arrivalCode}</p>
+              </div>
+            ) : (
+              <p className="text-lg">本關採「抵達後自行點擊確認」模式，無須掃碼。</p>
+            )}
+
+            <div className="w-full pt-4 border-t border-[var(--border)] text-sm text-left flex justify-between gap-4">
+              <span>張貼位置備註：{stage.locationNote || '未填寫'}</span>
+              <span>徽章：{stage.badgeConfig.label}</span>
+            </div>
+          </section>
+        ))}
+
+        {/* 實體道具海報（含留白疊加繁體中文字） */}
+        {printableProps.map((prop) => (
+          <section
+            key={prop.id}
+            className={`print-sheet flex flex-col items-center justify-between gap-4 ${
+              prop.aspectRatio === '4:3' || prop.aspectRatio === '16:9' ? 'is-landscape' : ''
+            }`}
+          >
+            <div className="w-full flex items-center justify-between text-xs text-[var(--ink-muted)]">
+              <span>{bp.title} · 現場道具海報</span>
+              <span>{prop.aspectRatio}</span>
+            </div>
+            <div className="relative w-full flex-1 flex items-center justify-center border border-[var(--border)] bg-[var(--surface-muted)] overflow-hidden p-4">
+              {prop.fileUrl ? (
+                <img src={prop.fileUrl} alt={prop.title} className="max-w-full max-h-[650px] object-contain" />
+              ) : (
+                <p className="text-sm text-[var(--ink-muted)]">尚未上傳AI生圖底圖（請先至劇本工坊複製提示詞產圖）</p>
+              )}
+              {prop.textOverlayMode === 'BLANK_ZONE_OVERLAY' && (prop.overlayTitle || prop.overlayText) && (
+                <div className="absolute inset-x-10 bottom-10 bg-white/95 text-[#172B2E] border-2 border-[#172B2E] p-5 text-left rounded-[4px]">
+                  {prop.overlayTitle && <h2 className="text-xl font-bold mb-2">{prop.overlayTitle}</h2>}
+                  {prop.overlayText && <p className="text-base leading-relaxed whitespace-pre-wrap">{prop.overlayText}</p>}
+                </div>
+              )}
+            </div>
+            <p className="text-xs text-[var(--ink-muted)] w-full text-left">張貼指引：{prop.printNote}</p>
+          </section>
+        ))}
+
+        {/* 最後 1 頁：場地張貼檢核表 */}
+        <section className="print-sheet flex flex-col gap-5">
+          <div>
+            <h1 className="text-2xl font-bold">場地張貼檢核表（Setup Checklist）</h1>
+            <p className="text-sm text-[var(--ink-muted)] mt-1">
+              劇本：{bp.title} · 遊戲網址：{baseUrl}
+            </p>
+          </div>
+          <div className="flex flex-col gap-3">
+            {bp.stages.map((s, i) => (
+              <div key={s.id} className="flex items-start gap-3 pb-3 border-b border-[var(--border)] text-sm">
+                <span className="inline-block w-5 h-5 border-2 border-[var(--ink)] rounded-[2px] shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">
+                    {s.isFinalStage ? '最終壓軸' : `第 ${i + 1} 關`} {s.title}（{s.arrivalMode}）
+                  </p>
+                  <p className="text-[var(--ink-muted)]">地點：{s.locationNote || '未填寫'}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}

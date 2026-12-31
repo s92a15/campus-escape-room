@@ -1,0 +1,48 @@
+{
+  "projectId": "10557020674439270333",
+  "projectTitle": "Campus Escape Room",
+  "designSystemId": "assets/3067974188899876445",
+  "designSystemName": "Campus Expedition Tactile System",
+  "screens": [
+    {
+      "slug": "01-join-lobby",
+      "screenId": "d1d51dca5a4e47f1bb3c6a9544353734",
+      "title": "謎境校園 - 玩家入場",
+      "deviceType": "MOBILE",
+      "width": 780,
+      "height": 1768,
+      "screenshotFile": "projects/10557020674439270333/files/289d18b07a9e4a12b591103c37a2e094",
+      "htmlFile": "projects/10557020674439270333/files/b627df89469949d6bf7f8a1947d7529d"
+    },
+    {
+      "slug": "02-player-puzzle",
+      "screenId": "65ff8bfdc75e4c3588c9563a7832850d",
+      "title": "謎境校園 - 第 4 關解謎中 (4字答案格)",
+      "deviceType": "MOBILE",
+      "width": 780,
+      "height": 2678,
+      "screenshotFile": "projects/10557020674439270333/files/ee69ddcf9bb24946a849ea6a7206b289",
+      "htmlFile": "projects/10557020674439270333/files/ff629289a0bb47c7be407f34fead8fce"
+    },
+    {
+      "slug": "03-host-console",
+      "screenId": "42a88b597c36437f88f59a37da8523f5",
+      "title": "謎境校園 - 主持人即時控台",
+      "deviceType": "DESKTOP",
+      "width": 2560,
+      "height": 2048,
+      "screenshotFile": "projects/10557020674439270333/files/3a58370e44bc4658913cbaaa736ec298",
+      "htmlFile": "projects/10557020674439270333/files/668afc24c0c443559861d4a49681f56a"
+    },
+    {
+      "slug": "04-studio-ai",
+      "screenId": "e1171b2dd55d40be9edb1eb00ec8d6ae",
+      "title": "謎境校園 - 劇本創作工作室",
+      "deviceType": "DESKTOP",
+      "width": 2560,
+      "height": 2048,
+      "screenshotFile": "projects/10557020674439270333/files/f2f518e53f594ba9b8c94877128d64e3",
+      "htmlFile": "projects/10557020674439270333/files/3a5da8264fc44450a4e30846bac8a92f"
+    }
+  ]
+}
