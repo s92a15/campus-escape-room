@@ -57,6 +57,31 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       return { id: 'pending', email: '', name: '重新導向 Google 登入中...', isApproved: false, isAdmin: false };
     },
 
+    async signInHostWithEmail(email: string, password: string): Promise<HostAccount> {
+      const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+      if (error) throw error;
+      const acc = await this.getHostAccount();
+      if (!acc) throw new Error('登入成功但無法讀取主持人資料，請稍後再試。');
+      return acc;
+    },
+
+    async signUpHostWithEmail(email: string, password: string, displayName: string) {
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          data: { full_name: displayName.trim() },
+          emailRedirectTo: window.location.origin + window.location.pathname + '#/host',
+        },
+      });
+      if (error) throw error;
+      if (!data.session) {
+        return { account: null, needsEmailConfirm: true };
+      }
+      const acc = await this.getHostAccount();
+      return { account: acc, needsEmailConfirm: false };
+    },
+
     async signOutHost(): Promise<void> {
       await supabase.auth.signOut();
     },
@@ -140,7 +165,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       if (stageRows.length > 0) {
         const { error: stErr } = await supabase.from('stage_blueprints').upsert(stageRows);
         if (stErr) throw stErr;
-        const keepIds = `(${stageRows.map((r) => `"${r.id}"`).join(',')})`;
+        const keepIds = `(${stageRows.map((r) => r.id).join(',')})`;
         await supabase.from('stage_blueprints').delete().eq('blueprint_id', bp.id).not('id', 'in', keepIds);
       } else {
         await supabase.from('stage_blueprints').delete().eq('blueprint_id', bp.id);
@@ -168,7 +193,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       if (propRows.length > 0) {
         const { error: pErr } = await supabase.from('prop_assets').upsert(propRows);
         if (pErr) throw pErr;
-        const keepPropIds = `(${propRows.map((r) => `"${r.id}"`).join(',')})`;
+        const keepPropIds = `(${propRows.map((r) => r.id).join(',')})`;
         await supabase.from('prop_assets').delete().eq('blueprint_id', bp.id).not('id', 'in', keepPropIds);
       } else {
         await supabase.from('prop_assets').delete().eq('blueprint_id', bp.id);

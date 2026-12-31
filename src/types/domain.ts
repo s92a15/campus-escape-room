@@ -449,6 +449,12 @@ export interface BackendAdapter {
   // Auth
   getHostAccount(): Promise<HostAccount | null>;
   signInHostWithGoogle(): Promise<HostAccount>;
+  signInHostWithEmail(email: string, password: string): Promise<HostAccount>;
+  signUpHostWithEmail(
+    email: string,
+    password: string,
+    displayName: string
+  ): Promise<{ account: HostAccount | null; needsEmailConfirm: boolean }>;
   signOutHost(): Promise<void>;
   // Blueprints
   listBlueprints(): Promise<GameBlueprint[]>;

@@ -172,6 +172,30 @@ export const localAdapter: BackendAdapter = {
     return account;
   },
 
+  async signInHostWithEmail(email: string): Promise<HostAccount> {
+    const account: HostAccount = {
+      id: 'host_demo',
+      email: email.trim() || 'teacher@campus-demo.edu.tw',
+      name: email.split('@')[0] || '示範主持人',
+      isApproved: true,
+      isAdmin: true,
+    };
+    localStorage.setItem(HOST_KEY, JSON.stringify(account));
+    return account;
+  },
+
+  async signUpHostWithEmail(email: string, _password: string, displayName: string) {
+    const account: HostAccount = {
+      id: 'host_demo',
+      email: email.trim(),
+      name: displayName.trim() || email.split('@')[0] || '示範主持人',
+      isApproved: true,
+      isAdmin: true,
+    };
+    localStorage.setItem(HOST_KEY, JSON.stringify(account));
+    return { account, needsEmailConfirm: false };
+  },
+
   async signOutHost(): Promise<void> {
     localStorage.removeItem(HOST_KEY);
   },

@@ -16,8 +16,9 @@ import {
 } from 'lucide-react';
 import { backend, isDemoMode } from '../../services/backend';
 import { applyTheme, THEMES } from '../../themes/themes';
+import { createSeedBlueprint } from '../../data/seedBlueprint';
 import { downloadTextFile, generateArrivalToken, generateId } from '../../lib/gameLogic';
-import type { AiProviderKind, GameBlueprint, HostAiSettings, PlayMode, RoomSession, TeamRule } from '../../types/domain';
+import type { AiProviderKind, GameBlueprint, HostAccount, HostAiSettings, PlayMode, RoomSession, TeamRule } from '../../types/domain';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { SwitchControl } from '../../components/ui/SwitchControl';
 
@@ -25,6 +26,8 @@ export function HostDashboardPage() {
   const navigate = useNavigate();
   const [blueprints, setBlueprints] = useState<GameBlueprint[]>([]);
   const [rooms, setRooms] = useState<RoomSession[]>([]);
+  const [hostAccount, setHostAccount] = useState<HostAccount | null>(null);
+  const [seeding, setSeeding] = useState(false);
   const [createRoomBp, setCreateRoomBp] = useState<GameBlueprint | null>(null);
   const [playMode, setPlayMode] = useState<PlayMode>('TEAM');
   const [teamRule, setTeamRule] = useState<TeamRule>('PRESET_SELECT');
@@ -48,13 +51,70 @@ export function HostDashboardPage() {
     setAiSettings(ai);
   }, []);
 
+  const buildFreshSeedBlueprint = useCallback((ownerId: string): GameBlueprint => {
+    const raw = createSeedBlueprint(ownerId);
+    const bpId = generateId('bp');
+    const stageIdMap = new Map<string, string>();
+    const stages = raw.stages.map((s) => {
+      const nextStageId = generateId('st');
+      stageIdMap.set(s.id, nextStageId);
+      return {
+        ...structuredClone(s),
+        id: nextStageId,
+        blueprintId: bpId,
+        arrivalToken: generateArrivalToken(),
+      };
+    });
+    const props = raw.props.map((p) => ({
+      ...structuredClone(p),
+      id: generateId('prop'),
+      blueprintId: bpId,
+      stageId: stageIdMap.get(p.stageId) ?? stages[0]?.id ?? '',
+    }));
+    const now = new Date().toISOString();
+    return { ...raw, id: bpId, ownerId, stages, props, createdAt: now, updatedAt: now };
+  }, []);
+
+  const handleImportDemoBlueprint = async () => {
+    const ownerId = hostAccount?.id ?? 'host_demo';
+    setSeeding(true);
+    try {
+      await backend.saveBlueprint(buildFreshSeedBlueprint(ownerId));
+      await loadAll();
+    } finally {
+      setSeeding(false);
+    }
+  };
+
   useEffect(() => {
     applyTheme('campus');
-    backend.getHostAccount().then((acc) => {
-      if (!acc?.isApproved) navigate('/host');
-      else loadAll();
+    backend.getHostAccount().then(async (acc) => {
+      if (!acc?.isApproved) {
+        navigate('/host');
+        return;
+      }
+      setHostAccount(acc);
+      const [bps, rms, ai] = await Promise.all([
+        backend.listBlueprints(),
+        backend.listRooms(),
+        backend.getAiSettings(),
+      ]);
+      const seedFlagKey = `campus_escape_seeded_${acc.id}`;
+      if (bps.length === 0 && !localStorage.getItem(seedFlagKey)) {
+        try {
+          const seeded = await backend.saveBlueprint(buildFreshSeedBlueprint(acc.id));
+          localStorage.setItem(seedFlagKey, '1');
+          setBlueprints([seeded]);
+        } catch {
+          setBlueprints(bps);
+        }
+      } else {
+        setBlueprints(bps);
+      }
+      setRooms(rms);
+      setAiSettings(ai);
     });
-  }, [navigate, loadAll]);
+  }, [navigate, buildFreshSeedBlueprint]);
 
   const handleCreateBlueprint = async () => {
     const now = new Date().toISOString();
@@ -200,7 +260,11 @@ export function HostDashboardPage() {
               <h1 className="text-2xl font-bold">劇本庫（設計期）</h1>
               <p className="text-sm text-[var(--ink-muted)]">事先建立並測試多場劇本；活動當天點「建立房間」即會凍結快照。</p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="btn-outline text-sm" disabled={seeding} onClick={handleImportDemoBlueprint}>
+                <BookOpen size={16} />
+                {seeding ? '匯入中...' : '匯入範例劇本'}
+              </button>
               <label className="btn-outline text-sm cursor-pointer">
                 <Upload size={16} />
                 匯入 JSON
