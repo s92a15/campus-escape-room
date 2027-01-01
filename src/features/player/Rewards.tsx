@@ -1,4 +1,4 @@
-import { Reading, ReadingName, ZhuyinButton } from '../../components/ui/Reading';
+import { Reading, ReadingName, ReadingTitle, ZhuyinButton } from '../../components/ui/Reading';
 import { Fragment, useEffect, useRef } from 'react';
 import { Award, CheckCircle2, Clock, Trophy } from 'lucide-react';
 import { BadgeEmblem } from '../../components/ui/BadgeEmblem';
@@ -78,7 +78,7 @@ export function Report({ state, seconds, leave, settlement }: {
     <div className="report-summary">
       <h1><Reading>{ended ? '遊戲已結束' : '恭喜完成挑戰！'}</Reading></h1>
       <p className="report-identity">
-        <Reading>{state.room.title}</Reading>
+        <ReadingTitle>{state.room.title}</ReadingTitle>
         <strong title={participantName}><ReadingName>{participantName}</ReadingName></strong>
       </p>
       <div className="report-stamp"><Trophy size={21}/><Reading>{state.isCompleted ? result : '探險結束'}</Reading></div>
@@ -101,7 +101,7 @@ export function Report({ state, seconds, leave, settlement }: {
           <h2 className="font-bold mt-4 mb-2"><Reading>{pending ? '各關暫計' : '各關得分'}</Reading></h2>
           <dl className="score-lines stage-scores">
             {state.stages.map(stage => <Fragment key={stage.id}>
-              <dt><Reading>第 {stage.orderIndex + 1} 關 · {stage.title}</Reading></dt>
+              <dt><ReadingTitle>{`第 ${stage.orderIndex + 1} 關 · ${stage.title}`}</ReadingTitle></dt>
               <dd><Reading>{stage.status === 'CLEARED' ? `${stage.earnedScore} 分` : '未過關'}</Reading></dd>
             </Fragment>)}
           </dl>

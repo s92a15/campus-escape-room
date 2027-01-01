@@ -130,6 +130,10 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
   const slotInfo = activeStage ? computeAnswerSlotCount(activeStage.acceptedAnswers, activeStage.answerSlotCountOverride) : null;
   const issues = publishIssues(bp);
   const incomplete = new Set<Section>(issues.map(issue => issue.section));
+  const optional: Partial<Record<Section, boolean>> = {
+    提示: bp.stages.every(stage => stage.puzzleHints.length > 0),
+    過關: bp.stages.every(stage => stage.explanation.trim() || stage.storyFragment.trim()),
+  };
 
   useEffect(() => { applyTheme(bp.themeId); }, [bp.themeId]);
   useEffect(() => {
@@ -313,12 +317,14 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
             {sections.map((item, index) => {
               const assistant = item === 'AI 助手';
               const disabled = !activeStage && item !== '劇本';
-              const ready = !assistant && !disabled && !incomplete.has(item);
+              const missing = incomplete.has(item);
+              const ready = !assistant && !disabled && !missing && optional[item] !== false;
+              const description = missing ? '劇本尚有項目待補齊' : optional[item] === false ? '選填，尚有關卡未設定' : '全劇本已符合此步驟的發布條件';
               return <button type="button" key={item} aria-pressed={section === item} disabled={disabled}
-                aria-description={assistant || disabled ? undefined : `步驟 ${index + 1}，${ready ? '全劇本已符合此步驟的發布條件' : '劇本尚有項目待補齊'}`}
+                aria-description={assistant || disabled ? undefined : `步驟 ${index + 1}，${description}`}
                 onClick={() => setSection(item)}>
                 {assistant ? <Sparkles size={18} aria-hidden="true"/> :
-                  <span aria-hidden="true" className="step-number" data-step={index + 1}>
+                  <span aria-hidden="true" className="step-number" data-step={index + 1} data-optional={!missing && optional[item] === false}>
                     {ready && <Check size={12} strokeWidth={3}/>}
                   </span>}
                 {item}

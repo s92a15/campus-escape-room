@@ -1,26 +1,51 @@
-.host-loading {
-  min-height: 100dvh;
-  padding: clamp(20px, 4vw, 48px) max(16px, (100% - 1360px) / 2);
-  color: var(--ink);
-  background: var(--paper), var(--bg);
-}
-.host-loading [role='status'] { font-weight: 700; margin-bottom: 20px; }
-.loading-layout {
-  display: grid;
-  gap: 16px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 345px), 1fr));
-}
-.loading-layout > div {
-  display: grid; align-content: start; gap: 24px; padding: 20px;
-  min-height: clamp(144px, 26dvh, 248px);
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md);
-}
-.loading-layout > div::before, .loading-layout > div::after {
-  content: ''; height: 22px; width: 60%; border-radius: var(--radius-sm); background: var(--surface-muted);
-}
-.loading-layout > div::after { height: 58px; width: 100%; }
-.host-loading[data-page='login'] { display: grid; place-content: center; }
+.host-loading { min-height: 100dvh; color: var(--ink); background: var(--paper), var(--bg); }
+.host-loading:has(> p:not(.sr-only)) { display: grid; place-content: center; gap: 16px; padding: 16px; font-weight: 700; }
 .host-loading[data-page='login'] .loading-layout { display: none; }
-@media (min-width: 740px) {
-  .host-loading[data-page='studio'] .loading-layout { grid-template-columns: 20% minmax(0,1fr) 30%; min-height: 68dvh; }
+.loading-bar {
+  height: 44px; border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--border) 58%, var(--surface));
+}
+.loading-layout .library-bar > div:first-child { overflow-wrap: anywhere; }
+.loading-layout .library-modes > :first-child { background: var(--border-strong); }
+.loading-heading { width: min(100%, 9rem); height: 32px; }
+.loading-panel, .loading-fields, .loading-directory {
+  display: grid; min-height: 0; align-content: start; gap: 16px; overflow: clip;
+}
+.loading-panel, .loading-fields { padding: 20px; }
+.loading-panel { border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface); }
+.loading-panel > :first-child, .loading-fields > :first-child { width: 58%; height: 24px; }
+.loading-panel > :nth-child(3), .loading-fields > :nth-child(3) { height: 72px; }
+.host-loading:is([data-page='studio'],[data-page='room']) .loading-layout { display: flex; flex-direction: column; height: 100dvh; }
+.loading-layout .workshop-bar { padding: 10px clamp(12px, 2vw, 30px); min-height: 68px; }
+.loading-layout .workshop-bar > :first-child { width: 28%; height: 25px; }
+.loading-layout .workshop-bar > :last-child { width: min(50%, 410px); }
+.loading-layout .workbench > div { min-height: 0; overflow: clip; }
+.loading-layout .editor-tabs > div { height: 49.5px; }
+.loading-preview > :first-child { height: 22dvh; width: 100%; }
+.loading-layout .desk-title { display: grid; grid-template-columns: 1fr 22% 14%; gap: 14px; }
+.loading-layout .desk-workspace { width: min(100%, 1600px); margin-inline: auto; padding: 12px 16px; }
+.loading-layout .desk-stats { height: 72px; gap: 8px; }
+.loading-layout .desk-stats > div { height: auto; }
+@media (min-width: 1024px) {
+  .loading-layout .desk-title > div { height: max(44px, 10px + clamp(28px, 2.6vw, 44px) * 1.15); }
+  .loading-layout .desk-stats { grid-column: 1; }
+  .loading-rescue { grid-area: 1 / 2 / 3 / 3; }
+}
+@media (max-width: 1139px) {
+  .loading-directory { grid-column: 1 / -1; grid-template-columns: 1fr 100px; height: 44px; }
+}
+@media (max-width: 959px) {
+  .loading-layout .workshop-bar { padding-block: 8px; gap: 8px; flex-wrap: wrap; }
+  .loading-layout .workshop-bar > :first-child { height: 26px; }
+  .loading-layout .workshop-bar > :last-child { width: 100%; }
+}
+@media (max-width: 860px) {
+  .loading-layout .desk-workspace { padding-top: 0; }
+  .loading-layout .desk-stats { height: 70px; }
+}
+@media (max-width: 739px) {
+  .loading-preview { grid-template-columns: 20% 1fr; padding: 10px; }
+  .loading-preview > :first-child { grid-row: 1 / 3; height: 82px; }
+  .loading-layout .desk-actions > :first-child, .loading-rescue { display: none; }
+  .loading-layout .desk-stats { height: 67px; }
 }

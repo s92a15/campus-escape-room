@@ -1,4 +1,4 @@
-import { Reading, ReadingName, useReading, ZhuyinButton } from '../../components/ui/Reading';
+import { Reading, ReadingName, ReadingTitle, useReading, ZhuyinButton } from '../../components/ui/Reading';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -104,10 +104,10 @@ export function PlayPage() {
 
   const { connection, state } = game;
   const Icon = connection === 'synced' ? CheckCheck : connection === 'offline' ? CloudOff : CloudUpload;
-  const labels = { synced: '已同步', offline: '離線 · 已存本機', sending: '同步中', pending: '已存本機 · 等待同步', limited: '儲存空間不足 · 請保持連線', preparing: '正在準備離線資料 · 請保持連線', closed: '本機徽章已保留 · 分數以主持台為準' };
+  const labels = { synced: '已同步', offline: '離線 · 已存本機', sending: '同步中', pending: '已存本機 · 等待同步', limited: '儲存空間不足 · 請保持連線', preparing: '準備離線資料 · 請保持連線', closed: '徽章已存 · 分數以主持台為準' };
   const manual = state.leaderboard.find(entry => entry.participantId === state.participantId)?.scoreAdjustment ?? 0;
-  const syncWarning = <div role="status" className="sync-chip"><Icon size={14}/><Reading>{labels[connection]}
-    {manual !== 0 && ` · 主持人調分 ${manual > 0 ? '+' : ''}${manual}`}</Reading>
+  const syncWarning = <div role="status" className="sync-chip"><Icon size={14}/><Reading>{labels[connection]}</Reading>
+    {manual !== 0 && <span><Reading>主持人調分 {manual > 0 ? '+' : ''}{manual}</Reading></span>}
   </div>;
   return <>
     <StarPool count={state.clearedCount}/>
@@ -345,7 +345,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
           {broadcast}
           <WindRose/>
           <div>
-            <h1 className="text-2xl font-bold"><Reading>{state.room.title}</Reading></h1>
+            <h1 className="text-2xl font-bold"><ReadingTitle>{state.room.title}</ReadingTitle></h1>
             <p className="text-sm text-[var(--ink-muted)] mt-1">
               <Reading>房間代碼</Reading> <span className="font-mono-code font-bold text-[var(--ink)]">{state.room.roomCode}</span>
             </p>
@@ -445,7 +445,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
           <section className="map-section flex flex-col gap-4">
             <div className="map-heading flex items-center justify-between gap-2">
               <div>
-                <h1 className="text-xl font-bold"><Reading>{state.room.title}</Reading></h1>
+                <h1 className="text-xl font-bold"><ReadingTitle>{state.room.title}</ReadingTitle></h1>
                 <p className="text-sm text-[var(--ink-muted)]">
                   <ReadingName>{state.player.teamName || state.player.displayName}</ReadingName>
                 </p>
@@ -460,7 +460,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
               <GameRules state={state}/>
               {state.room.introContent && <details className="map-intro">
                 <summary><Reading>故事開場</Reading></summary>
-                {state.room.introTitle && <strong><Reading>{state.room.introTitle}</Reading></strong>}
+                {state.room.introTitle && <strong><ReadingTitle>{state.room.introTitle}</ReadingTitle></strong>}
                 <p className="whitespace-pre-wrap"><Reading>{state.room.introContent}</Reading></p>
               </details>}
             </div>
@@ -474,7 +474,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
         {activeTab === 'stage' && activeStage && (
           <section className="stage-page flex flex-col gap-5">
             <h1 className="text-xl font-bold">
-              <Reading>{activeStage.isFinalStage ? '最終關' : `第 ${activeStage.orderIndex + 1} 關`} · {activeStage.title}</Reading>
+              <ReadingTitle>{`${activeStage.isFinalStage ? '最終關' : `第 ${activeStage.orderIndex + 1} 關`} · ${activeStage.title}`}</ReadingTitle>
             </h1>
 
             {activeStage.status === 'CLEARED' ? (
@@ -665,7 +665,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                 <div key={s.id} className="surface-panel p-4 flex flex-col items-center text-center gap-2">
                   <BadgeEmblem badge={s.badgeConfig} themeId={state.room.themeId} unlocked={s.status === 'CLEARED'} size={reading ? 'sm' : 'lg'} />
                   <p className="font-bold text-sm"><Reading>{s.badgeConfig.label}</Reading></p>
-                  <p className="text-xs text-[var(--ink-muted)]"><Reading>{s.title}</Reading></p>
+                  <p className="text-xs text-[var(--ink-muted)]"><ReadingTitle>{s.title}</ReadingTitle></p>
                 </div>
               ))}
             </div>

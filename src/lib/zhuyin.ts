@@ -17,22 +17,32 @@ for (const matches of corrections.values()) {
   matches.sort((left, right) => right.word.length - left.word.length || right.offset - left.offset);
 }
 
+const phonetic = /[\u3100-\u312f\u31a0-\u31bfˇˉˊˋ˙˪˫]+/u.source;
+const handwritten = new RegExp(
+  String.raw`(?:\p{Unified_Ideograph}[ \t　]*)?(?:[（(][ \t　]*${phonetic}[ \t　]*[）)]|${phonetic})`, 'gu',
+);
+
 function* select(text: string) {
+  const manual = text.matchAll(handwritten);
+  let range = manual.next().value;
   let index = 0;
   for (const character of text) {
-    const match = corrections.get(character)?.find(({ word, offset }) =>
+    if (range && index >= range.index + range[0].length) range = manual.next().value;
+    const plain = !!range && index >= range.index;
+    const match = plain ? undefined : corrections.get(character)?.find(({ word, offset }) =>
       index >= offset && text.startsWith(word, index - offset));
-    yield { character, match };
+    yield { character, match, plain, index };
     index += character.length;
   }
 }
 
-export function glyphRuns(text: string) {
-  const runs: { text: string; feature: string }[] = [];
-  for (const { character, match } of select(text)) {
-    const feature = match?.feature ?? 'base';
+export function glyphRuns(text: string, breaks?: ReadonlySet<number>) {
+  const runs: { text: string; feature: string; breakBefore?: boolean }[] = [];
+  for (const { character, match, plain, index } of select(text)) {
+    const feature = plain ? 'plain' : match?.feature ?? 'base';
     const previous = runs.at(-1);
-    if (previous?.feature === feature) previous.text += character;
+    if (index && breaks?.has(index)) runs.push({ text: character, feature, breakBefore: true });
+    else if (previous?.feature === feature) previous.text += character;
     else runs.push({ text: character, feature });
   }
   return runs;
@@ -49,7 +59,7 @@ export function annotate(text: string) {
     }
   }
   const dictionary = defaults;
-  return Array.from(select(text), ({ character, match }) => ({
-    character, reading: match?.reading ?? dictionary.get(character),
+  return Array.from(select(text), ({ character, match, plain }) => ({
+    character, reading: plain ? undefined : match?.reading ?? dictionary.get(character),
   }));
 }

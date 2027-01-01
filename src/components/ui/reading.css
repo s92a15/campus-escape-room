@@ -15,7 +15,8 @@
 }
 .zhuyin-on :is(.btn-outline,.btn-primary,.btn-secondary) { white-space: normal; padding-block: 6px; }
 .zhuyin-on .field-input { min-width: 0; }
-.zhuyin-on :is(#player-name, #new-team) { font-family: var(--font-zhuyin), var(--font-body); font-synthesis: none; }
+.reading-plain { font-family: var(--font-body); }
+.reading-title { word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
 .zhuyin-on .join-tools { flex-wrap: wrap; }
 .zhuyin-on .join-tools .btn-outline { min-height: 46px; white-space: nowrap; }
 .zhuyin-on .ornament-title { font-size: clamp(23px, 2vw, 27px); gap: 8px; }

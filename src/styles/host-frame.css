@@ -1,0 +1,101 @@
+.field-bar {
+  background: var(--paper), var(--surface);
+  border-bottom: 3px double var(--border-strong);
+  box-shadow: 0 4px 12px var(--cast);
+}
+.paired-actions, .journal-tools, .library-tools, .workshop-tools, .copilot-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.auth-modes { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; padding: 4px; background: var(--surface-muted); border-radius: var(--radius-sm); }
+.library-bar, .workshop-bar, .workshop-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.library-bar { padding-block: 12px; }
+.library-main {
+  display: flex; flex: 1; flex-direction: column; gap: 16px;
+  width: min(100%, 1400px); margin-inline: auto; padding: 20px 24px;
+}
+.library-modes { width: min(100%, 410px); margin-top: 12px; }
+.library-bar .paired-actions { width: 300px; }
+.library-bar .wind-rose { width: 48px; flex: none; }
+.library-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 420px min(18%, 208px);
+  align-items: center;
+  gap: clamp(12px, 2vw, 28px);
+  padding-block: 16px;
+  border-bottom: 1px dashed var(--border-strong);
+  margin-top: -16px;
+}
+.library-intro::after {
+  content: '';
+  grid-area: 1 / 3;
+  width: 100%;
+  aspect-ratio: 1600 / 980;
+  background: var(--atlas) center / contain no-repeat;
+  mask-image: linear-gradient(90deg, transparent, black 20%);
+}
+.library-tools { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.journal-shelf { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 365px), 1fr)); }
+.library-filters { display: grid; grid-template-columns: minmax(0,1fr) 168px 140px; gap: 10px; }
+@media (max-width: 599px) {
+  .library-filters { grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); gap: 6px; }
+  .library-filters > :first-child { grid-column: 1 / -1; }
+  .library-filters select { padding-inline: 8px; }
+}
+.workbench {
+  width: min(100%, 1540px);
+  flex: 1;
+  min-height: 0;
+  margin-inline: auto;
+  padding: clamp(10px, 1.25vw, 20px);
+  display: grid;
+  grid-template-columns: clamp(190px, 17vw, 260px) minmax(0,1fr) clamp(290px, 26vw, 390px);
+  grid-template-rows: minmax(0,1fr);
+  gap: clamp(10px, 1.25vw, 20px);
+}
+.editor-tabs { display: grid; grid-template-columns: repeat(8, minmax(0,1fr)); padding: 6px; gap: 4px; border-bottom: 1px dashed var(--border-strong); }
+.desk-actions { display: grid; gap: 8px; grid-template-columns: minmax(0,1fr) clamp(180px,22%,300px) 44px 44px; }
+.desk-workspace { flex: 1; min-height: 0; gap: 10px; grid-template-rows: auto minmax(0,1fr); }
+.desk-stats { grid-column: 1 / -1; border-block: 3px double var(--border-strong); }
+@media (max-width: 1139px) {
+  .workbench { grid-template-columns: minmax(0,1fr) minmax(230px, 33%); grid-template-rows: auto minmax(0,1fr); }
+}
+@media (max-width: 959px) {
+  .editor-tabs { grid-template-columns: repeat(4,minmax(0,1fr)); }
+}
+@media (max-width: 860px) {
+  .library-main { padding: 0 16px 24px; gap: 20px; }
+  .library-intro {
+    grid-template-columns: minmax(0, 1fr) min(30%, 160px);
+    margin: 0 -16px; padding: 14px 16px; background: var(--surface);
+  }
+  .library-intro::after { grid-column: 2; }
+  .library-tools { grid-column: 1 / -1; }
+}
+@media (min-width: 740px) and (max-width: 860px) {
+  .journal-shelf { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (min-width: 740px) {
+  .desk-workspace { grid-template-columns: minmax(0,1fr) clamp(296px,36%,340px); gap: 14px; }
+}
+@media (max-width: 739px) {
+  .desk-actions { grid-template-columns: minmax(0,1fr) 44px 44px; gap: 6px; }
+  .workbench { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr) clamp(94px, 16dvh, 148px); }
+  .editor-tabs { padding: 5px; gap: 2px; }
+  .library-bar { flex-direction: column; align-items: stretch; }
+  .library-bar > div:first-child { justify-content: center; }
+  .library-bar .paired-actions { width: 100%; }
+}
+@media (max-width: 499px) {
+  .library-tools { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .library-tools > :last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 360px) {
+  .library-bar > div:first-child { flex-wrap: wrap; }
+}

@@ -26,6 +26,25 @@ try {
   });
 
   const ready = selector => page.waitForFunction(query => Boolean(document.querySelector(query)), selector, { polling: 40 });
+  const title = '音樂銀行重要長大';
+  async function checkWords(selector, expected = title) {
+    const label = page.locator(selector).first();
+    assert.ok((await label.textContent()).includes(expected), selector);
+    const readings = await label.evaluate(element => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      const features = [];
+      while (walker.nextNode()) {
+        if (walker.currentNode.parentElement.closest('.reading-plain')) continue;
+        const style = getComputedStyle(walker.currentNode.parentElement);
+        for (const character of walker.currentNode.data) {
+          if ('樂行重長'.includes(character)) features.push([character, style.fontFeatureSettings]);
+        }
+      }
+      return features;
+    });
+    assert.deepEqual(readings, Array.from(expected).filter(char => '樂行重長'.includes(char))
+      .map(char => [char, '樂行'.includes(char) ? '"ss01"' : 'normal']), selector);
+  }
   const press = async selector => {
     await ready(selector);
     await page.locator(selector).first().evaluate(control => {
@@ -86,6 +105,23 @@ try {
           if (bounds.bottom - rect(label).bottom < 6 || rect(label).left - bounds.left < 4 || bounds.right - rect(label).right < 4) failures.push(`label against button edge: ${label.textContent}`);
         }
         if (document.querySelector('.player-shell') && document.documentElement.scrollHeight > innerHeight + 1) failures.push('page scroll');
+        for (const heading of visible('.lobby h1,.map-heading h1,.stage-page h1,.stage-choice strong,.report-identity')) {
+          if (heading.scrollWidth > heading.clientWidth + 1 || getComputedStyle(heading).textOverflow === 'ellipsis') failures.push('clipped player title');
+        }
+        if (screen === 'lobby') {
+          const walker = document.createTreeWalker(scope.querySelector('.lobby h1'), NodeFilter.SHOW_TEXT);
+          const lines = [];
+          const range = document.createRange();
+          while (walker.nextNode()) {
+            const node = walker.currentNode;
+            for (let index = 0; index < node.length; index++) {
+              range.setStart(node, index);
+              range.setEnd(node, index + 1);
+              lines.push(range.getBoundingClientRect().top);
+            }
+          }
+          if (lines.some((top, index) => index % 2 && Math.abs(top - lines[index - 1]) > 1)) failures.push('lobby broke a word');
+        }
         const player = document.querySelector('.zhuyin-on .player-content');
         if (player && ['map', 'route', 'choices', 'reward', 'arrival code', 'password', 'badges'].includes(screen)) {
           if (player.scrollHeight > player.clientHeight) failures.push(`player scroll ${player.scrollHeight - player.clientHeight}px`);
@@ -130,9 +166,10 @@ try {
           if (element.matches('.map-pin small')) {
             const bounds = rect(element.closest('.island'));
             if (box.bottom > bounds.bottom || box.left < bounds.left || box.right > bounds.right) failures.push(`${label} clipped pin`);
+            if (element.scrollWidth > element.clientWidth + 1) failures.push('truncated pin label');
           }
         }
-        const pins = visible('.map-pin small,.map-pin > span').map(rect);
+        const pins = visible('.map-pin small,.map-pin > span,.map-pin .flat-landmark').map(rect);
         if (pins.some((box, index) => pins.slice(index + 1).some(other =>
           Math.min(box.right, other.right) > Math.max(box.left, other.left) + 1 &&
           Math.min(box.bottom, other.bottom) > Math.max(box.top, other.top) + 1))) failures.push('pin overlap');
@@ -161,7 +198,7 @@ try {
   }
 
   async function room(status) {
-    await page.evaluate(next => {
+    await page.evaluate(({ next, title }) => {
       const key = 'campus_escape_room_local_db_v1';
       const data = JSON.parse(localStorage.getItem(key));
       const current = data.rooms[0];
@@ -173,6 +210,9 @@ try {
       const stages = current.blueprintSnapshot.stages;
       if (next === 'WAITING') {
         data.progress = [];
+        current.blueprintSnapshot.title = title.repeat(2);
+        current.blueprintSnapshot.outroSuccessContent = `${title}。樂ㄩㄝˋ、行（ㄏㄤˊ）`;
+        stages[0].title = title;
         current.blueprintSnapshot.introContent = '音樂快樂、銀行行走、重要重複、長大長短。';
         stages[0].choices.push('穿過長廊，繞過大操場後到音樂教室前面集合。');
         stages[1].arrivalCode = 'SCHOOL'.repeat(4);
@@ -180,6 +220,7 @@ try {
         stages[2].title = '圖書館長與消失的音樂教室之謎';
         stages[2].locationNote = '穿過圖書館二樓的長廊，在音樂教室旁尋找 QR Code。';
       }
+      if (next === 'PLAYING') current.blueprintSnapshot.title = title;
       if (next === 'complete') {
         for (const team of data.teams) team.name += '圖書館與音樂教室的超級校園探險隊'.repeat(2);
         const cleared = data.progress.find(item => item.status === 'CLEARED');
@@ -188,7 +229,7 @@ try {
       }
       localStorage.setItem(key, JSON.stringify(data));
       for (const name of Object.keys(localStorage)) if (name.startsWith('expedition:v1:')) localStorage.removeItem(name);
-    }, status);
+    }, { next: status, title });
     await page.reload();
     await ready('.zhuyin-on .reading');
   }
@@ -261,7 +302,8 @@ try {
   await check('lobby', '.lobby .reading', ['.lobby > strong', '.lobby .zhuyin-button', '.lobby > button']);
   const flag = page.locator('.squad-flag p:first-of-type .reading');
   assert.match(await flag.innerText(), /松果夥伴音樂銀行/);
-  assert.equal(await flag.locator('[style*="font-feature-settings"]').count(), 0);
+  await checkWords('.squad-flag p:first-of-type .reading', '松果夥伴音樂銀行');
+  await checkWords('.lobby h1 .reading', title.repeat(2));
   assert.match(await flag.evaluate(name => getComputedStyle(name).fontFamily), /Campus Zhuyin/);
   await press('.lobby-roster summary');
   await check('roster', '.lobby-roster[open] p .reading', ['.lobby-roster summary']);
@@ -278,6 +320,9 @@ try {
   await ready('.lobby .reading');
   await room('PLAYING');
   await check('map', '.stage-choice .reading', ['.map-heading button', '.map-pages button', '.map-pin', '.player-nav button']);
+  await checkWords('.map-heading h1 .reading');
+  await checkWords('.stage-choice strong .reading');
+  assert.ok((await page.locator('.stage-choice strong').nth(2).textContent()).includes('圖書館長與消失的音樂教室之謎'));
   await press('.zhuyin-button');
   await check('plain map', '.zhuyin-button[aria-pressed=false]', ['.map-heading button', '.map-pin', '.player-nav button']);
   await press('.zhuyin-button');
@@ -290,6 +335,7 @@ try {
     ['樂', '行', '重', '長'].map(char => [char, '"ss01"']));
   await press('.map-heading button');
   await check('route', '.puzzle-note .reading', ['.puzzle-note > p', '.hint-strip button']);
+  await checkWords('.stage-page h1 .reading');
   await press('.arrival-bar .btn-primary');
   const puzzle = ['.stage-page h1', '.puzzle-note > p', '.puzzle-choices button', '.puzzle-hints summary'];
   await check('choices', '.answer-bar .reading', puzzle);
@@ -334,10 +380,17 @@ try {
   await check('timeout', 'main section[role=status] .reading', ['.timeout-page h1', '.timeout-page .btn-outline']);
   await room('complete');
   await check('success', '.report-summary .whitespace-pre-wrap .reading', ['.final-score', '.report-summary .btn-secondary']);
+  await checkWords('.report-identity > .reading');
+  await checkWords('.report-summary .whitespace-pre-wrap .reading');
+  const handwritten = page.locator('.report-summary .whitespace-pre-wrap .reading-plain');
+  assert.deepEqual(await handwritten.allTextContents(), ['樂ㄩㄝˋ', '行（ㄏㄤˊ）']);
+  assert.ok(await handwritten.evaluateAll(nodes => nodes.every(node => !getComputedStyle(node).fontFamily.includes('Campus Zhuyin'))));
   assert.match(await page.locator('.report-identity strong').textContent(), /超級校園探險隊/);
   await room('ENDED');
   await press('.report-details summary');
   await check('report', '.report-details[open] .score-lines .reading');
+  await checkWords('.report-identity > .reading');
+  await checkWords('.stage-scores dt .reading');
   assert.ok(await page.locator('.standings li strong .reading').count() > 0);
   await press('.zhuyin-button');
   await page.reload();

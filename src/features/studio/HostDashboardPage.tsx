@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Archive,
@@ -18,7 +18,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { backend, isDemoMode } from '../../services/backend';
+import { backend } from '../../services/backend';
 import { providerBase } from '../../services/modelProbe';
 import { errorMessage, useAction } from '../../lib/useAction';
 import { importBlueprintJson, prepareNewBlueprint } from '../../services/importBlueprint';
@@ -34,8 +34,7 @@ import { extraDrafts, readDraft, sameContent } from './studioDraft';
 import { displayTime } from './studioTime';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { SwitchControl } from '../../components/ui/SwitchControl';
-import { WindRose } from '../../components/ui/Adventure';
-import { FullscreenButton } from '../../components/ui/FullscreenButton';
+import { LibraryBar } from '../../components/ui/LibraryBar';
 import '../../styles/host.css';
 
 interface Library {
@@ -174,17 +173,20 @@ function Dashboard() {
     setRevision(value => value + 1);
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!openMenu) return;
-    const reveal = () => openMenu.closest('article')?.scrollIntoView({ block: 'nearest' });
+    const position = () => {
+      const { top, bottom } = openMenu.getBoundingClientRect();
+      openMenu.dataset.above = String(top > window.innerHeight - bottom);
+    };
     const closeOutside = (event: PointerEvent) => {
       if (!event.composedPath().includes(openMenu)) openMenu.open = false;
     };
-    reveal();
-    window.addEventListener('resize', reveal);
+    position();
+    window.addEventListener('resize', position);
     document.addEventListener('pointerdown', closeOutside);
     return () => {
-      window.removeEventListener('resize', reveal);
+      window.removeEventListener('resize', position);
       document.removeEventListener('pointerdown', closeOutside);
     };
   }, [openMenu]);
@@ -353,41 +355,20 @@ function Dashboard() {
 
   return (
     <div className="host-library min-h-dvh flex flex-col">
-      <header className="field-bar">
-        <div className="library-bar max-w-[1400px] mx-auto px-4 sm:px-6">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <WindRose />
-            <span className="font-display font-bold text-lg">謎境校園 · 主持人後台</span>
-            <FullscreenButton compact />
-            {isDemoMode && (
-              <span className="text-xs text-[var(--ink-muted)]">
-                本機示範模式
-              </span>
-            )}
-          </div>
-          <div className="paired-actions">
-            <button type="button" className="btn-outline text-sm" onClick={() => setAiOpen(true)}>
-              <Settings size={16} />
-              AI 與金鑰設定
-            </button>
-            <button
-              type="button"
-              className="btn-outline text-sm"
-              disabled={pending}
-              onClick={() => run(async () => {
-                await backend.signOutHost();
-                lastLibrary = null;
-              })}
-            >
-              <LogOut size={16} />
-              登出
-            </button>
-          </div>
-        </div>
-      </header>
+      <LibraryBar>
+        <button type="button" className="btn-outline text-sm" onClick={() => setAiOpen(true)}>
+          <Settings size={16} />AI 與金鑰設定
+        </button>
+        <button type="button" className="btn-outline text-sm" disabled={pending} onClick={() => run(async () => {
+          await backend.signOutHost();
+          lastLibrary = null;
+        })}>
+          <LogOut size={16} />登出
+        </button>
+      </LibraryBar>
 
       {notice && <div className="px-4 pt-4 text-center text-sm">{notice}</div>}
-      <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-5 flex flex-col gap-4">
+      <main className="library-main">
         <nav aria-label="主持人工作區" className="auth-modes library-modes">
           <button type="button" aria-pressed={!showRooms} onClick={() => setParams({}, { replace: true })}><BookOpen size={18}/>劇本庫</button>
           <button type="button" aria-pressed={showRooms} onClick={() => setParams({ view: 'rooms' }, { replace: true })}><CalendarDays size={18}/>活動場次（{rooms.length}）</button>
@@ -540,7 +521,7 @@ function Dashboard() {
                     >
                       <Trash2 size={15} />刪除劇本
                     </button>
-                    {!archived && <p className="col-span-2 text-sm text-[var(--ink-muted)]">封存只在此瀏覽器隱藏劇本，可從「已封存（本機）」取消封存。</p>}
+                    {!archived && <p className="col-span-full text-sm text-[var(--ink-muted)]">封存只在此瀏覽器隱藏劇本，可從「已封存（本機）」取消封存。</p>}
                     </div>
                     </details>
                   </div>

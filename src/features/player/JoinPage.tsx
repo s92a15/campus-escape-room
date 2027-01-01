@@ -1,4 +1,4 @@
-import { Reading, ReadingName, useReading, ZhuyinButton } from '../../components/ui/Reading';
+import { Reading, ReadingName, ReadingTitle, useReading, ZhuyinButton } from '../../components/ui/Reading';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, ChevronDown, QrCode, Users, GraduationCap, UserRound, Ticket, WandSparkles } from 'lucide-react';
@@ -328,7 +328,7 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
                   </button>
                 )}
               </div>
-              {roomInfo ? <strong className="text-sm"><Reading>{roomInfo.title}</Reading></strong> : <CharacterSlotInput
+              {roomInfo ? <strong className="text-sm"><ReadingTitle>{roomInfo.title}</ReadingTitle></strong> : <CharacterSlotInput
                 id="room-code-input"
                 value={roomCode}
                 onChange={changeRoom}

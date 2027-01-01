@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, Fragment, memo, useContext, useEffect, useState, type ReactNode } from 'react';
 import './reading.css';
 
 const preference = 'campus-quest-zhuyin';
@@ -66,9 +66,7 @@ export function ZhuyinButton({ compact = false }: { compact?: boolean }) {
 
 type TextPart = string | number | false | null | undefined;
 
-export function ReadingName({ children }: { children: string }) {
-  return useReading() ? <bdi className="reading">{children}</bdi> : children;
-}
+export { Reading as ReadingName };
 
 export function Reading({ children }: { children: TextPart | TextPart[] }) {
   const dictionary = useContext(ReadingContext);
@@ -77,9 +75,25 @@ export function Reading({ children }: { children: TextPart | TextPart[] }) {
   return <AnnotatedText text={text} dictionary={dictionary}/>;
 }
 
-const AnnotatedText = memo(function AnnotatedText({ text, dictionary }: { text: string; dictionary: Dictionary }) {
-  if (!/\p{Unified_Ideograph}/u.test(text)) return text;
-  return <bdi className="reading">{dictionary.glyphRuns(text).map(({ text: run, feature }, index) =>
-    feature === 'base' ? run : <bdi key={index} style={{ fontFeatureSettings: `"${feature}"` }}>{run}</bdi>
+const words = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('zh-Hant', { granularity: 'word' }) : null;
+
+export const ReadingTitle = memo(function ReadingTitle({ children }: { children: string }) {
+  const dictionary = useContext(ReadingContext);
+  if (!words) return <Reading>{children}</Reading>;
+  const segments = Array.from(words.segment(children));
+  if (dictionary) {
+    const breaks = new Set(segments.filter(part => part.isWordLike).map(part => part.index));
+    return <AnnotatedText text={children} dictionary={dictionary} breaks={breaks}/>;
+  }
+  return <span className="reading-title">{segments.map(({ index, segment, isWordLike }) =>
+    <Fragment key={index}>{index > 0 && isWordLike && <wbr/>}{segment}</Fragment>)}</span>;
+});
+
+const AnnotatedText = memo(function AnnotatedText({ text, dictionary, breaks }: { text: string; dictionary: Dictionary; breaks?: ReadonlySet<number> }) {
+  if (!breaks && !/\p{Unified_Ideograph}/u.test(text)) return text;
+  return <bdi className={breaks ? 'reading reading-title' : 'reading'}>{dictionary.glyphRuns(text, breaks).map(({ text: run, feature, breakBefore }, index) =>
+    <Fragment key={index}>{breakBefore && <wbr/>}{feature === 'base' ? run
+      : feature === 'plain' ? <span className="reading-plain">{run}</span>
+      : <bdi style={{ fontFeatureSettings: `"${feature}"` }}>{run}</bdi>}</Fragment>
   )}</bdi>;
 });

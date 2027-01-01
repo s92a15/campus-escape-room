@@ -64,7 +64,7 @@
     }
     .lobby > .wind-rose { display: none; }
     .report-scroll::after { display: none; }
-    .map-pin span, .route-sign { border-color: var(--border-strong); box-shadow: 0 3px 5px var(--cast); color: var(--primary-ink); background: var(--sign); }
+    .map-pin > span, .route-sign { border-color: var(--border-strong); box-shadow: 0 3px 5px var(--cast); color: var(--primary-ink); background: var(--sign); }
     [data-stage] { --sign: var(--primary); }
     [data-stage='LOCKED'] { --sign: var(--ink-muted); }
     [data-stage='NAVIGATING'], [data-stage='SOLVING'] { --sign: var(--secondary); }
@@ -97,7 +97,7 @@
     .stage-choice[data-stage='LOCKED'] .route-sign { background: var(--surface); color: var(--ink-muted); }
     .clock-plaque, .station-code { border-radius: 9px; border: 4px double var(--primary); }
     .hint-strip { clip-path: none; border-block: 3px double var(--border-strong); }
-    .player-shell .map-pin span { border-radius: 50% / 30%; }
+    .player-shell .map-pin > span { border-radius: 50% / 30%; }
   }
 
   [data-theme='cyber'] {
@@ -118,7 +118,7 @@
     .ribbon::before,.ribbon::after,.join-sheet .wax,.report-scroll .wax { display: none; }
     .join-sheet::before,.report-scroll::before { outline: none; border: 0; border-block: 1px dashed var(--ink-line); }
     .squad-flag { padding: 14px; color: var(--primary); background: var(--grain),var(--seal); }
-    :is(.btn-primary,.btn-outline,.btn-secondary,.btn-danger,.hint-strip,.clock-plaque,.map-pin span) { border-radius: 1px; box-shadow: none; background-image: none; border-width: 1px; }
+    :is(.btn-primary,.btn-outline,.btn-secondary,.btn-danger,.hint-strip,.clock-plaque,.map-pin > span) { border-radius: 1px; box-shadow: none; background-image: none; border-width: 1px; }
     :is(.btn-primary,.btn-secondary) { clip-path: var(--notch); }
     .btn-primary:focus-visible, .btn-secondary:focus-visible { outline-offset: -5px; outline-color: var(--primary-ink); }
     .btn-outline { border-color: var(--ink-line); color: var(--primary); }
@@ -148,7 +148,7 @@
     .btn-outline { background-color: var(--surface-raised); border: 1px solid var(--ink-line); }
     .stage-choice { border-inline-start: 5px solid var(--secondary); }
     .stage-choice[data-stage='LOCKED'] { border-inline-start-color: var(--ink-muted); }
-    .player-shell .route-sign, .player-shell .map-pin span { border-radius: 0; border: 3px double var(--surface); rotate: -4deg; }
+    .player-shell .route-sign, .player-shell .map-pin > span { border-radius: 0; border: 3px double var(--surface); rotate: -4deg; }
     .squad-flag, .station-code { clip-path: none; color: var(--secondary); border: 4px double currentColor; background: var(--surface); padding: 15px; }
     .puzzle-note { border-top: 5px double var(--primary); }
     .hint-strip { border-inline-start: 3px solid var(--secondary); }

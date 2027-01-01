@@ -1,4 +1,4 @@
-import { Reading } from './Reading';
+import { ReadingTitle } from './Reading';
 import { useRef, useState } from 'react';
 import { Pause, Play } from 'lucide-react';
 import { formatDurationMs } from '../../lib/gameLogic';
@@ -44,7 +44,7 @@ export function AudioCluePlayer({ src, title }: AudioCluePlayerProps) {
       </button>
       <div className="flex-1 min-w-0">
         <div className="flex items-center justify-between gap-2 text-sm">
-          <span className="font-medium truncate"><Reading>{title}</Reading></span>
+          <span className="font-medium min-w-0"><ReadingTitle>{title}</ReadingTitle></span>
           <span className="font-mono-code text-xs text-[var(--ink-muted)] shrink-0">
             {formatDurationMs(current * 1000)} / {formatDurationMs(duration * 1000)}
           </span>

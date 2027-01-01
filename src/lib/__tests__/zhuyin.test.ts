@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { createSeedBlueprint } from '../../data/seedBlueprint';
 import { annotate, glyphRuns } from '../zhuyin';
+import vocabulary from '../zhuyin-words.txt?raw';
 
 it.each([
   ['音樂', 'ㄧㄣ ㄩㄝˋ'], ['快樂', 'ㄎㄨㄞˋ ㄌㄜˋ'], ['樂曲', 'ㄩㄝˋ ㄑㄩˇ'],
@@ -30,6 +31,43 @@ it('resolves adjacent words independently, including overlapping syllable correc
   expect(annotate(text).filter(unit => unit.character === '長' || unit.character === '樂').map(unit => unit.reading))
     .toEqual(['ㄓㄤˇ', 'ㄓㄤˇ', 'ㄔㄤˊ', 'ㄩㄝˋ', 'ㄌㄜˋ']);
   expect(annotate('數一數').map(unit => unit.reading)).toEqual(['ㄕㄨˇ', 'ㄧ', 'ㄕㄨˇ']);
+});
+
+it('keeps the word readings in a continuous title, including neighboring alternative readings', () => {
+  const text = '音樂銀行重要長大，快樂行走重新長短';
+  const targets = annotate(text).filter(({ character }) => '樂行重長'.includes(character));
+  expect(targets.map(unit => unit.reading)).toEqual(['ㄩㄝˋ', 'ㄏㄤˊ', 'ㄓㄨㄥˋ', 'ㄓㄤˇ', 'ㄌㄜˋ', 'ㄒㄧㄥˊ', 'ㄔㄨㄥˊ', 'ㄔㄤˊ']);
+});
+
+it('leaves handwritten readings and their annotated characters in the body font', () => {
+  const manual = '音ㄧㄣ樂ㄩㄝˋ行（ㄏㄤˊ）重(ㄓㄨㄥˋ)長ㄓㄤˇ的˙ㄉㄜㆠㆿㄅˉ';
+  expect(annotate(manual).every(unit => unit.reading === undefined)).toBe(true);
+  expect(glyphRuns(manual)).toEqual([{ text: manual, feature: 'plain' }]);
+  const text = `🔍${manual}，音樂銀行`;
+  expect(glyphRuns(text).map(run => run.text).join('')).toBe(text);
+  expect(annotate(text).slice(-4).map(unit => unit.reading)).toEqual(['ㄧㄣ', 'ㄩㄝˋ', 'ㄧㄣˊ', 'ㄏㄤˊ']);
+});
+
+it('keeps each vocabulary override intact across title wrapping and OpenType runs', () => {
+  for (const line of vocabulary.trim().split('\n')) {
+    const [target, sound, feature, ...words] = line.split(/\s+/);
+    for (const word of words) {
+      const text = `🔎「${word}」`;
+      const runs = glyphRuns(text, new Set([3, 4, 5]));
+      expect(runs.map(run => run.text).join('')).toBe(text);
+      const features = runs.flatMap(run => Array.from(run.text, () => run.feature));
+      annotate(text).forEach(({ character, reading }, index) => {
+        if (character !== target) return;
+        expect([reading, features[index]], word).toEqual([sound, feature]);
+      });
+    }
+  }
+});
+
+it.each(['樂 ㄩㄝˋ', '行（ ㄏㄤˊ ）', '長 (ㄓㄤˇ)', '重　ㄓㄨㄥˋ', 'ㆠㆿ˪˫'])('preserves manual spelling %s without touching adjacent words', spelling => {
+  const text = `音樂、${spelling}、銀行`;
+  expect(glyphRuns(text).filter(run => run.feature === 'plain').map(run => run.text)).toEqual([spelling]);
+  expect(annotate(text).flatMap(unit => unit.reading ?? [])).toEqual(['ㄧㄣ', 'ㄩㄝˋ', 'ㄧㄣˊ', 'ㄏㄤˊ']);
 });
 
 it.each([

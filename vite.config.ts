@@ -24,7 +24,6 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('/lucide-react/')) return 'icons';
           if (id.endsWith('/vendor/three.js')) return 'three';
         },
       },

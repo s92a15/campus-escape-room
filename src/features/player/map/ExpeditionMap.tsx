@@ -1,4 +1,4 @@
-import { Reading, useReading } from '../../../components/ui/Reading';
+import { Reading, ReadingTitle, useReading } from '../../../components/ui/Reading';
 import { useEffect, useRef, useState } from 'react';
 import { Award, BookOpen, Castle, ChevronLeft, ChevronRight, Flag, Lock, MapPin, Navigation, Flame, Radar, LibraryBig, RadioTower, ScrollText } from 'lucide-react';
 import { BadgeEmblem } from '../../../components/ui/BadgeEmblem';
@@ -50,7 +50,7 @@ export function ExpeditionMap({ state, pending, teamBusy, unlocked, onSelect }: 
           {status === 'CLEARED' ? <BadgeEmblem badge={stage.badgeConfig} themeId={state.room.themeId} unlocked size="sm"/> :
             <span className="route-sign"><Icon size={22}/></span>}
           <span className="stage-description">
-            <strong><Reading>{stage.isFinalStage ? '最終壓軸關' : `第 ${stage.orderIndex + 1} 關`} · {stage.title}</Reading></strong>
+            <strong><ReadingTitle>{`${stage.isFinalStage ? '最終壓軸關' : `第 ${stage.orderIndex + 1} 關`} · ${stage.title}`}</ReadingTitle></strong>
             {stage.locationNote && <span><MapPin size={16}/><Reading>{stage.locationNote}</Reading></span>}
             <span><b><Reading>{label}</Reading></b><span><Reading>基礎 {stage.baseScore} 分</Reading></span>
               {stage.firstBloodBonus > 0 && status !== 'CLEARED' && <span><Reading>{stage.firstClearAvailable === false ? '首通已結算' : `首通 +${stage.firstBloodBonus} 分`}</Reading></span>}
@@ -71,7 +71,6 @@ function MapViewport({ nodes, scene, select, pending, paused, unlocked, theme }:
   pending: boolean; paused: boolean; unlocked: string[];
 }) {
   const viewport = useRef<HTMLDivElement>(null);
-  const reading = useReading();
   const [ready, setReady] = useState(false);
   const initial = useRef({ nodes, unlocked });
   const [reduced, setReduced] = useState(() => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches));
@@ -126,16 +125,21 @@ function MapViewport({ nodes, scene, select, pending, paused, unlocked, theme }:
       const { stage, point, label, status } = node;
       const Icon = symbols[status];
       const location = stage.locationNote?.trim();
-      const place = location && Array.from(location).length <= 6 ? location : stage.title.split(/[（(]/)[0].trim() || stage.title;
+      const limit = nodes.length > 4 ? 3 : 6;
+      const place = location && Array.from(location).length <= limit ? location : stage.title.split(/[（(]/)[0].trim() || stage.title;
+      const caption = Array.from(place).length <= limit ? place : `第 ${stage.orderIndex + 1} 關`;
       const Landmark = stage.isFinalStage ? { campus: Castle, manor: Castle, cyber: RadioTower, archive: LibraryBig }[theme]
         : status === 'AVAILABLE' ? { campus: Flag, manor: Flame, cyber: Radar, archive: ScrollText }[theme]
         : status === 'NAVIGATING' ? MapPin : Icon;
       return <button key={stage.id} type="button" data-stage={status} data-opened={unlocked.includes(stage.id)} className="map-pin"
         style={{ left: `var(--project-x, ${point[0] / 6.4}%)`, top: `var(--project-y, ${point[1] / 4.4}%)` }}
-        disabled={pending || status === 'LOCKED'} onClick={() => select(node)} aria-label={`${stage.title}${stage.title.includes(place) ? '' : ` · ${place}`} · ${label}`}>
-        <Landmark className="flat-landmark" size={stage.isFinalStage ? 43 : 34}/>
-        <span><Icon size={15}/><Reading>{stage.isFinalStage ? '終' : stage.orderIndex + 1}</Reading></span>
-        <small><Reading>{reading && Array.from(place).length > 6 ? `第 ${stage.orderIndex + 1} 關` : place}</Reading></small>
+        disabled={pending || status === 'LOCKED'} onClick={() => select(node)} title={stage.title}
+        aria-label={`${stage.title}${stage.title.includes(place) ? '' : ` · ${place}`} · ${label}`}>
+        <span>
+          <Landmark className="flat-landmark" size={stage.isFinalStage ? 43 : 34}/>
+          <Icon size={15}/><Reading>{stage.isFinalStage ? '終' : stage.orderIndex + 1}</Reading>
+        </span>
+        <small><Reading>{caption}</Reading></small>
       </button>;
     })}
   </div>;

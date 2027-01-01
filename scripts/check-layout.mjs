@@ -32,6 +32,18 @@ try {
   };
   const click = name => activate(page.getByRole('button', { name, exact: true }).first());
   const ready = selector => page.locator(selector).first().waitFor({ state: 'visible' });
+  const loadingBounds = new Map();
+  const frames = {
+    dashboard: ['.library-bar', '.library-modes', '.library-tools', '.library-filters', '.journal-shelf'],
+    studio: ['.workshop-bar', '.workbench', '.editor-tabs'],
+    room: ['.desk-title', '.desk-actions', '.desk-stats'],
+  };
+  const measure = selectors => page.evaluate(queries => queries.map(query => {
+    const element = document.querySelector(query);
+    if (!element) throw Error(`Missing layout: ${query}`);
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return [x, y, width, height].map(Math.round);
+  }), selectors);
   const checkPendingRoute = async (chunk, destination, start) => {
     let release;
     const gate = new Promise(resolve => { release = resolve; });
@@ -40,6 +52,10 @@ try {
       await start();
       await ready(`.host-loading[data-page="${destination}"] .loading-layout`);
       assert.equal(await page.locator('.host-library,.host-login,.workshop').count(), 0);
+      for (const [width, height] of sizes) {
+        await page.setViewportSize({ width, height });
+        loadingBounds.set(`${destination}-${width}`, await measure(frames[destination]));
+      }
     } finally {
       delayed = undefined;
       release();
@@ -55,6 +71,18 @@ try {
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
       if (beforeCheck) await beforeCheck();
+      const destination = { library: 'dashboard', '劇本': 'studio', desk: 'room' }[name];
+      if (destination) {
+        const selectors = frames[destination];
+        const skeleton = loadingBounds.get(`${destination}-${width}`);
+        const actual = await measure(selectors);
+        selectors.forEach((selector, index) => {
+          const count = selector === '.journal-shelf' ? 2 : 4;
+          if (actual[index].slice(0, count).some((value, axis) => Math.abs(value - skeleton[index][axis]) > 2)) {
+            problems.add(`${width} ${selector} shifted: ${skeleton[index]} → ${actual[index]}`);
+          }
+        });
+      }
       await toggleFullscreen(page, name, true);
       const errors = await page.evaluate(async targets => {
         await document.fonts.ready;
@@ -96,6 +124,10 @@ try {
           if (invite.clientHeight > scope.querySelector('.progress-matrix').clientHeight + 1) errors.push('QR taller than matrix');
           if (invite.clientHeight !== invite.clientWidth) errors.push('distorted QR');
           if (invite.clientHeight && invite.getBoundingClientRect().top - scope.querySelector('.progress-matrix').getBoundingClientRect().bottom > 24) errors.push('QR detached from matrix');
+          if (invite.clientHeight && invite.parentElement.parentElement.getBoundingClientRect().bottom - invite.getBoundingClientRect().bottom > 12) errors.push('empty space below QR');
+          for (const button of rescue.querySelectorAll('button:disabled')) {
+            if (getComputedStyle(button).opacity !== '1') errors.push('faded rescue action');
+          }
         }
         const steps = scope.querySelector('.editor-tabs');
         if (steps) {
@@ -105,6 +137,8 @@ try {
             const proof = scope.querySelector('.skin-proof').getBoundingClientRect();
             const reward = scope.querySelector('.preview-reward').getBoundingClientRect();
             if (!reward.height || proof.bottom - reward.bottom > 24 || reward.top < scope.querySelector('.preview-content').getBoundingClientRect().bottom) errors.push('missing or overlapping preview reward');
+            const last = scope.querySelector('.preview-content > :last-child');
+            if (last && reward.top - last.getBoundingClientRect().bottom > 32) errors.push('empty gap above preview reward');
           }
         }
         for (const card of scope.querySelectorAll('.station-sheet')) {
@@ -162,11 +196,13 @@ try {
     const trigger = page.locator('.journal-menu summary').first();
     if (await page.locator('.journal-menu[open]').count()) await trigger.evaluate(control => control.click());
     await trigger.evaluate(control => control.scrollIntoView({ block: 'nearest' }));
+    const before = await measure(['.journal', '.journal-menu summary']);
     await activate(trigger);
     await page.waitForFunction(() => {
       const menu = document.querySelector('.journal-menu[open]');
       return menu && menu.getBoundingClientRect().bottom <= innerHeight;
     }, null, { polling: 40 });
+    assert.deepEqual(await measure(['.journal', '.journal-menu summary']), before, 'journal menu moved the card');
   });
   const menuTrigger = page.locator('.journal-menu summary').first();
   const menuAction = page.locator('.journal-menu[open] button').first();
@@ -252,7 +288,7 @@ try {
   await click('返回');
   await activate(page.locator('.library-modes button:last-child'));
   await check('rooms', ['.paired-actions .btn-primary']);
-  await click('進入控場台');
+  await checkPendingRoute('HostConsolePage', 'room', () => click('進入控場台'));
   const clock = ['.desk-clock .btn-primary', '.desk-clock .btn-outline', '.desk-title .font-mono-code', '.desk-title .font-mono-code:last-child', '.desk-stats'];
   await check('desk', [...clock, '.progress-matrix th button', '.desk-actions .btn-secondary']);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -279,8 +315,13 @@ try {
   await click('發送廣播');
   await check('broadcast', ['textarea', '.btn-primary']);
   await click('取消');
-  await click('更多');
-  await check('more', [...clock, '.desk-more button:last-child']);
+  await check('more', [...clock, '.desk-more button:last-child'], async () => {
+    if (await page.locator('.desk-more').count()) await click('更多');
+    const before = await measure(['.desk-stats', '.progress-matrix', '.rescue']);
+    await click('更多');
+    await ready('.desk-more');
+    assert.deepEqual(await measure(['.desk-stats', '.progress-matrix', '.rescue']), before, 'desk menu moved the workspace');
+  });
   const deskAction = page.locator('.desk-more button').first();
   await deskAction.focus();
   await deskAction.dispatchEvent('keydown', { key: 'Escape' });
@@ -322,6 +363,7 @@ try {
   await page.goto('https://game.test/#/host/dashboard');
   await click('新增劇本');
   await ready('#script-title');
+  assert.equal(await page.locator('.step-number svg').count(), 0, 'blank scripts cannot have completed steps');
   const other = await context.newPage();
   await other.goto(page.url());
   await other.locator('#script-title').waitFor({ state: 'visible' });

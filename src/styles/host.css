@@ -53,23 +53,21 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .workshop .undo-strip { position: static; transform: none; width: 100%; padding-block: 2px; }
 .draft-notice { padding: 6px 12px; border-inline-start: 4px solid var(--warning); background: var(--warning-bg); }
 .host-library .draft-delete { color: var(--danger); }
-.library-filters { display: grid; grid-template-columns: minmax(0,1fr) 168px 140px; gap: 10px; }
-@media (max-width: 599px) {
-  .library-filters { grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); gap: 6px; }
-  .library-filters input { grid-column: 1 / -1; }
-  .library-filters select { padding-inline: 8px; }
-}
 .journal-status { display: inline-block; font-size: .875rem; color: var(--secondary); font-weight: 800; margin-bottom: 4px; }
 .journal-dates { display: flex; flex-wrap: wrap; gap: 2px 16px; font-size: .875rem; color: var(--ink-muted); }
 .journal-subtitle { margin-top: 4px; font-size: .875rem; font-variant-numeric: tabular-nums; color: var(--ink-muted); }
 .journal-tools > button { grid-area: 1 / 1; z-index: 1; }
-.journal-menu { grid-area: 1 / 1 / 2 / -1; min-width: 0; }
+.journal-menu { grid-area: 1 / 1 / 2 / -1; min-width: 0; position: relative; }
 .journal-menu :is(button, summary) { width: 100%; font-size: .875rem; }
 .journal-menu summary { display: flex; width: 44px; margin-left: auto; }
-.journal-menu > div {
-  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px;
-  padding-top: 12px;
+.journal-menu > div, .desk-actions:has([aria-controls='desk-more']) .desk-more {
+  position: absolute; z-index: 38; inset: calc(100% + 6px) 0 auto auto;
+  max-height: calc(50dvh - 30px); overflow: auto; overscroll-behavior: contain;
+  padding: 10px; background: var(--surface); border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md); box-shadow: 0 6px 18px var(--cast);
 }
+.journal-menu > div { display: grid; width: min(100%, 440px); grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.journal-menu:not([data-above='false']) > div { top: auto; bottom: calc(100% + 6px); }
 .journal-menu summary::-webkit-details-marker { display: none; }
 .journal-menu[open] summary { background: var(--surface-muted); border-color: var(--primary); }
 .journal-tools { align-items: start; }
@@ -99,16 +97,6 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
   font-weight: 900;
 }
 .field-heading svg { color: var(--primary); flex: none; width: 1.1em; height: 1.1em; }
-.field-bar {
-  background: var(--paper), var(--surface);
-  border-bottom: 3px double var(--border-strong);
-  box-shadow: 0 4px 12px var(--cast);
-}
-.paired-actions, .journal-tools, .library-tools, .workshop-tools, .copilot-tabs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
 .paired-actions > *, .library-tools > *, .journal-tools > *, .workshop-tools > * {
   padding-inline: 6px;
   font-size: .875rem;
@@ -117,7 +105,6 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .host-login .ornament-title { font-size: clamp(1.4rem, 6vw, 1.8rem); }
 .approval-note { font-size: 15px; line-height: 1.6; background: var(--surface-muted); padding: 10px; }
 .approval-note strong { color: var(--secondary); }
-.auth-modes { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; padding: 4px; background: var(--surface-muted); border-radius: var(--radius-sm); }
 .auth-modes button { font-weight: 650; border-radius: var(--radius-sm); min-height: 46px; }
 .auth-modes [aria-pressed='true'] { background: var(--secondary); color: var(--secondary-ink); }
 .password-field { position: relative; }
@@ -135,37 +122,8 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
   .host-login main { margin-block: 0; gap: 10px; }
   .host-login .join-sheet { gap: 10px; }
 }
-.library-bar, .workshop-bar, .workshop-caption {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.library-bar { padding-block: 12px; }
-.library-modes { width: min(100%, 410px); margin-top: 12px; }
 .library-modes button { display: flex; align-items: center; justify-content: center; gap: 6px; }
-.library-bar .paired-actions { width: 300px; }
-.library-bar .wind-rose { width: 48px; flex: none; }
-.library-intro {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 420px min(18%, 208px);
-  align-items: center;
-  gap: clamp(12px, 2vw, 28px);
-  padding-block: 16px;
-  border-bottom: 1px dashed var(--border-strong);
-  margin-top: -16px;
-}
-.library-intro::after {
-  content: '';
-  grid-area: 1 / 3;
-  width: 100%;
-  aspect-ratio: 1600 / 980;
-  background: var(--atlas) center / contain no-repeat;
-  mask-image: linear-gradient(90deg, transparent, black 20%);
-}
 .library-intro h1 { font-size: clamp(1.75rem, 4vw, 2.25rem); }
-.library-tools { grid-template-columns: repeat(3,minmax(0,1fr)); }
-.journal-shelf { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 365px), 1fr)); }
 .journal { max-width: 650px; }
 .journal-bookmark {
   width: 26px;
@@ -187,7 +145,6 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .desk-requests { overflow: auto; max-height: 18dvh; flex: none; }
 .desk-requests:empty { display: none; }
 .desk-requests .resume-queue { max-height: none; overflow: visible; padding: 8px; gap: 4px; }
-.desk-workspace { flex: 1; min-height: 0; gap: 10px; grid-template-rows: auto minmax(0,1fr); }
 .desk-workspace > * { min-height: 0; }
 .desk-workspace > aside { overflow: auto; }
 .desk-workspace .progress-matrix { max-height: none; min-height: 0; }
@@ -200,20 +157,16 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .desk-title { gap: 14px; }
 .desk-title h1 { flex: 1; min-width: 0; white-space: nowrap; overflow: clip; text-overflow: ellipsis; }
 .desk-title > :not(h1) { flex: none; }
-.desk-actions, .desk-clock, .desk-more { display: grid; gap: 8px; }
-.desk-actions { grid-template-columns: minmax(0,1fr) clamp(180px,22%,300px) 44px 44px; }
+.desk-clock, .desk-more { display: grid; gap: 8px; }
+.desk-actions { position: relative; }
 .desk-clock { grid-template-columns: 1.4fr 1fr; }
 .desk-clock .btn-outline { color: var(--danger); border-color: var(--danger); }
 .desk-more { grid-column: 1 / -1; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); }
+.desk-actions:has([aria-controls='desk-more']) .desk-more { grid-auto-flow: row; width: min(48%, 230px); }
 .desk-actions button, .progress-filters button { padding: 6px 4px; font-size: .875rem; gap: 4px; }
 .desk-actions .desk-icon { display: grid; place-items: center; color: var(--ink-muted); border-radius: var(--radius-sm); }
 .desk-actions .desk-icon:is(:hover, [aria-expanded='true']) { background: var(--surface-muted); color: var(--primary); }
-.desk-stats {
-  grid-column: 1 / -1;
-  background: var(--paper), var(--surface);
-  border-block: 3px double var(--border-strong);
-  gap: 0;
-}
+.desk-stats { background: var(--paper), var(--surface); }
 .desk-stats > div { min-width: 0; border-inline-start: 1px dashed var(--border); padding: 8px 12px; }
 .desk-stats p:first-child { color: var(--ink-muted); font-size: .875rem; }
 .desk-stats p + p { font-size: 1.25rem; margin: 0; }
@@ -221,7 +174,7 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .rescue button { justify-content: center; gap: 4px; flex-shrink: 0; }
 .command-desk :is(.rescue, .help-request) button:disabled {
   cursor: not-allowed; color: var(--ink-muted); background: var(--surface-muted);
-  border: 1px dashed var(--border-strong); box-shadow: none; opacity: .68; transform: none;
+  border: 1px dashed var(--border-strong); box-shadow: none; opacity: 1; transform: none;
 }
 .rescue .text-xs { font-size: .875rem; }
 .rescue { padding: 14px; gap: 10px; }
@@ -230,7 +183,6 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .desk-qr strong { font-size: clamp(1.375rem, 4vw, 2.75rem); line-height: 1.25; }
 .desk-invite, .desk-invite > div { display: none; }
 @media (min-width: 740px) {
-  .desk-workspace { grid-template-columns: minmax(0,1fr) clamp(296px,36%,340px); gap: 14px; }
   .desk-workspace .rescue { align-self: start; max-height: 100%; gap: clamp(10px, 1.8dvh, 20px); }
   .rescue .entry-link { display: none; }
   .desk-workspace:has(.standings) { align-content: safe center; grid-template-rows: auto minmax(0,max-content); }
@@ -252,7 +204,10 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
   .desk-workspace:has(.standings) .desk-stats p + p { font-size: clamp(1.5rem,3dvh,2rem); }
   .desk-workspace:has(.standings) tbody tr { height: var(--result-row, 64px); }
   .desk-workspace .standings li { font-size: 1.125rem; }
-  .desk-invite { display: block; flex: 1; container: invite / size; }
+  .desk-invite {
+    display: block; flex: 1; container: invite / size;
+    max-height: min(384px, var(--matrix-head) + var(--rows, 4) * var(--matrix-row));
+  }
   .progress-matrix:has(tbody tr:only-child) + .desk-invite { --rows: 1; }
   .progress-matrix:has(tbody tr:nth-child(2):last-child) + .desk-invite { --rows: 2; }
   .progress-matrix:has(tbody tr:nth-child(3):last-child) + .desk-invite { --rows: 3; }
@@ -262,7 +217,7 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
       text-align: center; font-size: 1.25rem;
     }
     .desk-invite canvas {
-      max-width: min(100cqh, 45cqw, 240px, var(--matrix-head) + var(--rows, 4) * var(--matrix-row));
+      max-width: min(100cqh, 45cqw);
       height: auto !important;
     }
     .desk-invite strong { display: block; font-size: clamp(2.5rem, 6cqw, 4.5rem); line-height: 1.2; }
@@ -291,9 +246,7 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
   .progress-matrix tbody :is(th, td) { padding: 5px 8px; }
 }
 @media (max-width: 860px) {
-  :is(.host-library, .command-desk) > main { padding: 0 16px 24px; gap: 20px; }
-  .library-intro { margin-inline: -16px; background: var(--surface); }
-  .library-intro { margin-top: 0; padding: 14px 16px; }
+  .command-desk > main { padding: 0 16px 10px; gap: 10px; }
   .host-library .matrix-table tr { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .host-library .matrix-table tbody th { padding-block: 10px; }
   .host-library .matrix-table td { flex-direction: column; align-items: start; justify-content: start; }
@@ -301,7 +254,6 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
   .host-library .matrix-table td:last-child::before { content: none; }
   .host-library .matrix-table .paired-actions { min-width: 0; }
   .host-library .journal { max-width: none; }
-  .command-desk > main { gap: 10px; padding-bottom: 10px; }
   .command-desk > main:has(.resume-queue) { padding-top: 10px; }
   .desk-stats > div { padding: 7px 5px; text-align: center; }
   .desk-stats p:first-child span { display: none; }
@@ -309,9 +261,6 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
   .progress-matrix tbody tr { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .progress-matrix td { flex-wrap: wrap; }
   .progress-matrix td, .progress-matrix td > span { padding-inline: 6px; }
-}
-@media (min-width: 740px) and (max-width: 860px) {
-  .journal-shelf { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media (max-width: 739px) {
   .command-desk { --clock-space: calc(68px + env(safe-area-inset-bottom)); }
@@ -322,9 +271,8 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
     background: var(--paper),var(--surface); border-top: 2px solid var(--border-strong);
   }
   .desk-clock button { font-size: 1rem; }
-  .desk-actions { grid-template-columns: minmax(0,1fr) 44px 44px; gap: 6px; }
   .desk-more { gap: 6px; }
-  .desk-more button { flex-direction: column; }
+  .desk-more button { white-space: normal; }
   .desk-title { flex-wrap: wrap; justify-content: space-between; gap: 8px; }
   .desk-title h1 { flex-basis: 100%; order: -1; }
   .desk-title button { padding-inline: 6px; }
@@ -371,17 +319,6 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .workshop-tools:has(.fullscreen-button) { grid-template-columns: repeat(4,minmax(0,1fr)) 44px; }
 .workshop-bar [role='status'] { color: var(--ink-muted); text-align: center; }
 .workshop-bar [role='alert'] { width: 100%; max-height: 20dvh; overflow: auto; padding: 4px 8px; }
-.workbench {
-  width: min(100%, 1540px);
-  flex: 1;
-  min-height: 0;
-  margin-inline: auto;
-  padding: clamp(10px, 1.25vw, 20px);
-  display: grid;
-  grid-template-columns: clamp(190px, 17vw, 260px) minmax(0,1fr) clamp(290px, 26vw, 390px);
-  grid-template-rows: minmax(0,1fr);
-  gap: clamp(10px, 1.25vw, 20px);
-}
 .stage-index, .stage-editor { min-height: 0; display: grid; grid-template-columns: minmax(0,1fr); }
 .stage-index { gap: 12px; grid-template-rows: auto auto minmax(0,1fr); }
 .stage-index select { display: none; }
@@ -392,7 +329,6 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .stage-directory [aria-current] { color: var(--secondary-ink); background: var(--secondary); border-radius: var(--radius-sm); }
 .stage-directory [aria-current] span { color: inherit; }
 .stage-editor { grid-template-rows: auto minmax(0,1fr); }
-.editor-tabs { display: grid; grid-template-columns: repeat(8, minmax(0,1fr)); padding: 6px; gap: 4px; border-bottom: 1px dashed var(--border-strong); }
 .editor-tabs button {
   position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
   border-radius: var(--radius-sm); font-size: .9375rem; font-weight: 700; line-height: 1.3; gap: 3px; padding: 3px 0;
@@ -408,6 +344,7 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
   border: 1px solid currentColor; font: 800 .875rem/1 var(--font-display); color: var(--warning);
 }
 .step-number::before { content: attr(data-step); }
+.step-number[data-optional='true'] { color: var(--ink-muted); }
 .step-number:has(svg) { color: var(--success); background: var(--success-bg); }
 .step-number svg { position: absolute; right: -6px; bottom: -2px; background: var(--success); color: var(--surface); border-radius: 50%; }
 .editor-tabs button > svg { height: 21px; color: var(--secondary); }
@@ -418,7 +355,8 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .editor-fields { display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: 16px; padding: clamp(16px, 1.6vw, 26px); }
 .stage-points { grid-template-columns: minmax(0,1.6fr) repeat(2,minmax(0,1fr)); }
 .stage-points label { display: grid; gap: 4px; min-width: 0; font-size: .9375rem; font-weight: 600; }
-.workbench .skin-proof { margin: 0; min-height: 0; grid-template-rows: auto auto minmax(0,1fr) auto; align-self: stretch; }
+.workbench .skin-proof { margin: 0; min-height: 0; max-height: 100%; grid-template-rows: auto auto minmax(0,1fr) auto; align-self: start; }
+.workbench .skin-proof figcaption { max-height: 16dvh; overflow: auto; }
 .workbench .skin-proof > img { height: clamp(108px, 22dvh, 240px); }
 .preview-reward {
   display: grid; justify-items: center; gap: 8px; padding-block: clamp(10px, 2dvh, 22px);
@@ -462,13 +400,11 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .prompt-format .paired-actions { margin-top: 5px; gap: 5px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .prompt-format .paired-actions button { font-size: .8rem; }
 @media (max-width: 1139px) {
-  .workbench { grid-template-columns: minmax(0,1fr) minmax(230px, 33%); grid-template-rows: auto minmax(0,1fr); }
   .stage-index { grid-column: 1/-1; grid-template-columns: minmax(0,1fr) auto; grid-template-rows: auto; }
   .stage-index select { display: block; }
   .stage-index h2, .stage-directory { display: none; }
 }
 @media (max-width: 959px) {
-  .editor-tabs { grid-template-columns: repeat(4,minmax(0,1fr)); }
   .editor-tabs button:nth-child(4)::after, .editor-tabs button:nth-child(5)::before { display: none; }
   .workshop-tools { width: 100%; gap: 6px; }
   .workshop-tools > button { font-size: .875rem; padding-inline: 2px; gap: 4px; }
@@ -484,8 +420,7 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
   .stage-editor .flex:has(> [aria-label^='移除答案']) { max-width: 100%; }
 }
 @media (max-width: 739px) {
-  .workbench { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr) clamp(94px, 16dvh, 148px); }
-  .workbench .skin-proof { padding: 8px 12px; gap: 4px 10px; grid-template-columns: 20% minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
+  .workbench .skin-proof { align-self: stretch; padding: 8px 12px; gap: 4px 10px; grid-template-columns: 20% minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
   .workbench .skin-proof > img { grid-row: 1 / -1; align-self: center; height: 100%; min-height: 0; }
   .preview-reward { display: none; }
   .skin-proof figcaption span { width: 100%; display: flex; align-items: center; gap: 8px; }
@@ -493,31 +428,17 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
   .skin-proof figcaption strong { white-space: nowrap; text-overflow: ellipsis; overflow: clip; font-size: 1rem; }
   .preview-content { font-size: .875rem; }
   .editor-fields { gap: 6px; padding: 10px 12px; }
-  .editor-tabs { padding: 5px; gap: 2px; }
 }
 @media (max-height: 560px) {
   .workshop { height: max(100dvh, 480px); }
   .workshop-caption, .workshop-bar > span { display: none; }
 }
 @media (max-width: 860px) {
-  .library-intro { grid-template-columns: minmax(0, 1fr) min(30%, 160px); }
-  .library-intro::after { grid-column: 2; }
-  .library-tools { grid-column: 1 / -1; }
   .host-library .journal-tools :is(button, summary) { padding-inline: 4px; gap: 4px; }
   .host-library .field-input { font-size: 16px; }
 }
-@media (max-width: 739px) {
-  .library-bar { flex-direction: column; align-items: stretch; }
-  .library-bar > div:first-child { justify-content: center; }
-  .library-bar .paired-actions { width: 100%; }
-}
-@media (max-width: 499px) {
-  .library-tools { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .library-tools .btn-primary { grid-column: 1 / -1; }
-}
 @media (max-width: 360px) {
   .workshop-tools > button { flex-direction: column; line-height: 1.2; padding-block: 5px; }
-  .library-bar > div:first-child { flex-wrap: wrap; }
 }
 .checklist-items > div { break-inside: avoid; padding-block: 1em; }
 .checklist-items > div > div { min-width: 0; }
