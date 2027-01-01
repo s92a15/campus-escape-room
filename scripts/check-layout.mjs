@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { chromium } from 'playwright';
+import { setupFullscreen, toggleFullscreen } from './fullscreen.mjs';
 
 const sizes = [[390, 844], [540, 800], [768, 1024], [834, 1112], [1280, 720], [1440, 900]];
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN });
@@ -12,6 +13,7 @@ try {
   context.setDefaultTimeout(5000);
   context.on('page', tab => tab.on('pageerror', error => problems.add(error.message)));
   const page = await context.newPage();
+  await setupFullscreen(page);
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
     const file = url.pathname.slice(1) || 'index.html';
@@ -37,6 +39,7 @@ try {
     await ready(selectors[0]);
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
+      await toggleFullscreen(page, name, true);
       const errors = await page.evaluate(async targets => {
         await document.fonts.ready;
         const errors = [];
@@ -85,6 +88,7 @@ try {
         return errors;
       }, selectors);
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${width}.png` });
+      await toggleFullscreen(page, name, false);
       for (const error of errors) problems.add(`${name} ${width}: ${error}`);
     }
     checks++;

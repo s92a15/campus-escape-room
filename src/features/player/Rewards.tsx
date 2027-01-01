@@ -3,6 +3,7 @@ import { Fragment, useEffect, useRef } from 'react';
 import { Award, CheckCircle2, Clock, Trophy } from 'lucide-react';
 import { BadgeEmblem } from '../../components/ui/BadgeEmblem';
 import { SoundButton, WindRose } from '../../components/ui/Adventure';
+import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import { Standings } from '../../components/ui/Standings';
 import { isEnded } from '../../components/ui/RoomCountdown';
 import { formatDurationMs } from '../../lib/gameLogic';
@@ -85,7 +86,7 @@ export function Report({ state, seconds, leave, settlement }: {
         <span className="inline-flex gap-1 items-center"><Award size={16}/><Reading>徽章 {state.clearedCount} / {state.totalRequired}</Reading></span>
       </div>
       <div className="flex justify-center gap-3 flex-wrap">
-        <SoundButton/><ZhuyinButton/>
+        <SoundButton/><ZhuyinButton/><FullscreenButton compact />
         <button className="btn-secondary" type="button" onClick={leave}><Reading>離開房間</Reading></button>
       </div>
       {state.isCompleted && <p className="whitespace-pre-wrap"><Reading>{state.room.outroSuccessContent}</Reading></p>}

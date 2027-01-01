@@ -20,3 +20,7 @@ This account's sessions are limited to about 100 rounds (calls), 100 assistant t
 - In your final message in the old session, give the user a ready-to-paste opening message for the new session that points to HANDOFF.md and states the next step. Ask the user to start a new session and paste it there.
 - Do not keep working past round 80, and do not compact, summarise away or drop the earlier context to squeeze in more rounds. If the task is finished before round 78, finish normally and do not create a handoff.
 - In a new session that starts from a handoff, first read HANDOFF.md, check the current code against the progress notes, then continue from the stated next step without redoing completed work.
+
+## 協作方式（Chang 2027-01-01 定）
+- Muse 提出改動或設計要求時，不要無腦照做。先思考、分析、規劃；若有更好的方法、或任何值得討論的地方，先提出來與 Muse 討論，取得共識後再動工。
+- 一般討論與最佳方案由 Muse 與 GPT 自行決定，不必逐項向 Chang 匯報；只有較大的變化（方向、架構、體驗大幅改變）才由 Muse 向 Chang 說明。

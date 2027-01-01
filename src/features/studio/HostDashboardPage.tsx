@@ -33,6 +33,7 @@ import { displayTime } from './studioTime';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { SwitchControl } from '../../components/ui/SwitchControl';
 import { WindRose } from '../../components/ui/Adventure';
+import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import '../../styles/host.css';
 
 interface Library {
@@ -255,6 +256,7 @@ function Dashboard() {
           <div className="flex items-center gap-2.5 min-w-0">
             <WindRose />
             <span className="font-display font-bold text-lg">謎境校園 · 主持人後台</span>
+            <FullscreenButton compact />
             {isDemoMode && (
               <span className="text-xs text-[var(--ink-muted)]">
                 本機示範模式

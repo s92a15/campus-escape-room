@@ -10,6 +10,7 @@
     "test": "vitest run",
     "test:zhuyin": "node scripts/check-zhuyin.mjs",
     "test:layout": "node scripts/check-layout.mjs",
+    "test:worlds": "node scripts/check-worlds.mjs",
     "test:watch": "vitest",
     "deploy:pages": "bash scripts/deploy-pages.sh"
   },

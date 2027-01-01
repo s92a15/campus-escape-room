@@ -3,6 +3,7 @@ import type { Root } from 'react-dom/client';
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { QrScannerModal } from '../../components/ui/QrScannerModal';
+import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import { ReadingProvider } from '../../components/ui/Reading';
 import { RoomCountdown } from '../../components/ui/RoomCountdown';
 import { HostConsolePage } from '../../features/host-console/HostConsolePage';
@@ -145,6 +146,42 @@ async function fire(type: string, match: (element: TestElement) => boolean, valu
 const press = (text: string) => fire('click', element => element.tagName === 'BUTTON' && element.text.includes(text));
 const submit = () => fire('submit', element => element.tagName === 'FORM');
 const disclosure = (title: string) => container.find(element => element.tagName === 'DETAILS' && element.text.includes(title));
+
+it('hides fullscreen when unavailable and keeps it off on rejection', async () => {
+  await act(async () => root.render(createElement(FullscreenButton)));
+  expect(container.children).toHaveLength(0);
+  Object.assign(document, { fullscreenEnabled: true, exitFullscreen: vi.fn() });
+  Object.assign(document.documentElement, { requestFullscreen: vi.fn().mockRejectedValue(new Error('denied')) });
+  await act(async () => root.render(createElement(FullscreenButton, { key: 'enabled' })));
+  await press('全螢幕');
+  expect(container.text).toContain('無法切換全螢幕');
+  expect(container.text).not.toContain('退出全螢幕');
+  await advance(3500);
+  expect(container.text).not.toContain('無法切換全螢幕');
+});
+
+it.each(['standard', 'webkit'])('tracks %s fullscreen on the document, including browser-initiated exit', async api => {
+  const standard = api === 'standard';
+  const change = (element: Element | null) => {
+    Object.assign(document, { [standard ? 'fullscreenElement' : 'webkitFullscreenElement']: element });
+    document.dispatchEvent(new Event(standard ? 'fullscreenchange' : 'webkitfullscreenchange'));
+  };
+  Object.assign(document, {
+    [standard ? 'fullscreenEnabled' : 'webkitFullscreenEnabled']: true,
+    [standard ? 'exitFullscreen' : 'webkitExitFullscreen']: () => change(null),
+  });
+  Object.assign(document.documentElement, {
+    [standard ? 'requestFullscreen' : 'webkitRequestFullscreen']: () => change(document.documentElement),
+  });
+  await act(async () => root.render(createElement(FullscreenButton)));
+  await press('全螢幕');
+  expect(container.text).toBe('退出全螢幕');
+  await press('退出全螢幕');
+  expect(container.text).toBe('全螢幕');
+  await press('全螢幕');
+  await act(async () => change(null));
+  expect(container.text).toBe('全螢幕');
+});
 
 it('defaults to plain text and restores the player reading preference on either side of a reload', async () => {
   const download = vi.fn().mockResolvedValue(undefined);

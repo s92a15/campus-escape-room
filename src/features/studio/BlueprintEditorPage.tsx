@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Link2, Map, Plus, Printer, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
 import { backend } from '../../services/backend';
@@ -267,6 +268,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
             <button type="button" className="btn-primary" disabled={saving || !dirty} onClick={save} aria-label="儲存劇本">
               <Save size={16} />{saving ? '儲存中' : '儲存'}
             </button>
+            <FullscreenButton compact />
         </div>
         <span role="status" className="text-sm font-medium">
           {dirty ? `尚未儲存${draftError ? '' : ' · 本機已備份'}` : `已儲存 ${savedTime.format(new Date(bp.updatedAt))}`}

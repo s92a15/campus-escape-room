@@ -6,16 +6,21 @@ export interface IslandScene {
   dispose: () => void;
 }
 
-export function createIsland(options: {
+interface WorldOptions {
   theme: ThemeId;
   frame: HTMLElement;
   canvas: HTMLCanvasElement;
   context: WebGL2RenderingContext;
-  illustration: SVGSVGElement;
-  shore: Point[];
   low: boolean;
-  nodes: Marker[];
-  unlocked: string[];
   fallback: () => void;
   show: () => void;
+}
+
+export function createVista(options: WorldOptions & { hero: boolean }): Pick<IslandScene, 'dispose'>;
+
+export function createIsland(options: WorldOptions & {
+  illustration: SVGSVGElement;
+  shore: Point[];
+  nodes: Marker[];
+  unlocked: string[];
 }): IslandScene;

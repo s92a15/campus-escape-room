@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import * as z from 'zod/v4/mini';
 import { WindRose } from '../../components/ui/Adventure';
+import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import { SampleScript } from '../../components/ui/SampleScript';
 import { backend, isDemoMode } from '../../services/backend';
 import { applyTheme } from '../../themes/themes';
@@ -150,9 +151,12 @@ export function HostLoginPage() {
   return (
     <div className="atlas-page host-login flex flex-col items-center justify-center px-4 py-7">
       <main className="w-full max-w-[490px] flex flex-col gap-5">
-        <button type="button" className="self-start btn-outline" disabled={busy} onClick={() => leaveRecovery('/')}>
-          <ArrowLeft size={18}/>返回玩家入場頁
-        </button>
+        <div className="flex items-center justify-between gap-2">
+          <button type="button" className="btn-outline" disabled={busy} onClick={() => leaveRecovery('/')}>
+            <ArrowLeft size={18}/>返回玩家入場頁
+          </button>
+          <FullscreenButton />
+        </div>
         <div className="join-sheet">
           <WindRose wax />
           <header className="text-center">

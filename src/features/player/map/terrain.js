@@ -1,9 +1,10 @@
 import Three from '../../../vendor/three.js';
+import { fireflies, lake, pennant, wind } from './atmosphere.js';
 
 const worldX = left => (left - 320) * .019;
 const worldZ = top => (top - 220) * .024;
 
-function vignette() {
+export function vignette() {
   const rgba = new Uint8Array(64 * 64 * 4);
   for (let pixel = 0; pixel < rgba.length; pixel += 4) {
     const radius = Math.hypot((pixel / 4) % 64 - 31.5, Math.floor(pixel / 256) - 31.5);
@@ -31,19 +32,19 @@ function parchment(shader) {
     diffuseColor.rgb = mix(diffuseColor.rgb * (.91 + .16 * fibre), vec3(.94,.73,.40), mist);`);
 }
 
-function beam(color) {
+function beam(color, clock) {
   return new Three.ShaderMaterial({
-    uniforms: { tint: { value: new Three.Color(color) } },
+    uniforms: { tint: { value: new Three.Color(color) }, time: clock },
     transparent: true, depthWrite: false, side: Three.DoubleSide, blending: Three.AdditiveBlending,
     vertexShader: `varying vec2 tex;
       void main(){ tex = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-    fragmentShader: `varying vec2 tex; uniform vec3 tint;
-      void main(){ float rays = .57 + .43 * pow(abs(cos(tex.x * 25.1327)), 8.);
-        gl_FragColor = vec4(tint, .54 * rays * pow(1. - tex.y, 2.)); }`,
+    fragmentShader: `varying vec2 tex; uniform vec3 tint; uniform float time;
+      void main(){ float rays = .57 + .43 * pow(abs(cos(tex.x * 25.1327 - time)), 8.);
+        gl_FragColor = vec4(tint, (.55 + .28 * sin(time * 3.)) * rays * pow(1. - tex.y, 2.)); }`,
   });
 }
 
-export function populate(scene, map, shore, nodes, low, theme, world) {
+export function populate(scene, map, shore, nodes, low, theme, world, clock) {
   const { strata, brass, wood, accent: flagRed, glow } = world;
   const terminal = theme === 'cyber';
   const campus = theme === 'campus';
@@ -70,6 +71,18 @@ export function populate(scene, map, shore, nodes, low, theme, world) {
     return part;
   };
   const shape = new Three.Shape(shore.map(([left, top]) => new Three.Vector2(worldX(left), -worldZ(top))));
+  const coast = shape.getPoints();
+  lake(scene, clock, world, low, (left, front) => {
+    let closest = 9;
+    coast.forEach((from, index) => {
+      const to = coast[(index + 1) % coast.length];
+      const across = to.x - from.x;
+      const along = to.y - from.y;
+      const amount = Three.MathUtils.clamp(((left - from.x) * across - (front + from.y) * along) / (across ** 2 + along ** 2), 0, 1);
+      closest = Math.min(closest, (left - from.x - amount * across) ** 2 + (front + from.y + amount * along) ** 2);
+    });
+    return Math.sqrt(closest);
+  }, -.43, terminal);
   const cover = new Three.ShapeGeometry(shape);
   const vertices = cover.attributes.position;
   for (let index = 0; index < vertices.count; index++) {
@@ -129,9 +142,9 @@ export function populate(scene, map, shore, nodes, low, theme, world) {
   const orb = new Three.IcosahedronGeometry(1, 0);
   batch(new Three.CylinderGeometry(1,1,1,6), campus ? '#785333' : wood, trunks);
   const crown = terminal ? cube : theme === 'archive' ? orb : cone;
-  batch(crown, world.foliage[0], foliage);
-  batch(crown, terminal ? new Three.MeshBasicMaterial({ color: glow }) : world.foliage[1], tips);
-  batch(terminal ? cube : cone, world.foliage[2], grasses);
+  batch(crown, terminal ? world.foliage[0] : wind(world.foliage[0], clock), foliage);
+  batch(crown, terminal ? new Three.MeshBasicMaterial({ color: glow }) : wind(world.foliage[1], clock), tips);
+  batch(terminal ? cube : cone, wind(world.foliage[2], clock), grasses);
   batch(terminal ? cube : orb, campus ? '#ad8956' : strata[1], pebbles);
   const fog = [];
   const illuminated = new Three.MeshBasicMaterial({ color: glow });
@@ -216,7 +229,7 @@ export function populate(scene, map, shore, nodes, low, theme, world) {
       }));
       mesh(icon,new Three.ExtrudeGeometry(star,{depth:.05,bevelEnabled:false}),'#ad4b19',0,1.39,shift + .12);
     } else {
-      mesh(root, new Three.CylinderGeometry(.03,.81,3.45,20,1,true), beam(campus ? '#ffdf86' : glow),0,2.04,0);
+      mesh(root, new Three.CylinderGeometry(.03,.81,3.45,20,1,true), beam(campus ? '#ffdf86' : glow,clock),0,2.04,0);
       const ring = mesh(root, new Three.TorusGeometry(.77,.055,6,terminal ? 6 : 32),illuminated,0,.36,0);
       ring.rotation.x = Math.PI / 2;
       if (status === 'SOLVING') {
@@ -242,9 +255,7 @@ export function populate(scene, map, shore, nodes, low, theme, world) {
         const high = stage.isFinalStage ? 2.92 : 2.12;
         mesh(icon,new Three.CylinderGeometry(.05,.072,high,8),wood,pole,high / 2 + .24,0);
         mesh(icon,orb,brass,pole,high + .29,0).scale.setScalar(.15);
-        const cloth = new Three.Shape([new Three.Vector2(0,0),new Three.Vector2(1.16,-.13),new Three.Vector2(.92,-.45),new Three.Vector2(1.21,-.85),new Three.Vector2(0,-.69)]);
-        mesh(icon,new Three.ExtrudeGeometry(cloth,{depth:.065,bevelEnabled:false}),flagRed,pole,high + .19,0);
-        box(icon,brass,[.28,.28,.04],pole + .42,high - .17,.08).rotation.z = Math.PI / 4;
+        pennant(icon, clock, flagRed, pole, high + .19, 0);
       }
     }
     return { root, icon, active, id: stage.id };
@@ -256,6 +267,6 @@ export function populate(scene, map, shore, nodes, low, theme, world) {
     [[-5,1.4,-3.25],[4.95,1.3,4],[5.7,.9,-2.99],[-5.7,.8,3.52]].flatMap(([left,height,depth]) => [
       [left,height,depth,.64,.4,.46],[left-.52,height-.11,depth,.58,.24,.33],[left+.5,height-.12,depth,.41,.21,.36],
     ]));
-  const motes = low ? null : batch(terminal ? cube : orb, illuminated, Array.from({length:42}, (_, index) => [Math.sin(index * 17) * 5,.8 + Math.sin(index * 9) * .6,Math.cos(index * 35) * 3.45,.036,.036,.036]));
-  return { objects, clouds, motes };
+  const motes = fireflies(scene, clock, glow, low ? 18 : 56, 5, terminal);
+  return { objects, clouds, motes, illuminated };
 }

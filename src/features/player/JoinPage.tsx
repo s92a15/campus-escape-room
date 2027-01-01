@@ -1,8 +1,9 @@
 import { Reading, ReadingName, useReading, ZhuyinButton } from '../../components/ui/Reading';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, ChevronDown, QrCode, Users, GraduationCap, UserRound, Ticket, WandSparkles } from 'lucide-react';
 import { SoundButton, WindRose } from '../../components/ui/Adventure';
+import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import { SampleScript } from '../../components/ui/SampleScript';
 import { applyTheme, themeArt, THEMES } from '../../themes/themes';
 import { isDemoMode } from '../../services/backendConfig';
@@ -16,6 +17,10 @@ import { QrScannerModal } from '../../components/ui/QrScannerModal';
 import { clearPlayerSession, loadPlayerSession, savePlayerSession } from './playerSession';
 import { errorMessage, useAction } from '../../lib/useAction';
 import type { PlayerSession } from '../../types/domain';
+
+const GameBackdrop = lazy(() => import('./GameBackdrop')
+  .then(module => ({ default: module.GameBackdrop }))
+  .catch(() => ({ default: () => <></> })));
 
 function draftField(key: 'room' | 'name', value?: string) {
   try {
@@ -283,9 +288,11 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
 
   return (
     <div className="expedition-join" data-room={!!roomInfo || !!waiting}>
+      <Suspense fallback={null}><GameBackdrop theme={roomInfo?.themeId ?? 'campus'} hero /></Suspense>
       <header className="join-tools">
         <SoundButton />
         <ZhuyinButton />
+        <FullscreenButton />
         <button type="button" className="btn-outline" onClick={() => navigate('/host')}><GraduationCap size={21}/><Reading>老師後台</Reading></button>
       </header>
       <main className="join-world">

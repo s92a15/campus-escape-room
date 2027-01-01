@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { FullscreenButton } from '../../components/ui/FullscreenButton';
+import { GameBackdrop } from '../player/GameBackdrop';
 import { useParams } from 'react-router-dom';
 import { Clock, MapPin, Megaphone } from 'lucide-react';
 import { backend } from '../../services/backend';
@@ -49,6 +51,7 @@ export function ProjectorPage() {
 
   return (
     <div className="projection min-h-dvh flex flex-col p-4 lg:p-10 gap-6">
+      <GameBackdrop theme={room.blueprintSnapshot.themeId} />
       {error && <p role="alert">同步失敗，正在重試：{error}</p>}
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-strong)] pb-5">
         {room.blueprintSnapshot.themeId !== 'campus' && <img className="projection-art" src={themeArt[room.blueprintSnapshot.themeId]} alt=""/>}
@@ -67,6 +70,7 @@ export function ProjectorPage() {
               {completed ? formatDurationMs(Math.max(...leaderboard.map(entry => entry.effectiveElapsedMs))) : <RoomCountdown room={room} />}
             </span>
           </div>
+          <FullscreenButton compact />
         </div>
       </header>
 

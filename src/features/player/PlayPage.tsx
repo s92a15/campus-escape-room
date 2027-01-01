@@ -27,6 +27,8 @@ import { errorMessage, useAction } from '../../lib/useAction';
 import { formatDurationMs } from '../../lib/gameLogic';
 import { isEnded, useRoomSeconds } from '../../components/ui/RoomCountdown';
 import { chime, SoundButton, WindRose } from '../../components/ui/Adventure';
+import { FullscreenButton } from '../../components/ui/FullscreenButton';
+import { GameBackdrop } from './GameBackdrop';
 import { Report, StageReward, StarPool } from './Rewards';
 import { ExpeditionMap } from './map/ExpeditionMap';
 import './player.css';
@@ -107,7 +109,10 @@ export function PlayPage() {
   const syncWarning = <div role="status" className="sync-chip"><Icon size={14}/><Reading>{labels[connection]}
     {manual !== 0 && ` · 主持人調分 ${manual > 0 ? '+' : ''}${manual}`}</Reading>
   </div>;
-  return <PlayerGame state={state} session={session} nowMs={nowMs} refresh={refresh} syncWarning={syncWarning} dispatch={sync.current.dispatch} settlement={game} />;
+  return <>
+    <StarPool count={state.clearedCount}/>
+    <PlayerGame state={state} session={session} nowMs={nowMs} refresh={refresh} syncWarning={syncWarning} dispatch={sync.current.dispatch} settlement={game} />
+  </>;
 }
 
 interface PlayerGameProps {
@@ -288,6 +293,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
 
   if (ended || state.isCompleted) {
     return <main className="atlas-page results-page">
+      <GameBackdrop theme={state.room.themeId} />
       {leaveDialog}
       {syncWarning}
       {!ended && broadcast}
@@ -298,11 +304,12 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
   if (timedOut) {
     return (
       <main className="atlas-page timeout-page flex items-center justify-center p-6">
+        <GameBackdrop theme={state.room.themeId} />
         {leaveDialog}
         <section className="surface-panel max-w-md p-6 flex flex-col gap-4 text-center" role="status">
           {syncWarning}
           {broadcast}
-          <Clock className="mx-auto text-[var(--primary)]" size={36} />
+          <div className="flex items-center justify-between"><Clock className="text-[var(--primary)]" size={36} /><FullscreenButton /></div>
           <h1 className="text-2xl font-bold"><Reading>遊戲時間已到</Reading></h1>
           {state.room.outroTimeoutContent && <p className="ending-story whitespace-pre-wrap"><Reading>{state.room.outroTimeoutContent}</Reading></p>}
           <p><Reading>總積分：{state.totalScore} 分｜徽章 {state.clearedCount} / {state.totalRequired}</Reading></p>
@@ -331,6 +338,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
     const others = [...roster].filter(name => !grouped.has(name));
     return (
       <div className="atlas-page lobby-page flex flex-col items-center justify-center px-4 py-10">
+        <GameBackdrop theme={state.room.themeId} />
         {leaveDialog}
         <div className="lobby surface-panel max-w-[460px] w-full p-6 flex flex-col gap-5 text-center">
           {syncWarning}
@@ -360,7 +368,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
             {otherTeams.map(team => <p key={team.participantId}><strong><ReadingName>{team.name}</ReadingName>：</strong><ReadingName>{team.memberNames.join('、')}</ReadingName></p>)}
             {others.length > 0 && <p><Reading>{state.room.playMode === 'TEAM' ? '尚未分隊' : '個人賽'}：</Reading><ReadingName>{others.join('、')}</ReadingName></p>}
           </details>
-          <div className="flex flex-wrap justify-center gap-2"><SoundButton /><ZhuyinButton /></div>
+          <div className="flex flex-wrap justify-center gap-2"><SoundButton /><ZhuyinButton /><FullscreenButton compact /></div>
           <button
             type="button"
             className="btn-outline"
@@ -383,7 +391,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
         {syncWarning}
         {broadcast}
         <p><Reading>等待主持人繼續</Reading></p>
-        <ZhuyinButton />
+        <div className="flex items-center gap-2"><ZhuyinButton /><FullscreenButton compact /></div>
         <button type="button" className="entry-link" onClick={leaveRoom}><Reading>離開房間</Reading></button>
       </section>
     </main>;
@@ -393,8 +401,8 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
   const answerDisabled = pending || cooldownRemainingSec > 0;
   return (
     <div className="player-shell flex flex-col" style={{ paddingBottom: keyboardInset }}>
+      <GameBackdrop theme={state.room.themeId} flat={activeTab === 'map'} />
       {leaveDialog}
-      <StarPool count={state.clearedCount}/>
       <header className="player-hud sticky top-0 z-30">
         {syncWarning}
         <div className="hud-row">
@@ -416,6 +424,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
           </div>
           <SoundButton compact />
           <ZhuyinButton compact />
+          <FullscreenButton compact />
           <button
             type="button"
             aria-label="離開房間"

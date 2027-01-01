@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { chromium } from 'playwright';
+import { setupFullscreen, toggleFullscreen } from './fullscreen.mjs';
 
 const files = new Set(readdirSync('dist', { recursive: true }));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN });
@@ -11,6 +12,7 @@ let screens = 0;
 try {
   const page = await browser.newPage({ reducedMotion: 'reduce', serviceWorkers: 'block', hasTouch: true });
   page.setDefaultTimeout(6000);
+  await setupFullscreen(page);
   page.on('pageerror', error => problems.add(error.message));
   const downloads = [];
   let rejectFont = false;
@@ -41,6 +43,7 @@ try {
     await ready(selector);
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
+      await toggleFullscreen(page, name, true);
       const errors = await page.evaluate(async ({ primary, screen }) => {
         await document.fonts.ready;
         const failures = [];
@@ -136,6 +139,7 @@ try {
         }
         return failures;
       }, { primary: targets, screen: name });
+      await toggleFullscreen(page, name, false);
       for (const error of errors) problems.add(`${width} ${name}: ${error}`);
     }
     screens++;

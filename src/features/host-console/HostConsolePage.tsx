@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -225,6 +226,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
               <ArrowLeft size={16} />返回
             </button>
             <h1 className="font-bold text-lg">{room.blueprintSnapshot.title} {ended && <strong>已結束</strong>}</h1>
+            <FullscreenButton compact />
             <span className="desk-code px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-muted)] border border-[var(--border)] font-mono-code font-bold text-sm">
               房碼 {room.roomCode}
             </span>

@@ -6,6 +6,7 @@ import { applyTheme, themeArt } from '../../themes/themes';
 import type { GameBlueprint } from '../../types/domain';
 import { QrCodeCanvas } from '../../components/ui/QrCodeCanvas';
 import { WindRose } from '../../components/ui/Adventure';
+import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import '../../styles/host.css';
 
 export function PrintableKitPage() {
@@ -43,6 +44,7 @@ export function PrintableKitPage() {
           <Printer size={16} />
           列印 / 存成 PDF
         </button>
+        <FullscreenButton compact />
       </header>
 
       <main className="print-container max-w-[820px] mx-auto px-4 py-6">

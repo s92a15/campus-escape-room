@@ -120,7 +120,7 @@ function MapViewport({ nodes, scene, select, pending, paused, unlocked, theme }:
 
   return <div className="island" data-ready={ready} ref={viewport} role="group" aria-label="探險選關地圖">
     <Island nodes={nodes} theme={theme}/>
-    {!paused && !reduced && <canvas aria-hidden="true"/>}
+    {!paused && !reduced && <canvas key={theme} aria-hidden="true"/>}
     <WindRose/>
     {nodes.map(node => {
       const { stage, point, label, status } = node;
