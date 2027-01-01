@@ -67,11 +67,11 @@ export function SoundButton({ compact = false }: { compact?: boolean }) {
     return () => window.removeEventListener('click', arm, true);
   }, [on]);
   const Icon = on ? Volume2 : VolumeX;
-  return <button type="button" className={`sound-button ${compact ? '' : 'btn-outline'}`} aria-label="遊戲音效" aria-pressed={on} title={on ? '關閉音效' : '開啟音效'} onClick={() => {
+  return <button type="button" className={`sound-button ${compact ? '' : 'btn-outline'}`} aria-label={`音效：${on ? '開' : '關'}`} aria-pressed={on} title={on ? '關閉音效' : '開啟音效'} onClick={() => {
     enabled = !on;
     localStorage.setItem(soundKey, enabled ? 'on' : 'off');
     setOn(enabled);
     if (enabled) { arm(); chime('unlock'); }
     else { void audio?.close(); audio = undefined; }
-  }}><Icon size={19}/>{compact ? <span>音效</span> : on ? '音效開啟' : '音效關閉'}</button>;
+  }}><Icon size={19}/><span>音效{!compact && '：'}{on ? '開' : '關'}</span></button>;
 }

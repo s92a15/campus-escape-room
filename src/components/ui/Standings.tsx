@@ -7,7 +7,7 @@ export function Standings({ entries, self, podium = false, final = false }: {
 }) {
   return <section className="standings">
     <h2><Trophy size={24}/>{final ? '最終排行榜' : '即時戰況排行榜'}</h2>
-    {!entries.length && <p className="empty-note">尚無排名，等待探險隊加入。</p>}
+    {!entries.length && <p className="empty-note">{final ? '本場沒有參賽紀錄。' : '尚無排名，等待玩家加入。'}</p>}
     {podium && entries.length > 0 && <div className="podium" role="list" aria-label="前三名頒獎台">
       {entries.slice(0, 3).map((entry, index) => <div key={entry.participantId} className="plinth" role="listitem" data-place={index + 1}>
         <strong>{entry.name}</strong>

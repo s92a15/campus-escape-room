@@ -7,11 +7,11 @@ import { startPlayerSync } from './playerSync';
 
 const snapshot = z.object({
   state: playerState, kit: z.nullable(offlineKit), events: z.array(playEvent), offset: z.number(),
-  adjustment: z.number(), closed: z.boolean(),
+  closed: z.boolean(),
 });
 type Snapshot = z.infer<typeof snapshot>;
 type Connection = 'offline' | 'sending' | 'synced' | 'pending' | 'limited' | 'closed' | 'preparing';
-export type GameUpdate = { state: PlayerSessionState; offset: number; connection: Connection; adjustment: number };
+export type GameUpdate = { state: PlayerSessionState; offset: number; connection: Connection };
 export type DispatchAction = (action: PlayAction) => Promise<{ ok: boolean; message: string }>;
 
 const cacheKey = (session: PlayerSession) => `expedition:v1:${session.roomId}:${session.playerId}`;
@@ -38,12 +38,7 @@ function reconcile(previous: Snapshot | null, remote: PlayerSessionState, sentAt
   const sample = remote.serverNowMs === undefined ? 0 : remote.serverNowMs - (sentAt + Date.now()) / 2;
   const offset = previous && Math.abs(previous.offset - sample) < 1000 ? previous.offset : sample;
   const local = previous?.state;
-  let adjustment = previous?.adjustment ?? 0;
   if (local && local.participantId === remote.participantId) {
-    for (const stage of remote.stages) {
-      const before = local.stages.find(item => item.id === stage.id);
-      if (before?.status === 'CLEARED' && stage.status === 'CLEARED') adjustment += stage.earnedScore - before.earnedScore;
-    }
     if (events.length) {
       closed ||= ['ENDED', 'ARCHIVED'].includes(remote.room.status);
       const pendingStages = new Set(events.map(event => event.action.stageId));
@@ -61,30 +56,33 @@ function reconcile(previous: Snapshot | null, remote: PlayerSessionState, sentAt
         return stage;
       });
       remote.clearedCount = remote.stages.filter(item => item.status === 'CLEARED').length;
-      remote.isCompleted = remote.clearedCount === remote.totalRequired;
       if (!closed) {
+        remote.isCompleted = remote.clearedCount === remote.totalRequired;
         const manual = remote.leaderboard.find(item => item.participantId === remote.participantId)?.scoreAdjustment ?? 0;
+        const finishTime = local.isCompleted ? local.leaderboard.find(item => item.participantId === local.participantId)?.effectiveElapsedMs : undefined;
         const bonus = remote.isCompleted ? remote.room.scoringConfig.completionBonus : 0;
         remote.totalScore = remote.stages.reduce((sum, item) => sum + item.earnedScore, manual) + bonus;
         remote.leaderboard = sortLeaderboard(remote.leaderboard.map(entry => entry.participantId !== remote.participantId ? entry : {
           ...entry, clearedCount: remote.clearedCount, isCompleted: remote.isCompleted, totalScore: remote.totalScore, completionBonusEarned: bonus,
+          effectiveElapsedMs: finishTime ?? entry.effectiveElapsedMs,
         }));
       }
     }
   }
-  return { state: remote, kit: previous?.kit ?? null, offset, events, adjustment, closed };
+  return { state: remote, kit: previous?.kit ?? null, offset, events, closed };
 }
 
 export function startOfflineGame(backend: BackendAdapter, session: PlayerSession, update: (next: GameUpdate) => void, invalid: () => void) {
   let data = restoreGame(session);
   let stopped = false;
   let limited = false;
+  let awaitingScoreRead = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const publish = (connection: Connection) => {
     if (stopped || !data) return;
-    const { state, offset, adjustment } = data;
+    const { state, offset } = data;
     const preparing = !data.kit && !['ENDED', 'ARCHIVED'].includes(state.room.status);
-    update({ state, offset, adjustment, connection: limited ? 'limited' : data.closed ? 'closed' : preparing ? 'preparing' : connection });
+    update({ state, offset, connection: limited ? 'limited' : data.closed ? 'closed' : preparing ? 'preparing' : connection });
   };
   function save(next: Snapshot) {
     data = next;
@@ -110,10 +108,10 @@ export function startOfflineGame(backend: BackendAdapter, session: PlayerSession
       subscribeRoom: backend.subscribeRoom,
       async getPlayerState(roomId, token, signal) {
         clearTimeout(retry);
+        awaitingScoreRead = false;
         if (navigator.onLine === false) throw new Error('離線');
         let closed = data?.closed ?? false;
         if (data?.events.length && !closed) {
-          publish('sending');
           for (const event of data.events) {
             const status = await backend.syncPlayEvent(session, event, signal);
             signal?.throwIfAborted();
@@ -141,6 +139,7 @@ export function startOfflineGame(backend: BackendAdapter, session: PlayerSession
     session,
     onState() {
       if (data?.events.length && !data.closed) {
+        if (awaitingScoreRead) return;
         publish('pending');
         if (data.state.room.status === 'PLAYING' && computeRemainingSeconds(data.state.room, Date.now() + data.offset) > 0) {
           retry = setTimeout(sync.refresh, 2500);
@@ -179,9 +178,16 @@ export function startOfflineGame(backend: BackendAdapter, session: PlayerSession
     if (stopped) throw new Error('已離開房間');
     if (base !== data) return dispatch(action);
     const event = { id: crypto.randomUUID?.() ?? generateId('play'), at, participantId: base.state.participantId, action, success: result.ok };
+    const confirmScore = navigator.onLine !== false && action.type === 'answer' && result.ok;
+    if (confirmScore) publish('sending');
     save({ ...base, state: result.state, events: [...base.events, event] });
-    publish(navigator.onLine === false ? 'offline' : 'sending');
-    if (navigator.onLine !== false) void sync.refresh();
+    if (confirmScore) {
+      awaitingScoreRead = true;
+      await sync.refresh();
+    } else {
+      publish(navigator.onLine === false ? 'offline' : 'sending');
+      if (navigator.onLine !== false) void sync.refresh();
+    }
     return result;
   };
   return { dispatch, refresh: sync.refresh, stop() {

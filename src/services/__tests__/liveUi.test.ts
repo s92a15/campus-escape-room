@@ -1,22 +1,27 @@
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router-dom';
+import type { Root } from 'react-dom/client';
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { QrScannerModal } from '../../components/ui/QrScannerModal';
 import { RoomCountdown } from '../../components/ui/RoomCountdown';
 import { HostConsolePage } from '../../features/host-console/HostConsolePage';
+import { HostLoginPage } from '../../features/auth/HostLoginPage';
+import { HostDashboardPage } from '../../features/studio/HostDashboardPage';
+import { BlueprintEditorPage } from '../../features/studio/BlueprintEditorPage';
+import { blankBlueprint, draftKey } from '../../lib/blueprint';
 import { PlayPage, PlayerGame } from '../../features/player/PlayPage';
 import { JoinPage } from '../../features/player/JoinPage';
-import { savePlayerSession } from '../../features/player/playerSession';
+import { loadPlayerSession, savePlayerSession } from '../../features/player/playerSession';
 import { startOfflineGame } from '../offlineGame';
 import { ProjectorPage } from '../../features/projector/ProjectorPage';
 import { SEED_ROOM_CODE, SEED_ROOM_ID } from '../../data/seedBlueprint';
 import { backend } from '../backend';
 
-const camera = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn() }));
+const camera = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), scanFile: vi.fn() }));
 vi.mock('html5-qrcode', () => ({
   Html5Qrcode: class {
     isScanning = false;
+    scanFile = camera.scanFile;
     async start(...args: unknown[]) {
       await camera.start(...args);
       this.isScanning = true;
@@ -32,36 +37,64 @@ vi.mock('../../components/ui/QrCodeCanvas', () => ({ QrCodeCanvas: () => null })
 class TestElement extends EventTarget {
   nodeType = 1;
   ownerDocument = document;
-  style = { setProperty() {} };
+  style = { bottom: '', setProperty() {} };
   children: TestElement[] = [];
+  get options() { return this.children.filter(child => child.tagName === 'OPTION'); }
   textContent = '';
+  value = '';
+  id = '';
+  type = '';
+  attributes = new Map<string, string>();
+  focus() {}
+  scrollIntoView() {}
+  get nodeName() { return this.tagName; }
   set nodeValue(value: string) { this.textContent = value; }
   constructor(readonly tagName: string) { super(); }
-  setAttribute() {}
-  removeAttribute() {}
+  setAttribute(name: string, value: string) {
+    if (name === 'id' || name === 'type') this[name] = value;
+    this.attributes.set(name, String(value));
+  }
+  removeAttribute(name: string) { this.attributes.delete(name); }
   appendChild(child: TestElement) { this.children.push(child); }
+  insertBefore(child: TestElement, next: TestElement) { this.children.splice(this.children.indexOf(next), 0, child); }
   removeChild(child: TestElement) { this.children.splice(this.children.indexOf(child), 1); }
   get text(): string { return this.textContent + this.children.map(child => child.text).join(''); }
+  find(match: (element: TestElement) => boolean): TestElement | undefined {
+    if (match(this)) return this;
+    for (const child of this.children) {
+      const result = child.find(match);
+      if (result) return result;
+    }
+  }
 }
 
 let root: Root;
 let container: TestElement;
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {}, location: { origin: '', pathname: '/' } }));
   vi.stubGlobal('HTMLDialogElement', class { showModal() {} });
   vi.stubGlobal('document', Object.assign(new EventTarget(), {
+    oninput: null,
     documentElement: { setAttribute() {} },
     createElement: (tag: string) => Object.assign(new TestElement(tag.toUpperCase()), { showModal() {} }),
     createElementNS: (_namespace: string, tag: string) => new TestElement(tag),
     createTextNode: (text: string) => Object.assign(new TestElement('#text'), { textContent: text }),
   }));
+  Object.assign(window, { document, setTimeout, clearTimeout });
+  const { createRoot } = await import('react-dom/client');
   const store = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => store.get(key) ?? null,
     setItem: (key: string, value: string) => store.set(key, value),
     removeItem: (key: string) => store.delete(key),
+  });
+  const drafts = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => drafts.get(key) ?? null,
+    setItem: (key: string, value: string) => drafts.set(key, value),
+    removeItem: (key: string) => drafts.delete(key),
   });
   const element = document.createElement('div');
   if (!(element instanceof TestElement)) throw new Error('Missing test document');
@@ -80,6 +113,176 @@ afterEach(() => {
 async function advance(ms: number) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
+
+async function fire(type: string, match: (element: TestElement) => boolean, value?: string) {
+  const target = container.find(match);
+  if (!target) throw new Error(`Missing ${type} target`);
+  if (value !== undefined) target.value = value;
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'target', { value: target });
+  await act(async () => { container.dispatchEvent(event); });
+}
+
+const press = (text: string) => fire('click', element => element.tagName === 'BUTTON' && element.text.includes(text));
+const submit = () => fire('submit', element => element.tagName === 'FORM');
+const disclosure = (title: string) => container.find(element => element.tagName === 'DETAILS' && element.text.includes(title));
+
+it('prefills a room link without querying until the player submits', async () => {
+  const peek = vi.spyOn(backend, 'peekRoomInfo').mockResolvedValue(null);
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/?room=abc123'] }, createElement(JoinPage))));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(peek).not.toHaveBeenCalled();
+  expect(container.text).toContain('進入大廳');
+  await fire('input', element => element.id === 'player-name', '小溪');
+  await submit();
+  expect(peek).toHaveBeenCalledWith('ABC123');
+  expect(container.text).toContain('尚未開房');
+  expect(container.text).toContain('進入大廳');
+});
+
+it('shows both required field errors, filters the code and limits the nickname by character', async () => {
+  const peek = vi.spyOn(backend, 'peekRoomInfo');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(JoinPage))));
+  await submit();
+  expect(container.find(element => element.id === 'room-error')?.text).toContain('房間代碼');
+  expect(container.find(element => element.id === 'name-error')?.text).toContain('暱稱');
+  await fire('input', element => element.id === 'room-code-input', 'ab-12cd');
+  await fire('input', element => element.id === 'player-name', '🔑'.repeat(23));
+  expect(container.find(element => element.id === 'room-code-input')?.value).toBe('AB12CD');
+  expect(container.find(element => element.id === 'player-name')?.value).toBe('🔑'.repeat(20));
+  expect(container.text).toContain('20 / 20');
+  expect(peek).not.toHaveBeenCalled();
+});
+
+it('keeps an unfinished entry and sound setting through the teacher route, then joins the selected team', async () => {
+  const join = vi.spyOn(backend, 'joinRoom');
+  const view = createElement(MemoryRouter, null, createElement(Routes, null,
+    createElement(Route, { path: '/', element: createElement(JoinPage) }),
+    createElement(Route, { path: '/host', element: createElement(HostLoginPage) }),
+    createElement(Route, { path: '/play', element: '已進入遊戲' })));
+  await act(async () => root.render(view));
+  await press('音效：關');
+  await fire('input', element => element.id === 'room-code-input', SEED_ROOM_CODE);
+  await fire('input', element => element.id === 'player-name', '小溪');
+  await press('我是老師・設計劇本');
+  await press('返回玩家入場頁');
+  expect(container.text).toContain('音效：開');
+  expect(container.find(element => element.id === 'player-name')?.value).toBe('小溪');
+  await submit();
+  expect(join).not.toHaveBeenCalled();
+  const info = await backend.peekRoomInfo(SEED_ROOM_CODE);
+  if (!info?.teams.length) throw new Error('Missing demo teams');
+  expect(container.text).toContain('選擇小隊，再進入大廳');
+  expect(container.text).toContain('和隊友選同一隊');
+  expect(container.text).not.toContain('請選擇本場次的小隊');
+  await fire('input', element => element.id === 'player-name', '');
+  await submit();
+  expect(container.text).toContain('請輸入你的冒險暱稱');
+  expect(container.text).toContain('請選擇本場次的小隊');
+  await fire('input', element => element.id === 'player-name', '小溪');
+  await press(info.teams[0].name);
+  await submit();
+  expect(join).toHaveBeenCalledWith({ roomCode: SEED_ROOM_CODE, displayName: '小溪', teamId: info.teams[0].id });
+  expect(container.text).toContain('已進入遊戲');
+  expect(sessionStorage.getItem('join:name')).toBeFalsy();
+});
+
+it('offers resume without requiring a new nickname and distinguishes a finished room', async () => {
+  const join = vi.spyOn(backend, 'joinRoom');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(JoinPage))));
+  await press('用示範碼');
+  await press('用房碼找回進度');
+  const players = disclosure('點自己的名字接續');
+  expect(players?.attributes.has('open')).toBe(false);
+  expect(players?.text).not.toContain('進入大廳');
+  expect(container.text).toContain('進入大廳');
+  expect(container.text).not.toContain('請輸入你的冒險暱稱');
+  const info = await backend.peekRoomInfo(SEED_ROOM_CODE);
+  if (!info?.teams.length) throw new Error('Missing demo teams');
+  await press(info.teams[0].name);
+  await backend.updateRoomStatus(SEED_ROOM_ID, 'ENDED');
+  await fire('input', element => element.id === 'player-name', '小溪');
+  await submit();
+  expect(container.find(element => element.id === 'room-error')?.text).toContain('此場次已結束');
+  expect(join).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('opens the same read-only sample without joining or signing in (teacher: %s)', async teacher => {
+  const join = vi.spyOn(backend, 'joinRoom');
+  const signIn = vi.spyOn(backend, 'signInHostWithEmail');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(teacher ? HostLoginPage : JoinPage))));
+  await press('看範例劇本');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(container.text).toContain('百年校史館之謎');
+  expect(container.text).toContain('校門石碑');
+  expect(container.text).toContain('抵達後的謎題');
+  expect(join).not.toHaveBeenCalled();
+  expect(signIn).not.toHaveBeenCalled();
+});
+
+it('validates teacher fields together in Chinese, toggles password visibility and labels optional fields', async () => {
+  const login = vi.spyOn(backend, 'signInHostWithEmail');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostLoginPage))));
+  await submit();
+  expect(container.text).toContain('請輸入電子信箱');
+  expect(container.text).toContain('請輸入密碼');
+  await fire('input', element => element.id === 'host-email', 'wrong');
+  await fire('input', element => element.id === 'host-password', '短');
+  await submit();
+  expect(container.text).toContain('請輸入完整的電子信箱');
+  expect(container.text).toContain('密碼至少需要 6 個字元');
+  expect(login).not.toHaveBeenCalled();
+  await press('顯示');
+  expect(container.find(element => element.id === 'host-password')?.type).toBe('text');
+  await press('註冊老師帳號');
+  expect(container.find(element => element.id === 'host-password')?.type).toBe('password');
+  expect(container.text).toContain('顯示名稱（選填）');
+  expect(container.text).not.toMatch(/自動核准|首位註冊|host_profiles/);
+  await press('登入');
+  await press('忘記密碼');
+  expect(container.text).toContain('本機示範不會儲存密碼');
+});
+
+it('explains approval before signup and translates failed logins without exposing backend errors', async () => {
+  const login = vi.spyOn(backend, 'signInHostWithEmail');
+  login.mockRejectedValueOnce({ code: 'invalid_credentials', message: 'Invalid login credentials' });
+  login.mockResolvedValueOnce({ id: 'pending', name: '老師', email: 'test@school.invalid', isApproved: false, isAdmin: false });
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostLoginPage))));
+  expect(container.text).toMatch(/網站管理員核准.*沒有固定時限.*不會另寄核准通知.*看範例劇本.*註冊老師帳號/);
+  await fire('input', element => element.id === 'host-email', 'test@school.invalid');
+  await fire('input', element => element.id === 'host-password', 'fixture');
+  await submit();
+  expect(container.text).toContain('電子信箱或密碼不正確');
+  expect(container.text).not.toContain('Invalid login credentials');
+  await submit();
+  expect(container.text).toContain('帳號還在等候核准');
+  expect(container.find(element => element.id === 'host-password')?.value).toBe('');
+});
+
+it('requests a reset by email and accepts a new password without redirecting to the dashboard first', async () => {
+  const requestReset = vi.fn();
+  const updatePassword = vi.fn();
+  const signOut = vi.spyOn(backend, 'signOutHost');
+  backend.hostEmail = { requestReset, updatePassword, finishLink: vi.fn() };
+  try {
+    await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostLoginPage))));
+    await press('忘記密碼');
+    await fire('input', element => element.id === 'host-email', 'test@school.invalid');
+    await submit();
+    expect(requestReset).toHaveBeenCalledWith('test@school.invalid');
+    expect(container.text).toContain('若此信箱已註冊');
+    await backend.signInHostWithEmail('', '');
+    await act(async () => root.render(createElement(MemoryRouter, { key: 'reset', initialEntries: ['/host?link=reset'] }, createElement(HostLoginPage))));
+    expect(container.text).toContain('設定新密碼');
+    await fire('input', element => element.id === 'host-password', 'fixture');
+    await submit();
+    expect(updatePassword).toHaveBeenCalledWith('fixture');
+    expect(signOut).toHaveBeenCalledOnce();
+    expect(container.text).toContain('密碼已更新');
+  } finally {
+    delete backend.hostEmail;
+  }
+});
 
 it('reopens the exact puzzle screen from disk while disconnected and keeps the countdown running', async () => {
   const network = { onLine: true };
@@ -142,13 +345,567 @@ it.each([0, 3600000])('shows final player results instead of the map or timeout 
   expect(container.text).toContain('遊戲已結束');
   expect(container.text).toContain(`最終分數：${state.totalScore} 分`);
   expect(container.text).toContain(state.stages[0].badgeConfig.label);
+  expect(disclosure('計分明細')?.attributes.has('open')).toBe(false);
+  expect(disclosure('計分明細')?.text).not.toContain('排行榜');
+  expect(container.text).toContain('遊戲耗時');
   expect(container.text).toContain('最終排行榜');
   expect(container.text).toContain(state.leaderboard[1].name);
   expect(container.text).toContain(delay ? '00:00' : '42:00');
   expect(container.text).not.toMatch(/選關地圖|提交答案|開啟提示|確認抵達|主持人加時/);
 });
 
+it('includes first clear and hint deductions before and after reconnecting without changing the total', async () => {
+  const network = { onLine: true };
+  vi.stubGlobal('navigator', network);
+  vi.spyOn(backend, 'subscribeRoom').mockReturnValue(() => {});
+  const [blueprint] = await backend.listBlueprints();
+  const [stage] = blueprint.stages;
+  const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
+    allowLateJoin: true, allowSplitTeam: false, timeLimitSec: 600 });
+  const session = await backend.joinRoom({ roomCode: room.roomCode, displayName: '小溪' });
+  await backend.updateRoomStatus(room.id, 'PLAYING');
+  const sync = startOfflineGame(backend, session, vi.fn(), vi.fn());
+  await sync.refresh();
+  network.onLine = false;
+  await sync.dispatch({ type: 'select', stageId: stage.id });
+  await sync.dispatch({ type: 'arrive', stageId: stage.id, proof: { selfConfirm: true } });
+  await sync.dispatch({ type: 'hint', stageId: stage.id, hintId: stage.puzzleHints[0].id, kind: 'puzzle' });
+  await sync.dispatch({ type: 'answer', stageId: stage.id, submitted: stage.acceptedAnswers });
+  sync.stop();
+  savePlayerSession(session);
+  localStorage.setItem(`expedition:view:${room.id}:${session.playerId}`, 'stage');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayPage))));
+  expect(container.text).toMatch(/首通獎勵\+20.*本關暫計115 分.*連線後確認/s);
+  network.onLine = true;
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  expect(container.text).toMatch(/第 1 關.*基礎分100.*提示扣分−5.*首通獎勵\+20.*本關總分115 分.*已獲得「/s);
+  expect(container.text).not.toContain('校正');
+  expect(container.text).not.toContain('本關暫計');
+  await press('前往下一關');
+  expect(container.text).toContain(blueprint.stages[1].routeRiddle);
+});
+
+it('explains the rules and roster, confirms leaving and keeps same-device resume available', async () => {
+  const [blueprint] = await backend.listBlueprints();
+  const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
+    allowLateJoin: true, allowSplitTeam: false, timeLimitSec: 600 });
+  const session = await backend.joinRoom({ roomCode: room.roomCode, displayName: '小溪' });
+  await backend.joinRoom({ roomCode: room.roomCode, displayName: '小雨' });
+  const state = await backend.getPlayerState(room.id, session.sessionToken);
+  if (!state) throw new Error('missing lobby');
+  savePlayerSession(session);
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  vi.stubGlobal('confirm', confirm);
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/play'] }, createElement(Routes, null,
+    createElement(Route, { path: '/play', element: createElement(PlayerGame, { state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null }) }),
+    createElement(Route, { path: '/', element: createElement(JoinPage) })))));
+  expect(container.text).toMatch(/個人賽.*10:00.*首通獎勵.*小雨/s);
+  expect(container.text.match(/小溪/g)).toHaveLength(1);
+  expect(container.text).toContain('已加入 2 人');
+  expect(container.text).not.toContain('探險隊');
+  await press('離開房間');
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('進度會保留'));
+  expect(container.text).toContain('等待主持人開始');
+  await press('離開房間');
+  expect(container.text).toContain('回到遊戲');
+  expect(loadPlayerSession(room.id)).toEqual(session);
+});
+
+it('lists the player, teammates and other entrants once each in a team lobby', async () => {
+  const [blueprint] = await backend.listBlueprints();
+  const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'TEAM', teamRule: 'PRESET_SELECT',
+    presetTeamNames: ['晨光隊', '藍天隊'], allowLateJoin: true, allowSplitTeam: false, timeLimitSec: 900 });
+  const { teams } = await backend.getHostConsoleState(room.id);
+  const session = await backend.joinRoom({ roomCode: room.roomCode, displayName: '小溪', teamId: teams[0].id });
+  await backend.joinRoom({ roomCode: room.roomCode, displayName: '小雨', teamId: teams[0].id });
+  await backend.joinRoom({ roomCode: room.roomCode, displayName: '小樹', teamId: teams[1].id });
+  const state = await backend.getPlayerState(room.id, session.sessionToken);
+  if (!state) throw new Error('Missing team lobby');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
+    state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null,
+  }))));
+  expect(container.text).toMatch(/晨光隊｜小溪.*隊友：小雨.*團隊賽.*15:00.*已加入 3 人.*其他玩家：小樹/s);
+  expect(container.text.match(/小溪|小雨|小樹/g)).toHaveLength(3);
+});
+
+it('hides locked hint titles including the confirmation and omits empty hint sections', async () => {
+  const [blueprint] = await backend.listBlueprints();
+  const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
+    allowLateJoin: true, allowSplitTeam: false });
+  const session = await backend.joinRoom({ roomCode: room.roomCode, displayName: '小溪' });
+  await backend.updateRoomStatus(room.id, 'PLAYING');
+  await backend.verifyArrival(room.id, session.sessionToken, blueprint.stages[0].id, { selfConfirm: true });
+  const state = await backend.getPlayerState(room.id, session.sessionToken);
+  if (!state) throw new Error('missing stage');
+  const stage = state.stages[0];
+  const view = () => act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
+    state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null,
+  }))));
+  stage.puzzleHints[0].title = '謎底就在書架後方';
+  await view();
+  expect(container.text).toContain(blueprint.stages[0].locationNote);
+  expect(container.text).toContain('自由選關');
+  await press('目前關卡');
+  expect(disclosure('解題提示')?.attributes.has('open')).toBe(false);
+  expect(disclosure('解題提示')?.text).not.toContain('提交答案');
+  await press(stage.choices[0]);
+  expect(container.text).toContain('已選 1 項');
+  await press('開啟提示');
+  expect(container.text).toContain('開啟「提示 1」');
+  expect(container.text).not.toContain('謎底就在書架後方');
+  await press('取消');
+  stage.puzzleHints = [];
+  await view();
+  expect(container.text).not.toMatch(/解題提示|已開啟 0 \/ 0/);
+});
+
+it.each(['春夏秋冬', '一二三四五六七八九十'])('keeps the answer %s and submit button above the visible keyboard', async answer => {
+  const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 });
+  Object.assign(window, { innerHeight: 844, innerWidth: 390, visualViewport: viewport });
+  const { players, room } = await backend.getHostConsoleState(SEED_ROOM_ID);
+  const player = players[0];
+  const session = { roomId: room.id, sessionToken: player.sessionToken, playerId: player.id };
+  const state = await backend.getPlayerState(room.id, session.sessionToken);
+  const stage = state?.stages.find(item => item.questionType === 'PASSWORD');
+  if (!state || !stage) throw new Error('Missing password stage');
+  stage.status = 'SOLVING';
+  stage.answerSlotCount = answer.length;
+  stage.answerInputMode = 'BOXED';
+  stage.allowAnswerOverflow = false;
+  const key = `expedition:view:${room.id}:${session.playerId}`;
+  localStorage.setItem(key, 'stage');
+  localStorage.setItem(`${key}:stage`, stage.id);
+  const dispatch = vi.fn().mockResolvedValue({ ok: false, message: '再試一次' });
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
+    state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null, dispatch,
+  }))));
+  const dock = container.find(element => element.attributes.get('class') === 'player-dock');
+  expect(dock?.text).toMatch(/輸入通關答案.*提交答案/);
+  await fire('input', element => element.id === 'puzzle-answer-input', `${answer}多`);
+  viewport.height = 480;
+  act(() => { viewport.dispatchEvent(new Event('resize')); });
+  expect(dock?.style).toMatchObject({ bottom: '364px' });
+  viewport.offsetTop = 44;
+  act(() => { viewport.dispatchEvent(new Event('scroll')); });
+  expect(dock?.style).toMatchObject({ bottom: '320px' });
+  await press('提交答案');
+  expect(dispatch).toHaveBeenCalledWith({ type: 'answer', stageId: stage.id, submitted: answer });
+  expect(dock?.text).toContain('再試一次');
+  Object.assign(viewport, { height: 844, offsetTop: 0 });
+  act(() => { viewport.dispatchEvent(new Event('resize')); });
+  expect(Number(dock?.style.bottom)).toBe(0);
+});
+
+it('routes QR help to the right team, including in the join dialog, and can undo arrival and score', async () => {
+  await backend.signInHostWithEmail('', '');
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal('confirm', confirm);
+  const { players, room } = await backend.getHostConsoleState(SEED_ROOM_ID);
+  const player = players.find(item => item.teamId === 'tm_star');
+  if (!player) throw new Error('missing QR player');
+  const session = { roomId: room.id, sessionToken: player.sessionToken, playerId: player.id };
+  const read = () => backend.getPlayerState(room.id, session.sessionToken);
+  const state = await read();
+  if (!state?.player.teamName) throw new Error('missing QR team');
+  const stage = state.stages.find(item => item.status === 'NAVIGATING');
+  if (!stage) throw new Error('missing QR stage');
+  const key = `expedition:view:${room.id}:${session.playerId}`;
+  localStorage.setItem(key, 'stage');
+  localStorage.setItem(`${key}:stage`, stage.id);
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
+    state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null,
+  }))));
+  await press('掃描現場關卡 QR Code 解鎖題目');
+  const scanner = container.find(element => element.tagName === 'DIALOG' && element.text.includes('掃描現場關卡'));
+  const help = scanner?.find(element => element.tagName === 'BUTTON' && element.text.includes('請主持人協助解鎖'));
+  await fire('click', element => element === help);
+  expect((await read())?.stages.find(item => item.id === stage.id)?.helpRequested).toBe(true);
+  await act(async () => root.render(createElement(MemoryRouter, { key: 'host', initialEntries: [`/${room.id}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomId', element: createElement(HostConsolePage) })))));
+  expect(container.text).toContain(`${state.player.teamName} · 即時救援`);
+  await press('加入 QR／接續');
+  const dialog = container.find(element => element.tagName === 'DIALOG' && element.text.includes('掃描加入或接續遊戲'));
+  expect(dialog?.text).toContain(`${state.player.teamName} · ${stage.title}`);
+  await press('協助抵達');
+  expect(confirm.mock.calls[0]).toEqual([expect.stringContaining(`「${state.player.teamName}」的「${stage.title}」`)]);
+  expect((await read())?.stages.find(item => item.id === stage.id)?.status).toBe('SOLVING');
+  expect(container.text).not.toContain('掃碼解鎖求助');
+  await press('復原上次操作');
+  expect((await read())?.stages.find(item => item.id === stage.id)?.status).toBe('NAVIGATING');
+  await press('+20 分');
+  expect((await read())?.totalScore).toBe(state.totalScore + 20);
+  await press('復原上次操作');
+  expect((await read())?.totalScore).toBe(state.totalScore);
+});
+
+it('shows pending transfer on both devices while the host join QR is open', async () => {
+  await backend.signInHostWithEmail('', '');
+  const { players } = await backend.getHostConsoleState(SEED_ROOM_ID);
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(JoinPage))));
+  await press('用示範碼');
+  await press('用房碼找回進度');
+  await press(players[0].displayName);
+  expect(container.text).toContain(`${players[0].displayName}，正在等待主持人核准接續`);
+  expect(container.find(element => element.tagName === 'BUTTON' && element.text === '進入大廳')).toBeUndefined();
+  await act(async () => root.render(createElement(MemoryRouter, { key: 'reload' }, createElement(JoinPage))));
+  expect(container.text).toContain(`${players[0].displayName}，正在等待主持人核准接續`);
+  await act(async () => root.render(createElement(MemoryRouter, { key: 'host', initialEntries: [`/${SEED_ROOM_ID}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomId', element: createElement(HostConsolePage) })))));
+  await press('加入 QR／接續');
+  const dialog = container.find(element => element.tagName === 'DIALOG' && element.text.includes('掃描加入或接續遊戲'));
+  expect(dialog?.text).toContain('待核准接續申請（1）');
+  expect(dialog?.text).toContain(players[0].displayName);
+  await press('核准');
+  expect(await backend.listResumeRequests(SEED_ROOM_ID)).toHaveLength(0);
+});
+
+it('shows the actual finisher, separates bonuses and freezes the projector only when all entrants finish', async () => {
+  const [blueprint] = await backend.listBlueprints();
+  const [stage] = blueprint.stages;
+  await backend.saveBlueprint({ ...blueprint, stages: [stage], props: [], hasFinalStage: false,
+    scoringConfig: { ...blueprint.scoringConfig, completionBonus: 50 } });
+  const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'TEAM', teamRule: 'PRESET_SELECT',
+    presetTeamNames: ['空隊', '甲隊', '乙隊'], allowLateJoin: true, allowSplitTeam: false, timeLimitSec: 600 });
+  const { teams } = await backend.getHostConsoleState(room.id);
+  const session = await backend.joinRoom({ roomCode: room.roomCode, displayName: '甲', teamId: teams[1].id });
+  await backend.joinRoom({ roomCode: room.roomCode, displayName: '乙', teamId: teams[2].id });
+  await backend.updateRoomStatus(room.id, 'PLAYING');
+  await advance(12000);
+  await backend.verifyArrival(room.id, session.sessionToken, stage.id, { selfConfirm: true });
+  await backend.submitAnswer(room.id, session.sessionToken, stage.id, stage.acceptedAnswers[0]);
+  await backend.adjustParticipantScore(room.id, teams[1].id, 20);
+  const state = await backend.getPlayerState(room.id, session.sessionToken);
+  if (!state) throw new Error('missing results');
+  localStorage.setItem(`expedition:view:${room.id}:${session.playerId}`, 'stage');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
+    state, session, nowMs: Date.now() + 8000, refresh: vi.fn(), syncWarning: null,
+  }))));
+  expect(container.text).toMatch(/全隊通關.*完賽分數：190 分.*首通獎勵\+20.*主持人加分（全場累計）\+20.*完賽獎勵\+50.*完賽耗時 00:12/s);
+  expect(container.text).not.toMatch(/全員通關|空隊|09:40|現場線索與題目|解題提示|選關地圖|目前關卡/);
+  expect(container.text).toContain('即時戰況排行榜');
+  await act(async () => root.render(createElement(MemoryRouter, { key: 'projector', initialEntries: [`/${room.roomCode}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomCode', element: createElement(ProjectorPage) })))));
+  expect(container.text).toContain('掃描加入或接續遊戲');
+  expect(container.text).not.toContain('空隊');
+  expect(container.text).toContain('09:48');
+  await advance(5000);
+  await backend.overrideForceClear(room.id, teams[2].id, stage.id);
+  await advance(9000);
+  expect(container.text).toContain('全員完賽耗時00:17');
+  expect(container.text).toContain('最終排行榜');
+});
+
+async function openEditor(id: string) {
+  const router = createMemoryRouter([
+    { path: '/host/studio/:blueprintId', element: createElement(BlueprintEditorPage) },
+    { path: '/host/dashboard', element: '回到劇本庫' },
+    { path: '/host/print/:blueprintId', element: '列印道具' },
+  ], { initialEntries: ['/host/dashboard', `/host/studio/${id}`] });
+  await act(async () => root.render(createElement(RouterProvider, { router, key: id })));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  return router;
+}
+
+const labelled = (name: string) => (element: TestElement) => element.attributes.get('aria-label') === name;
+const exactButton = (text: string) => fire('click', element => element.tagName === 'BUTTON' && element.text === text);
+
+it('guards browser back and print, keeps newer stages on failed saves and recovers them after a reload', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  const router = await openEditor(blueprint.id);
+  expect(container.find(labelled('儲存劇本'))?.attributes.has('disabled')).toBe(true);
+  await press('新增關卡');
+  await fire('input', element => element.id === 'stage-title', '第二關草稿');
+  await press('新增關卡');
+  await fire('input', labelled('提示 1 內容'), '第三關提示');
+  await press('新增提示');
+  expect(container.find(labelled('提示 2 內容'))).toBeDefined();
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+  await act(async () => { await router.navigate(-1); });
+  expect(container.text).toContain('儲存並離開');
+  await exactButton('取消');
+  expect(container.text).toContain('第二關草稿');
+  await exactButton('列印');
+  vi.spyOn(backend, 'saveBlueprint').mockRejectedValueOnce(new Error('儲存連線中斷'));
+  await press('儲存並離開');
+  expect(container.text).toContain('儲存連線中斷');
+  expect(localStorage.getItem(draftKey(blueprint))).toContain('第三關提示');
+  await act(async () => root.render(null));
+  await openEditor(blueprint.id);
+  await exactButton('還原草稿');
+  await exactButton('返回');
+  await press('儲存並離開');
+  expect(container.text).toContain('回到劇本庫');
+  expect(localStorage.getItem(draftKey(blueprint))).toBeNull();
+  expect((await backend.getBlueprint(blueprint.id))?.stages[2].puzzleHints[0].content).toBe('第三關提示');
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
+});
+
+it('confirms and restores a stage with its props and an answer without rolling back other changes', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [blueprint] = await backend.listBlueprints();
+  const stage = blueprint.stages.find(item => item.id === blueprint.props[0].stageId)!;
+  await openEditor(blueprint.id);
+  await press(stage.title);
+  await press('刪除本關');
+  expect(container.text).toContain(`刪除「${stage.title}」`);
+  await press('確認刪除');
+  await fire('input', element => element.id === 'stage-title', '保留新名稱');
+  await exactButton('復原');
+  expect(container.text).toContain('保留新名稱');
+  for (const answer of stage.acceptedAnswers) {
+    await fire('click', labelled(`移除答案 ${answer}`));
+    await exactButton('確認移除');
+  }
+  expect(container.text).toContain('尚無答案，0 格');
+  await exactButton('復原');
+  expect(container.text).not.toContain('尚無答案，0 格');
+  await fire('click', labelled('儲存劇本'));
+  const saved = await backend.getBlueprint(blueprint.id);
+  expect(saved?.props).toEqual(blueprint.props);
+  expect(saved?.stages[stage.orderIndex].acceptedAnswers).toEqual(stage.acceptedAnswers.slice(-1));
+  expect(container.text).toContain('劇本已儲存');
+});
+
+it('retries AI inline with the latest hand-written hint and discards only on explicit request', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  const assist = vi.spyOn(backend, 'runFieldAssist').mockRejectedValueOnce(new Error('暫時無法讀取主持人資料'));
+  await openEditor(blueprint.id);
+  await press('AI 切分三段提示');
+  expect(container.text).toContain('暫時無法讀取主持人資料');
+  await fire('input', labelled('提示 1 內容'), '人工提示');
+  await press('重試 AI 輔助');
+  expect(assist.mock.calls[1][0].stage?.puzzleHints[0].content).toBe('人工提示');
+  await press('加入提示，保留手寫內容');
+  expect(container.find(labelled('提示 1 內容'))?.value).toBe('人工提示');
+  expect(container.find(labelled('提示 4 內容'))).toBeDefined();
+  await exactButton('返回');
+  await exactButton('不儲存');
+  expect(container.text).toContain('回到劇本庫');
+  expect(localStorage.getItem(draftKey(blueprint))).toBeNull();
+  expect(await backend.getBlueprint(blueprint.id)).toEqual(blueprint);
+});
+
+it('keeps edits made while a save is in flight and ignores AI suggestions from the previous stage', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  await openEditor(blueprint.id);
+  const save = backend.saveBlueprint.bind(backend);
+  let finishSave!: () => void;
+  vi.spyOn(backend, 'saveBlueprint').mockImplementationOnce(async submitted => {
+    await new Promise<void>(resolve => { finishSave = resolve; });
+    return save(submitted);
+  });
+  await fire('input', element => element.id === 'stage-title', '已送出');
+  await fire('click', labelled('儲存劇本'));
+  await fire('input', element => element.id === 'stage-title', '後續編輯');
+  await act(async () => finishSave());
+  expect(container.text).toContain('還有新變更');
+  expect((await backend.getBlueprint(blueprint.id))?.stages[0].title).toBe('已送出');
+  expect(localStorage.getItem(draftKey(blueprint))).toContain('後續編輯');
+  let finishAssist!: () => void;
+  vi.spyOn(backend, 'runFieldAssist').mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { finishAssist = resolve; });
+    return { suggestions: ['上一關的回覆'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false };
+  });
+  await press('AI 切分三段提示');
+  await press('新增關卡');
+  await act(async () => finishAssist());
+  expect(container.text).not.toContain('上一關的回覆');
+  await press('輸入地點暗號');
+  expect(container.find(labelled('地點暗號'))?.value).toMatch(/^[A-Z2-9]{6}$/);
+  await fire('click', labelled('儲存劇本'));
+  expect((await backend.getBlueprint(blueprint.id))?.stages[0].title).toBe('後續編輯');
+  expect(localStorage.getItem(draftKey(blueprint))).toBeNull();
+});
+
+it('keeps another tab’s draft and never silently overwrites a newer saved version', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  const key = draftKey(blueprint);
+  await openEditor(blueprint.id);
+  await press('新增關卡');
+  const otherTab = JSON.stringify({ ...blueprint, title: '其他分頁的草稿' });
+  localStorage.setItem(key, otherTab);
+  await fire('input', element => element.id === 'stage-title', '未同步草稿');
+  expect(container.text).toContain('暫停自動儲存');
+  await exactButton('返回');
+  await exactButton('不儲存');
+  expect(localStorage.getItem(key)).toBe(otherTab);
+  await backend.saveBlueprint({ ...blueprint, title: '較新版本' });
+  await act(async () => root.render(null));
+  await openEditor(blueprint.id);
+  expect(container.text).toContain('已儲存版本有更新');
+  expect(container.find(element => element.tagName === 'BUTTON' && element.text === '還原草稿')).toBeUndefined();
+  await press('保留草稿並返回');
+  expect(localStorage.getItem(key)).toBe(otherTab);
+});
+
+it('keeps empty scripts editable and filters them separately from publishable scripts', async () => {
+  const host = await backend.signInHostWithEmail('library@example.test', '');
+  const [sample] = await backend.listBlueprints();
+  const draft = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+  expect(container.text).toContain('繼續編輯');
+  expect(container.text).toContain('發布並建立房間');
+  await fire('input', labelled('搜尋劇本'), '未命名');
+  expect(container.text).not.toContain(sample.description);
+  expect(container.text).toContain(draft.id.slice(-4).toUpperCase());
+  await fire('input', labelled('搜尋劇本'), sample.title);
+  expect(container.text).not.toContain('繼續編輯');
+  expect(disclosure('更多操作')?.text).toMatch(/列印.*複製.*刪除/s);
+  expect(disclosure('更多操作')?.text).not.toContain('發布並建立房間');
+  await press('發布並建立房間');
+  expect(container.find(element => element.attributes.get('role') === 'switch')).toBeDefined();
+  expect(container.find(element => element.attributes.get('class')?.includes('publish-actions') ?? false)?.text).toBe('取消發布並建立房間');
+  expect(container.find(element => element.id === 'time-limit-min')?.value).toBe(String(sample.timeLimitSec / 60));
+});
+
+it('waits for the first console snapshot before showing any participant state', async () => {
+  await backend.signInHostWithEmail('', '');
+  const state = await backend.getHostConsoleState(SEED_ROOM_ID);
+  let finish!: () => void;
+  const ready = new Promise<void>(resolve => { finish = resolve; });
+  vi.spyOn(backend, 'getHostConsoleState').mockImplementationOnce(async () => { await ready; return state; });
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_ID}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomId', element: createElement(HostConsolePage) })))));
+  expect(container.text).toContain('載入控場台');
+  expect(container.text).not.toMatch(/尚無玩家|尚無紀錄|等待隊伍加入|等待玩家加入/);
+  await act(async () => finish());
+  expect(container.text).toContain(state.leaderboard[0].name);
+  expect(container.text).not.toContain('載入控場台');
+});
+
+it.each([390, 540])('opens rescue from a player row and keeps emergency controls separate at %i px', async width => {
+  await backend.signInHostWithEmail('', '');
+  Object.assign(window, { innerWidth: width });
+  const focus = vi.spyOn(TestElement.prototype, 'focus');
+  const state = await backend.getHostConsoleState(SEED_ROOM_ID);
+  const team = state.leaderboard[1];
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_ID}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomId', element: createElement(HostConsolePage) })))));
+  const panel = container.find(element => element.id === 'rescue-panel');
+  expect(panel?.attributes.get('data-open')).toBe('false');
+  expect(container.text).not.toMatch(/匯出 CSV|投影大螢幕|加時 5 分/);
+  await press('更多');
+  expect(container.text).toMatch(/加時 5 分.*投影大螢幕.*匯出 CSV/);
+  await press('更多');
+  await fire('click', element => element.tagName === 'TR' && element.text.includes(team.name));
+  expect(panel?.attributes.get('data-open')).toBe('true');
+  expect(focus.mock.contexts.at(-1)).toMatchObject({ tagName: 'ASIDE', text: expect.stringContaining(`${team.name} · 即時救援`) });
+  expect(container.find(element => element.attributes.get('class') === 'desk-clock')?.text).toMatch(/暫停全場.*結束/);
+  await press('暫停全場');
+  expect((await backend.getHostConsoleState(SEED_ROOM_ID)).room.status).toBe('PAUSED');
+  await press('繼續遊戲');
+  expect((await backend.getHostConsoleState(SEED_ROOM_ID)).room.status).toBe('PLAYING');
+  vi.stubGlobal('confirm', vi.fn(() => false));
+  await press('結束');
+  expect((await backend.getHostConsoleState(SEED_ROOM_ID)).room.status).toBe('PLAYING');
+  await press('返回進度');
+  expect(panel?.attributes.get('data-open')).toBe('false');
+  expect(focus.mock.contexts.at(-1)).toMatchObject({ tagName: 'SECTION', text: expect.stringContaining('即時進度矩陣') });
+  await press(team.name);
+  Object.assign(window, { innerWidth: 768 });
+  act(() => { window.dispatchEvent(new Event('resize')); });
+  expect(panel?.attributes.get('data-open')).toBe('false');
+});
+
+it.each([768, 834])('updates the side-by-side rescue target without scrolling away from the matrix at %i px', async width => {
+  await backend.signInHostWithEmail('', '');
+  Object.assign(window, { innerWidth: width });
+  const scroll = vi.spyOn(TestElement.prototype, 'scrollIntoView');
+  const state = await backend.getHostConsoleState(SEED_ROOM_ID);
+  const team = state.leaderboard[1];
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_ID}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomId', element: createElement(HostConsolePage) })))));
+  await press(team.name);
+  expect(container.find(element => element.id === 'rescue-panel')?.text).toContain(`${team.name} · 即時救援`);
+  expect(scroll).not.toHaveBeenCalled();
+});
+
+it('does not change progress or team scores if the host cancels a rescue', async () => {
+  await backend.signInHostWithEmail('', '');
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal('confirm', confirm);
+  const clear = vi.spyOn(backend, 'overrideForceClear');
+  const adjust = vi.spyOn(backend, 'adjustParticipantScore');
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_ID}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomId', element: createElement(HostConsolePage) })))));
+  await press('判定過關');
+  expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/「.+」的「.+」判定過關.*\n.*補發徽章.*不發首通獎勵.*\n.*可復原/));
+  await press('+20 分');
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('只調整全場總分'));
+  expect(clear).not.toHaveBeenCalled();
+  expect(adjust).not.toHaveBeenCalled();
+});
+
+it('waits for the library and rooms without empty messages or an AI settings request', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  localStorage.setItem(`campus_escape_seeded_${host.id}`, '1');
+  let finish!: () => void;
+  const ready = new Promise<void>(resolve => { finish = resolve; });
+  vi.spyOn(backend, 'listBlueprints').mockImplementationOnce(async () => { await ready; return []; });
+  vi.spyOn(backend, 'listRooms').mockResolvedValueOnce([]);
+  const settings = vi.spyOn(backend, 'getAiSettings');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+  expect(container.text).toContain('載入');
+  expect(container.text).not.toMatch(/劇本庫還是空的|還沒有場次/);
+  await act(async () => finish());
+  expect(container.text).toContain('劇本庫還是空的');
+  expect(container.text).toContain('還沒有場次');
+  expect(settings).not.toHaveBeenCalled();
+});
+
+it('shows only the approved host’s last library during a refresh and never reports a failed read as empty', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const [blueprint] = await backend.listBlueprints();
+  const open = (key: string) => act(async () => root.render(createElement(MemoryRouter, { key }, createElement(HostDashboardPage))));
+  await open('first');
+  expect(container.text).toContain(blueprint.title);
+  let fail!: () => void;
+  const rooms = vi.spyOn(backend, 'listRooms').mockReturnValueOnce(new Promise((_resolve, reject) => {
+    fail = () => reject(new Error('無法連線'));
+  }));
+  await open('return');
+  expect(container.text).toContain('正在更新');
+  expect(container.text).toContain(blueprint.title);
+  await act(async () => fail());
+  expect(container.text).toContain('無法連線');
+  expect(container.text).toContain(blueprint.title);
+  vi.spyOn(backend, 'getHostAccount').mockResolvedValueOnce({ ...host, id: 'other' });
+  rooms.mockRejectedValueOnce(new Error('無法連線'));
+  await open('another host');
+  expect(container.text).toContain('重新載入');
+  expect(container.text).not.toContain(blueprint.title);
+  expect(container.text).not.toMatch(/劇本庫還是空的|還沒有場次/);
+});
+
+it.each(['sign-out', 'account switch'])('stops polling and removes the resume warning on %s, even during a retry', async change => {
+  await backend.signInHostWithEmail('', '');
+  const requests = vi.spyOn(backend, 'listResumeRequests').mockRejectedValueOnce(new Error('offline'));
+  let fail!: () => void;
+  requests.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = () => reject(new Error('signed out')); }));
+  const unsubscribe = vi.fn();
+  vi.spyOn(backend, 'subscribeRoom').mockReturnValue(unsubscribe);
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/room/${SEED_ROOM_ID}`] },
+    createElement(Routes, null, createElement(Route, { path: '/room/:roomId', element: createElement(HostConsolePage) }),
+      createElement(Route, { path: '*', element: '已離開控場台' })))));
+  expect(container.text).toContain('暫時收不到接續申請');
+  await advance(3000);
+  await act(async () => {
+    if (change === 'sign-out') await backend.signOutHost();
+    else await backend.signInHostWithEmail('another@example.test', '');
+  });
+  await act(async () => fail());
+  await advance(60000);
+  expect(container.text).toBe('已離開控場台');
+  expect(requests).toHaveBeenCalledTimes(2);
+  expect(unsubscribe).toHaveBeenCalledOnce();
+});
+
 it('keeps export but removes live controls from the ended console', async () => {
+  await backend.signInHostWithEmail('', '');
   await backend.getHostConsoleState(SEED_ROOM_ID);
   await backend.updateRoomStatus(SEED_ROOM_ID, 'ENDED');
   await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_ID}`] },
@@ -180,7 +937,7 @@ it('keeps one camera through ten timer renders, uses the newest callback and sto
       open: true, onClose: () => {}, onScan: text => received(tick, text),
     })));
     await advance(1000);
-    await vi.dynamicImportSettled();
+    await act(async () => { await vi.dynamicImportSettled(); });
   }
   camera.start.mock.lastCall?.[2]('gate');
   expect(received).toHaveBeenCalledWith(10, 'gate');
@@ -202,7 +959,64 @@ it('releases a camera that finishes opening after unmount', async () => {
   expect(camera.stop).toHaveBeenCalledOnce();
 });
 
+it('does not claim a blank video is ready and allows retry when playback never starts', async () => {
+  await act(async () => root.render(createElement(QrScannerModal, { open: true, onClose: vi.fn(), onScan: vi.fn() })));
+  await advance(200);
+  await act(async () => { await vi.dynamicImportSettled(); });
+  const preview = container.find(element => element.attributes.get('class') === 'scanner-preview');
+  expect(preview?.attributes.get('aria-busy')).toBe('true');
+  expect(container.text).not.toContain('對準掃描框');
+  await advance(15000);
+  expect(camera.stop).toHaveBeenCalledOnce();
+  expect(container.text).toMatch(/沒有收到相機畫面.*手動輸入.*重試相機/s);
+  expect(preview?.attributes.has('hidden')).toBe(true);
+  await press('重試相機');
+  await advance(200);
+  await act(async () => { await vi.dynamicImportSettled(); });
+  act(() => { preview?.children[0].dispatchEvent(new Event('playing')); });
+  await advance(16000);
+  expect(preview?.attributes.get('aria-busy')).toBe('false');
+  expect(container.text).toContain('請將 QR Code 對準掃描框');
+  expect(camera.stop).toHaveBeenCalledOnce();
+});
+
+it('offers manual entry before retrying an unavailable camera and submits the code', async () => {
+  camera.start.mockRejectedValueOnce(new Error('NotFoundError'));
+  const received = vi.fn();
+  const close = vi.fn();
+  await act(async () => root.render(createElement(QrScannerModal, { open: true, onClose: close, onScan: received })));
+  await advance(200);
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(container.text).toMatch(/找不到相機.*手動輸入.*送出.*重試相機/);
+  await fire('input', element => element.type === 'text', ` ${SEED_ROOM_CODE} `);
+  await submit();
+  expect(received).toHaveBeenCalledWith(SEED_ROOM_CODE);
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it.each([['NotAllowedError', '相機權限未開啟'], ['NotFoundError', '找不到相機']])('recovers from %s by decoding an image', async (reason, message) => {
+  camera.start.mockRejectedValueOnce(new Error(reason));
+  camera.scanFile.mockResolvedValueOnce(SEED_ROOM_CODE);
+  const received = vi.fn();
+  await act(async () => root.render(createElement(QrScannerModal, { open: true, onClose: vi.fn(), onScan: received })));
+  await advance(200);
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(container.text).toContain(message);
+  expect(container.text).toContain('關閉');
+  expect(container.text).toContain('手動輸入');
+  const input = container.find(element => element.type === 'file');
+  if (!input) throw new Error('Missing file input');
+  const file = new File([], 'room.png', { type: 'image/png' });
+  Object.assign(input, { files: [file] });
+  await fire('change', element => element === input);
+  await advance(0);
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(camera.scanFile).toHaveBeenCalledWith(file, false);
+  expect(received).toHaveBeenCalledWith(SEED_ROOM_CODE);
+});
+
 it('keeps one host subscription, skips matrix work on clock ticks and coalesces 50 changes', async () => {
+  await backend.signInHostWithEmail('', '');
   const state = await backend.getHostConsoleState(SEED_ROOM_ID);
   const entry = state.leaderboard[1];
   const score = vi.fn().mockReturnValue(entry.totalScore);
@@ -239,6 +1053,7 @@ it('keeps one host subscription, skips matrix work on clock ticks and coalesces 
 });
 
 it('shows a stuck alert at the deadline even when there are no room events', async () => {
+  await backend.signInHostWithEmail('', '');
   const state = await backend.getHostConsoleState(SEED_ROOM_ID);
   const solving = state.progress.find(progress => progress.status === 'SOLVING');
   if (!solving) throw new Error('Expected a stage being solved');

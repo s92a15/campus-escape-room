@@ -43,6 +43,11 @@ describe('normalizeAnswer & checkAnswer', () => {
 });
 
 describe('computeAnswerSlotCount', () => {
+  it('shows no slot hint after removing the last answer even with a previous override', () => {
+    expect(computeAnswerSlotCount([], 6)).toMatchObject({ slotCount: 0, maxAcceptedLength: 0 });
+    expect(computeAnswerSlotCount(['  ']).slotCount).toBe(0);
+  });
+
   it('counts Unicode characters safely and detects mismatches', () => {
     const res = computeAnswerSlotCount(['1928', '1928年', '昭和三年']);
     expect(res.slotCount).toBe(4);

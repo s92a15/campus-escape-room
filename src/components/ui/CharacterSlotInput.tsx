@@ -7,7 +7,11 @@ interface CharacterSlotInputProps {
   slotCount: number;
   mode?: AnswerInputMode;
   allowOverflow?: boolean;
-  preserveOverflow?: boolean;
+  compact?: boolean;
+  filterInput?: (value: string) => string;
+  describedBy?: string;
+  invalid?: boolean;
+  required?: boolean;
   label?: string;
   placeholder?: string;
   disabled?: boolean;
@@ -27,7 +31,11 @@ export function CharacterSlotInput({
   slotCount,
   mode = 'BOXED',
   allowOverflow = false,
-  preserveOverflow = false,
+  compact = false,
+  filterInput,
+  describedBy,
+  invalid,
+  required,
   label,
   placeholder = '輸入通關答案',
   disabled = false,
@@ -68,17 +76,22 @@ export function CharacterSlotInput({
   }
 
   const chars = Array.from(value);
+  const continuous = compact && (slotCount > 6 || allowOverflow);
   const visibleSlots = Math.max(slotCount, allowOverflow ? chars.length : slotCount);
   const activeIndex = Math.min(chars.length, Math.max(0, visibleSlots - 1));
 
-  const handleChange = (raw: string) => {
+  const handleChange = (raw: string, composing: boolean) => {
+    if (filterInput) {
+      onChange(filterInput(raw));
+      return;
+    }
     const next = uppercase ? raw.toUpperCase() : raw;
-    if (isComposing) {
+    if (composing) {
       onChange(next);
       return;
     }
     const clean = next.replace(/\s+/g, '');
-    if (!allowOverflow && !preserveOverflow) {
+    if (!allowOverflow) {
       onChange(Array.from(clean).slice(0, slotCount).join(''));
     } else {
       onChange(clean);
@@ -93,7 +106,7 @@ export function CharacterSlotInput({
         </label>
       )}
       <div
-        className="code-slots relative flex flex-wrap items-center justify-center gap-2 w-full"
+        className={continuous ? 'w-full' : 'code-slots relative flex flex-wrap items-center justify-center gap-2 w-full'}
         onClick={() => inputRef.current?.focus()}
       >
         <input
@@ -105,18 +118,19 @@ export function CharacterSlotInput({
           autoComplete="off"
           autoCapitalize={uppercase ? 'characters' : 'off'}
           spellCheck={false}
-          aria-label={label ? `${label}（共 ${slotCount} 字）` : `輸入通關答案（共 ${slotCount} 字）`}
-          className="absolute inset-0 w-full h-full opacity-0 cursor-text z-10"
+          aria-label={id && !label ? undefined : `${label ?? '輸入通關答案'}（共 ${slotCount} 字）`}
+          aria-describedby={describedBy}
+          aria-invalid={invalid}
+          required={required}
+          className={continuous ? 'field-input' : 'absolute inset-0 w-full h-full opacity-0 cursor-text z-10'}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           onCompositionStart={() => setIsComposing(true)}
           onCompositionEnd={(e) => {
             setIsComposing(false);
-            const raw = uppercase ? e.currentTarget.value.toUpperCase() : e.currentTarget.value;
-            const clean = raw.replace(/\s+/g, '');
-            onChange(allowOverflow || preserveOverflow ? clean : Array.from(clean).slice(0, slotCount).join(''));
+            handleChange(e.currentTarget.value, false);
           }}
-          onChange={(e) => handleChange(e.target.value)}
+          onChange={(e) => handleChange(e.target.value, isComposing)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !isComposing && !e.nativeEvent.isComposing && onEnter) {
               e.preventDefault();
@@ -124,7 +138,7 @@ export function CharacterSlotInput({
             }
           }}
         />
-        {Array.from({ length: visibleSlots }).map((_, idx) => {
+        {!continuous && Array.from({ length: visibleSlots }).map((_, idx) => {
           const ch = chars[idx] ?? '';
           const isActive = focused && !disabled && idx === activeIndex;
           return (

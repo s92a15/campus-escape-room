@@ -1,0 +1,29 @@
+import { expect, it } from 'vitest';
+import { createSeedBlueprint } from '../../data/seedBlueprint';
+import { blankBlueprint, blankStage, checkPublishable, draftKey, publishIssues } from '../blueprint';
+import { parseBlueprint } from '../contracts';
+
+it('creates editable, restorable drafts with no instructional copy or sample answers', () => {
+  const draft = blankBlueprint('owner');
+  const next = blankStage(draft);
+  expect(parseBlueprint(JSON.parse(JSON.stringify(draft)))).toEqual(draft);
+  expect(draftKey(draft)).not.toBe(draftKey({ ...draft, ownerId: 'another' }));
+  expect(draft).toMatchObject({ title: '', description: '' });
+  for (const stage of [...draft.stages, next]) {
+    expect(stage).toMatchObject({ title: '', routeRiddle: '', arrivalCode: '', acceptedAnswers: [], questionContent: '' });
+  }
+  expect(next.arrivalToken).not.toBe(draft.stages[0].arrivalToken);
+  expect(() => checkPublishable(draft)).toThrow(/標題.*簡介.*關卡名稱.*題目.*答案/);
+});
+
+it('rejects remaining placeholders in old scripts without requiring an unused arrival code', () => {
+  const seed = createSeedBlueprint();
+  expect(publishIssues(seed)).toEqual([]);
+  const stage = seed.stages[1];
+  const legacy = {
+    ...seed, title: '全新校園密室劇本', description: '請填寫劇本簡介與背景故事。',
+    stages: [{ ...stage, questionContent: '請輸入解謎題目內容。', acceptedAnswers: ['1234'], arrivalCode: 'CODE' }],
+  };
+  expect(() => checkPublishable(legacy)).toThrow(/標題.*簡介.*題目.*暗號.*1234/);
+  expect(publishIssues({ ...seed, stages: [{ ...stage, arrivalMode: 'SELF_CONFIRM', arrivalCode: '' }] })).toEqual([]);
+});

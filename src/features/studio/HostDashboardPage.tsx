@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   BookOpen,
@@ -16,24 +16,57 @@ import {
 } from 'lucide-react';
 import { backend, isDemoMode } from '../../services/backend';
 import { providerBase } from '../../services/modelProbe';
-import { showError, useAction } from '../../lib/useAction';
+import { errorMessage, useAction } from '../../lib/useAction';
 import { importBlueprintJson, prepareNewBlueprint } from '../../services/importBlueprint';
 import { applyTheme, THEMES } from '../../themes/themes';
 import { createSeedBlueprint } from '../../data/seedBlueprint';
-import { downloadTextFile, generateArrivalToken, generateId } from '../../lib/gameLogic';
+import { downloadTextFile } from '../../lib/gameLogic';
+import { blankBlueprint, draftKey, publishIssues } from '../../lib/blueprint';
 import type { GameBlueprint, HostAccount, HostAiSettings, PlayMode, RoomSession, TeamRule } from '../../types/domain';
+import { HostSession } from '../auth/HostSession';
 import { ModelSettings } from './ModelSettings';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { SwitchControl } from '../../components/ui/SwitchControl';
 import { WindRose } from '../../components/ui/Adventure';
 import '../../styles/host.css';
 
+interface Library {
+  owner: HostAccount;
+  blueprints: GameBlueprint[];
+  rooms: RoomSession[];
+}
+
+let lastLibrary: Library | null = null;
+
+const displayTime = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'short', timeStyle: 'medium', hour12: false });
+
+function hasDraft(blueprint: GameBlueprint) {
+  try { return Boolean(localStorage.getItem(draftKey(blueprint))); } catch { return false; }
+}
+
+function libraryTitle(blueprint: GameBlueprint) {
+  return blueprint.title.trim() || `未命名劇本 · ${blueprint.id.slice(-4).toUpperCase()}`;
+}
+
+function buildFreshSeedBlueprint(ownerId: string) {
+  return prepareNewBlueprint(createSeedBlueprint(ownerId), ownerId);
+}
+
 export function HostDashboardPage() {
+  return <HostSession><Dashboard /></HostSession>;
+}
+
+function Dashboard() {
   const navigate = useNavigate();
   const { pending, run } = useAction();
-  const [blueprints, setBlueprints] = useState<GameBlueprint[]>([]);
-  const [rooms, setRooms] = useState<RoomSession[]>([]);
-  const [hostAccount, setHostAccount] = useState<HostAccount | null>(null);
+  const [library, setLibrary] = useState<Library | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState('updatedAt');
+  const [publishError, setPublishError] = useState('');
+  const { pending: publishing, run: publish } = useAction(failure => setPublishError(errorMessage(failure)));
   const [seeding, setSeeding] = useState(false);
   const [createRoomBp, setCreateRoomBp] = useState<GameBlueprint | null>(null);
   const [playMode, setPlayMode] = useState<PlayMode>('TEAM');
@@ -45,141 +78,107 @@ export function HostDashboardPage() {
 
   const [aiOpen, setAiOpen] = useState(false);
   const [aiSettings, setAiSettings] = useState<HostAiSettings | null>(null);
+  const closeAi = () => {
+    setAiOpen(false);
+    setAiSettings(null);
+  };
 
-  const loadAll = useCallback(async () => {
-    const [bps, rms, ai] = await Promise.all([
-      backend.listBlueprints(),
-      backend.listRooms(),
-      backend.getAiSettings(),
-    ]);
-    setBlueprints(bps);
-    setRooms(rms);
-    setAiSettings(ai);
-  }, []);
+  const reload = () => {
+    setLoading(true);
+    setLoadError('');
+    setRevision(value => value + 1);
+  };
 
-  const buildFreshSeedBlueprint = useCallback((ownerId: string): GameBlueprint => {
-    return prepareNewBlueprint(createSeedBlueprint(ownerId), ownerId);
-  }, []);
+  useEffect(() => {
+    applyTheme('campus');
+    let active = true;
+    async function load() {
+      const account = backend.getHostAccount().then(host => {
+        if (!active) return null;
+        if (!host?.isApproved) {
+          lastLibrary = null;
+          navigate('/host', { replace: true });
+          return null;
+        }
+        if (lastLibrary && (lastLibrary.owner.id !== host.id || lastLibrary.owner.email !== host.email)) lastLibrary = null;
+        setLibrary(lastLibrary);
+        return host;
+      });
+      const [host, blueprints, rooms] = await Promise.all([account, backend.listBlueprints(), backend.listRooms()]);
+      if (!active || !host) return;
+      const seedFlagKey = `campus_escape_seeded_${host.id}`;
+      if (!lastLibrary && !blueprints.length && !localStorage.getItem(seedFlagKey)) {
+        const seeded = await backend.saveBlueprint(buildFreshSeedBlueprint(host.id), 'insert');
+        localStorage.setItem(seedFlagKey, '1');
+        if (!active) return;
+        blueprints.push(seeded);
+      }
+      lastLibrary = { owner: host, blueprints, rooms };
+      setLibrary(lastLibrary);
+      setLoading(false);
+    }
+    load().catch(error => {
+      if (!active) return;
+      setLoading(false);
+      setLoadError(errorMessage(error));
+    });
+    return () => { active = false; };
+  }, [navigate, revision]);
+
+  useEffect(() => {
+    if (!aiOpen) return;
+    let active = true;
+    backend.getAiSettings().then(settings => {
+      if (active) setAiSettings(settings);
+    }).catch(error => {
+      if (active) {
+        setAiOpen(false);
+        alert(errorMessage(error));
+      }
+    });
+    return () => { active = false; };
+  }, [aiOpen]);
+
+  const notice = loadError ? (
+    <div role="alert" className="flex flex-wrap items-center justify-center gap-3">
+      <p>後台載入失敗：{loadError}{library && ' 目前顯示上次的資料。'}</p>
+      <button type="button" className="btn-outline" onClick={reload}>重新載入</button>
+    </div>
+  ) : loading && <p role="status">{library ? '正在更新劇本與活動場次…' : '正在載入劇本庫與活動場次…'}</p>;
+
+  if (!library || (loading && !library.blueprints.length && !library.rooms.length)) {
+    return <main className="library-loading" aria-busy={loading}>{notice}
+      {loading && <div className="journal-shelf" aria-hidden="true"><div/><div/><div/></div>}
+    </main>;
+  }
+  const { owner: { id: ownerId }, blueprints, rooms } = library;
+  const search = query.trim().toLocaleLowerCase();
+  const visible = blueprints.filter(blueprint => `${libraryTitle(blueprint)} ${blueprint.description}`.toLocaleLowerCase().includes(search))
+    .sort((first, second) => {
+      if (sort === 'title') return libraryTitle(first).localeCompare(libraryTitle(second), 'zh-TW');
+      const date = sort === 'createdAt' ? 'createdAt' : 'updatedAt';
+      return Date.parse(second[date]) - Date.parse(first[date]);
+    });
 
   const handleImportDemoBlueprint = async () => {
-    const ownerId = hostAccount?.id ?? 'host_demo';
     setSeeding(true);
     try {
       await backend.saveBlueprint(buildFreshSeedBlueprint(ownerId), 'insert');
-      await loadAll();
+      reload();
     } finally {
       setSeeding(false);
     }
   };
 
-  useEffect(() => {
-    applyTheme('campus');
-    backend.getHostAccount().then(async (acc) => {
-      if (!acc?.isApproved) {
-        navigate('/host');
-        return;
-      }
-      setHostAccount(acc);
-      const [bps, rms, ai] = await Promise.all([
-        backend.listBlueprints(),
-        backend.listRooms(),
-        backend.getAiSettings(),
-      ]);
-      const seedFlagKey = `campus_escape_seeded_${acc.id}`;
-      if (bps.length === 0 && !localStorage.getItem(seedFlagKey)) {
-        try {
-          const seeded = await backend.saveBlueprint(buildFreshSeedBlueprint(acc.id), 'insert');
-          localStorage.setItem(seedFlagKey, '1');
-          setBlueprints([seeded]);
-        } catch (error) {
-          showError(error);
-          setBlueprints(bps);
-        }
-      } else {
-        setBlueprints(bps);
-      }
-      setRooms(rms);
-      setAiSettings(ai);
-    }).catch(showError);
-  }, [navigate, buildFreshSeedBlueprint]);
-
   const handleCreateBlueprint = async () => {
-    const now = new Date().toISOString();
-    const id = generateId('bp');
-    const bp: GameBlueprint = {
-      id,
-      ownerId: 'host_demo',
-      title: '全新校園密室劇本',
-      description: '請填寫劇本簡介與背景故事。',
-      targetAudience: '國小高年級',
-      themeId: 'campus',
-      styleAnchor: THEMES.campus.styleAnchor,
-      introTitle: '任務開始',
-      introContent: '請與隊友合作解開每一個關卡的謎題，集滿所有徽章！',
-      outroSuccessContent: '恭喜你們成功完成所有關卡挑戰！',
-      outroTimeoutContent: '時間到了，請返回集合地點觀看解答。',
-      orderMode: 'FREE',
-      hasFinalStage: false,
-      timeLimitSec: 3000,
-      scoringConfig: {
-        defaultBaseScore: 100,
-        defaultFirstBloodBonus: 20,
-        completionBonus: 50,
-        minStageScore: 10,
-        wrongAnswerPenalty: 5,
-        freeWrongAttempts: 2,
-      },
-      antiCheatConfig: {
-        cooldownThreshold: 3,
-        cooldownSeconds: 20,
-        progressiveCooldown: true,
-        stuckAlertMinutes: 8,
-      },
-      stages: [
-        {
-          id: generateId('st'),
-          blueprintId: id,
-          orderIndex: 0,
-          isFinalStage: false,
-          title: '第一關：起點線索',
-          locationNote: '教室前方佈告欄',
-          badgeConfig: { label: '啟程徽章', iconName: 'Compass', color: '#D96B27' },
-          routeRiddle: '請寫下引導玩家前往此關卡所在地的謎語。',
-          routeHints: [],
-          arrivalMode: 'QR_CODE',
-          arrivalToken: generateArrivalToken(),
-          arrivalCode: 'CODE',
-          arrivalInputMode: 'BOXED',
-          questionContent: '請輸入解謎題目內容。',
-          mediaAttachments: [],
-          questionType: 'PASSWORD',
-          choices: [],
-          acceptedAnswers: ['1234'],
-          matchOptions: { ignoreCase: true, ignoreWhitespace: true, normalizeFullWidth: true, ignorePunctuation: true },
-          answerInputMode: 'BOXED',
-          answerSlotCountOverride: null,
-          puzzleHints: [
-            { id: generateId('h'), orderIndex: 0, title: '提示 1 · 觀察方向', content: '先看題目關鍵字。', unlockDelaySec: 0, penaltyPoints: 10 },
-          ],
-          baseScore: 100,
-          firstBloodBonus: 20,
-          explanation: '答對後顯示的解答說明。',
-          storyFragment: '答對後解鎖的故事碎片。',
-        },
-      ],
-      props: [],
-      createdAt: now,
-      updatedAt: now,
-    };
-    await backend.saveBlueprint(bp, 'insert');
-    navigate(`/host/studio/${id}`);
+    const created = await backend.saveBlueprint(blankBlueprint(ownerId), 'insert');
+    navigate(`/host/studio/${created.id}`);
   };
 
   const handleImportJson = async (file: File) => {
     try {
-      if (!hostAccount) return;
-      await importBlueprintJson(await file.text(), hostAccount.id, backend);
-      await loadAll();
+      await importBlueprintJson(await file.text(), ownerId, backend);
+      reload();
     } catch (error) {
       alert(error instanceof SyntaxError ? 'JSON 格式錯誤，無法匯入劇本。' :
         error instanceof Error ? error.message : '匯入失敗，請確認劇本格式與連線狀態。');
@@ -188,6 +187,8 @@ export function HostDashboardPage() {
 
   const handleCreateRoom = async () => {
     if (!createRoomBp) return;
+    setPublishError('');
+    if (!Number.isInteger(timeLimitMin) || timeLimitMin < 5 || timeLimitMin > 240) throw new Error('請輸入 5 至 240 分鐘的整數。');
     const room = await backend.createRoom({
       blueprintId: createRoomBp.id,
       playMode,
@@ -195,7 +196,7 @@ export function HostDashboardPage() {
       presetTeamNames: teamRule === 'PRESET_SELECT' ? presetTeamsText.split('\n').map((s) => s.trim()).filter(Boolean) : undefined,
       allowSplitTeam,
       allowLateJoin,
-      timeLimitSec: Math.max(60, timeLimitMin * 60),
+      timeLimitSec: timeLimitMin * 60,
     });
     setCreateRoomBp(null);
     navigate(`/host/room/${room.id}`);
@@ -225,7 +226,7 @@ export function HostDashboardPage() {
               disabled={pending}
               onClick={() => run(async () => {
                 await backend.signOutHost();
-                navigate('/');
+                lastLibrary = null;
               })}
             >
               <LogOut size={16} />
@@ -235,7 +236,8 @@ export function HostDashboardPage() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-8 flex flex-col gap-10">
+      {notice && <div className="px-4 pt-4 text-center text-sm">{notice}</div>}
+      <main inert={loading} aria-busy={loading} className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-8 flex flex-col gap-10">
         {/* 劇本庫 */}
         <section className="flex flex-col gap-4">
           <div className="library-intro">
@@ -258,7 +260,7 @@ export function HostDashboardPage() {
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     e.target.value = '';
-                    if (file) handleImportJson(file);
+                    if (file) run(() => handleImportJson(file));
                   }}
                 />
               </label>
@@ -269,16 +271,31 @@ export function HostDashboardPage() {
             </div>
           </div>
 
-          {!blueprints.length && hostAccount && <p className="empty-note">劇本庫還是空的。新增劇本，或匯入範例開始編輯。</p>}
+          {blueprints.length > 0 && <div className="library-filters">
+            <input type="search" className="field-input" aria-label="搜尋劇本" placeholder="搜尋標題或簡介" value={query} onChange={event => setQuery(event.target.value)} />
+            <select className="field-input" aria-label="劇本排序" value={sort} onChange={event => setSort(event.target.value)}>
+              <option value="updatedAt">最近修改</option>
+              <option value="createdAt">最近建立</option>
+              <option value="title">依標題</option>
+            </select>
+          </div>}
+          {!loading && !loadError && !blueprints.length && <p className="empty-note">劇本庫還是空的。新增劇本，或匯入範例開始編輯。</p>}
+          {!loading && !loadError && blueprints.length > 0 && !visible.length && <p role="status">找不到符合的劇本。<button className="btn-outline" onClick={() => setQuery('')}>清除搜尋</button></p>}
           <div className="journal-shelf">
-            {blueprints.map((bp) => {
+            {visible.map((bp) => {
               const theme = THEMES[bp.themeId];
+              const missing = publishIssues(bp);
+              const localDraft = hasDraft(bp);
+              const draft = missing.length > 0 || localDraft;
+              const published = rooms.some(room => room.blueprintId === bp.id && room.blueprintSnapshot.updatedAt === bp.updatedAt);
+              const edit = () => navigate(`/host/studio/${bp.id}`);
               return (
                 <article key={bp.id} className="journal surface-panel p-5 flex flex-col gap-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h2 className="font-bold text-xl">{bp.title}</h2>
-                      <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                      <span className="journal-status">{localDraft ? '本機草稿待還原' : draft ? '草稿' : published ? '已發布' : '可發布'}</span>
+                      <h2 className="font-bold text-xl">{libraryTitle(bp)}</h2>
+                      <p className="text-sm text-[var(--ink-muted)] mt-0.5">
                         主題：{theme.name} · 共 {bp.stages.length} 關 · 限時 {Math.round(bp.timeLimitSec / 60)} 分鐘
                       </p>
                     </div>
@@ -288,26 +305,35 @@ export function HostDashboardPage() {
                       title={theme.name}
                     />
                   </div>
-                  <p className="text-sm text-[var(--ink-muted)] line-clamp-2 flex-1">{bp.description}</p>
+                  <div className="journal-dates">
+                    <time dateTime={bp.createdAt}>建立 {displayTime.format(new Date(bp.createdAt))}</time>
+                    <time dateTime={bp.updatedAt}>修改 {displayTime.format(new Date(bp.updatedAt))}</time>
+                  </div>
+                  <p className="text-sm text-[var(--ink-muted)] line-clamp-2 flex-1">{missing[0]?.message ?? bp.description}</p>
                   <div className="journal-tools">
+                    {draft ? <button className="btn-primary" onClick={edit}><BookOpen size={16}/>繼續編輯</button> : <>
                     <button
                       type="button"
                       className="btn-primary text-sm"
                       onClick={() => {
                         setCreateRoomBp(bp);
+                        setPublishError('');
                         setTimeLimitMin(Math.round(bp.timeLimitSec / 60));
                       }}
                     >
                       <Play size={15} />
-                      建立房間
+                      發布並建立房間
                     </button>
-                    <button type="button" className="btn-outline text-sm" onClick={() => navigate(`/host/studio/${bp.id}`)}>
+                    <button type="button" className="btn-outline text-sm" onClick={edit}>
                       <BookOpen size={15} />
                       編輯
                     </button>
-                    <button type="button" className="btn-outline text-sm" aria-label="列印道具包" onClick={() => navigate(`/host/print/${bp.id}`)}>
+                    </>}
+                    <details className="journal-menu">
+                    <summary className="btn-outline">更多操作</summary>
+                    {!draft && <button type="button" className="btn-outline text-sm" aria-label="列印道具包" onClick={() => navigate(`/host/print/${bp.id}`)}>
                       <Printer size={15} />列印
-                    </button>
+                    </button>}
                     <button
                       type="button"
                       className="btn-outline text-sm"
@@ -315,7 +341,7 @@ export function HostDashboardPage() {
                       disabled={pending}
                       onClick={() => run(async () => {
                         await backend.duplicateBlueprint(bp.id);
-                        await loadAll();
+                        reload();
                       })}
                     >
                       <Copy size={15} />複製
@@ -324,7 +350,7 @@ export function HostDashboardPage() {
                       type="button"
                       className="btn-outline text-sm"
                       aria-label="匯出 JSON"
-                      onClick={() => downloadTextFile(`${bp.title}.json`, JSON.stringify(bp, null, 2), 'application/json')}
+                      onClick={() => downloadTextFile(`${libraryTitle(bp)}.json`, JSON.stringify(bp, null, 2), 'application/json')}
                     >
                       <Download size={15} />匯出
                     </button>
@@ -334,14 +360,16 @@ export function HostDashboardPage() {
                       aria-label="刪除劇本"
                       disabled={pending}
                       onClick={() => run(async () => {
-                        if (confirm(`確定要刪除劇本「${bp.title}」嗎？`)) {
+                        if (confirm(`確定要刪除劇本「${libraryTitle(bp)}」與本機草稿嗎？此操作無法復原。`)) {
                           await backend.deleteBlueprint(bp.id);
-                          await loadAll();
+                          localStorage.removeItem(draftKey(bp));
+                          reload();
                         }
                       })}
                     >
                       <Trash2 size={15} />刪除
                     </button>
+                    </details>
                   </div>
                 </article>
               );
@@ -352,7 +380,7 @@ export function HostDashboardPage() {
         {/* 進行中與歷史房間 */}
         <section className="flex flex-col gap-4">
           <h2 className="field-heading"><CalendarDays />活動場次</h2>
-          {!rooms.length ? <p className="empty-note">還沒有場次。在劇本上選「建立房間」即可開始。</p> :
+          {!rooms.length ? !loading && !loadError && <p className="empty-note">還沒有場次。在劇本上選「建立房間」即可開始。</p> :
           <div className="matrix-table-wrapper" tabIndex={0} role="region" aria-label="活動場次清單">
             <table className="matrix-table">
               <thead>
@@ -371,7 +399,7 @@ export function HostDashboardPage() {
                     <td data-label="房間代碼" className="font-mono-code font-bold">{rm.roomCode}</td>
                     <td data-label="賽制">{rm.playMode === 'TEAM' ? '分組團隊賽' : '個人競速賽'}</td>
                     <td data-label="狀態">
-                      <span className="text-xs px-2 py-0.5 rounded-[var(--radius-sm)] bg-[var(--surface-muted)]">
+                      <span className="text-sm px-2 py-0.5 rounded-[var(--radius-sm)] bg-[var(--surface-muted)]">
                         {rm.status === 'WAITING'
                           ? '候場中'
                           : rm.status === 'PLAYING'
@@ -383,12 +411,12 @@ export function HostDashboardPage() {
                     </td>
                     <td data-label="操作">
                       <div className="paired-actions">
-                        <button type="button" className="btn-primary text-sm min-h-[38px]" onClick={() => navigate(`/host/room/${rm.id}`)}>
+                        <button type="button" className="btn-primary text-sm" onClick={() => navigate(`/host/room/${rm.id}`)}>
                           進入控場台
                         </button>
                         <button
                           type="button"
-                          className="btn-outline text-sm min-h-[38px]"
+                          className="btn-outline text-sm"
                           onClick={() => navigate(`/projector/${rm.roomCode}`)}
                         >
                           <MonitorPlay size={15} />
@@ -405,8 +433,9 @@ export function HostDashboardPage() {
       </main>
 
       {/* 建立房間彈窗 */}
-      <ModalDialog open={Boolean(createRoomBp)} onClose={() => setCreateRoomBp(null)} title={`建立房間：${createRoomBp?.title ?? ''}`}>
-        <div className="flex flex-col gap-4">
+      <ModalDialog open={Boolean(createRoomBp)} busy={publishing} onClose={() => setCreateRoomBp(null)} title={`發布並建立房間：${createRoomBp?.title ?? ''}`}>
+        <fieldset className="min-w-0 flex flex-col gap-4" disabled={publishing}>
+          <p className="text-sm">發布會保留目前的劇本版本。建立後進入控場台，分享加入 QR，再由你開始遊戲。</p>
           <div className="flex flex-col gap-1.5">
             <span className="text-sm font-medium text-[var(--ink-muted)]">賽制選擇</span>
             <div className="grid grid-cols-2 gap-2">
@@ -462,26 +491,29 @@ export function HostDashboardPage() {
               min={5}
               max={240}
               className="field-input"
-              value={timeLimitMin}
-              onChange={(e) => setTimeLimitMin(Number(e.target.value) || 60)}
+              value={timeLimitMin || ''}
+              onChange={(e) => setTimeLimitMin(Number(e.target.value))}
             />
           </div>
 
           <SwitchControl checked={allowLateJoin} onChange={setAllowLateJoin} label="開放開賽後遲到補進" />
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
-            <button type="button" className="btn-outline" onClick={() => setCreateRoomBp(null)}>
+          {publishing && <div role="status">正在發布劇本並建立房間…<progress className="w-full" aria-label="建立房間中" /></div>}
+          {publishError && <p role="alert" className="text-[var(--danger)]">無法建立房間：{publishError}</p>}
+          <div className="publish-actions grid gap-2 pt-2 border-t border-[var(--border)]">
+            <button type="button" className="btn-outline" disabled={publishing} onClick={() => setCreateRoomBp(null)}>
               取消
             </button>
-            <button type="button" className="btn-primary" disabled={pending} onClick={() => run(handleCreateRoom)}>
-              建立並進入控場台
+            <button type="button" className="btn-primary" disabled={publishing} onClick={() => publish(handleCreateRoom)}>
+              {publishing ? '建立中…' : '發布並建立房間'}
             </button>
           </div>
-        </div>
+        </fieldset>
       </ModalDialog>
 
       {/* AI 與金鑰雙軌設定 */}
-      <ModalDialog open={aiOpen} onClose={() => setAiOpen(false)} title="AI 助手供應商與金鑰設定">
+      <ModalDialog open={aiOpen} onClose={closeAi} title="AI 助手供應商與金鑰設定">
+        {aiOpen && !aiSettings && <p role="status">正在載入 AI 設定…</p>}
         {aiSettings && (
           <div className="flex flex-col gap-4">
             <div className="surface-muted p-3.5 text-sm border border-[var(--border)]">
@@ -494,7 +526,7 @@ export function HostDashboardPage() {
             <SwitchControl
               checked={aiSettings.useByok}
               onChange={(v) => setAiSettings({ ...aiSettings, useByok: v })}
-              label="啟用自帶 API Key（BYOK，改走個人額度）"
+              label="使用自己的 AI 金鑰（BYOK），費用與額度由你的 AI 服務帳號負擔"
             />
 
             {aiOpen && aiSettings.useByok && <ModelSettings settings={aiSettings} change={setAiSettings}/>}
@@ -506,7 +538,7 @@ export function HostDashboardPage() {
             />
 
             <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
-              <button type="button" className="btn-outline" onClick={() => setAiOpen(false)}>
+              <button type="button" className="btn-outline" onClick={closeAi}>
                 關閉
               </button>
               <button
@@ -514,12 +546,11 @@ export function HostDashboardPage() {
                 className="btn-primary"
                 disabled={pending}
                 onClick={() => run(async () => {
-                  const settings = await backend.saveAiSettings({
+                  await backend.saveAiSettings({
                     ...aiSettings, apiKey: aiSettings.apiKey.trim(), model: aiSettings.model.trim(), reviewModel: aiSettings.reviewModel.trim(),
                     apiBaseUrl: aiSettings.useByok && aiSettings.provider === 'openai_compatible' ? providerBase(aiSettings) : aiSettings.apiBaseUrl,
                   });
-                  setAiSettings(settings);
-                  setAiOpen(false);
+                  closeAi();
                 })}
               >
                 儲存設定

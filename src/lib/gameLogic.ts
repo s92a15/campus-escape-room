@@ -105,8 +105,9 @@ export function computeAnswerSlotCount(
 ): AnswerSlotInfo {
   const cleaned = acceptedAnswers.map((a) => a.trim()).filter(Boolean);
   const lengths = cleaned.map((a) => countUnicodeChars(a));
-  const primaryLength = lengths[0] ?? 4;
-  const maxAcceptedLength = lengths.length > 0 ? Math.max(...lengths) : primaryLength;
+  if (!lengths.length) return { slotCount: 0, maxAcceptedLength: 0, hasLengthMismatch: false, allowOverflow: false };
+  const primaryLength = lengths[0];
+  const maxAcceptedLength = Math.max(...lengths);
   const slotCount =
     typeof overrideCount === 'number' && overrideCount >= 1
       ? Math.min(24, Math.floor(overrideCount))
@@ -129,6 +130,15 @@ export function computeStageScore(params: {
   routePenalty: number;
 }): number {
   return params.baseScore + (params.isFirstBlood ? params.firstBloodBonus : 0) - params.puzzlePenalty - params.routePenalty;
+}
+
+export function progressScore(stage: StageBlueprint, progress: StageProgress | undefined, isFirstBlood: boolean) {
+  const puzzlePenalty = stage.puzzleHints.reduce((sum, hint) => sum + (progress?.unlockedHintIds.includes(hint.id) ? hint.penaltyPoints : 0), 0);
+  const routePenalty = stage.routeHints.reduce((sum, hint) => sum + (progress?.unlockedRouteHintIds.includes(hint.id) ? hint.penaltyPoints : 0), 0);
+  return {
+    penalty: puzzlePenalty + routePenalty,
+    earnedScore: computeStageScore({ ...stage, isFirstBlood, puzzlePenalty, routePenalty }),
+  };
 }
 
 export function computeEffectiveElapsedMs(room: Pick<RoomSession, 'startedAt' | 'pausedAt' | 'totalPausedMs' | 'endedAt'>, nowMs = Date.now()): number {
@@ -170,7 +180,7 @@ export function buildLeaderboard(params: {
 
   const entries: LeaderboardEntry[] =
     room.playMode === 'TEAM'
-      ? teams.map((team) => {
+      ? teams.filter(team => activePlayers.some(player => player.teamId === team.id)).map((team) => {
           const teamMembers = activePlayers.filter((p) => p.teamId === team.id).map((p) => p.displayName);
           const teamProg = progress.filter((pr) => pr.participantId === team.id);
           return toLeaderboardEntry({

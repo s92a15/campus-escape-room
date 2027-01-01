@@ -8,6 +8,8 @@ interface ModalDialogProps {
   children: ReactNode;
   wide?: boolean;
   lightDismiss?: boolean;
+  showCloseLabel?: boolean;
+  busy?: boolean;
 }
 
 export function ModalDialog({
@@ -17,6 +19,8 @@ export function ModalDialog({
   children,
   wide = false,
   lightDismiss = true,
+  showCloseLabel = false,
+  busy = false,
 }: ModalDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -42,7 +46,7 @@ export function ModalDialog({
 
     // Fallback light dismiss where closedby="any" is unavailable (e.g., Safari)
     let cleanupPointer = () => {};
-    if (lightDismiss && !('closedBy' in HTMLDialogElement.prototype)) {
+    if (!busy && lightDismiss && !('closedBy' in HTMLDialogElement.prototype)) {
       const outside = (e: PointerEvent) => {
         const r = dialog.getBoundingClientRect();
         return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
@@ -66,26 +70,29 @@ export function ModalDialog({
       dialog.removeEventListener('close', handleClose);
       cleanupPointer();
     };
-  }, [lightDismiss, onClose]);
+  }, [busy, lightDismiss, onClose]);
 
   return (
     <dialog
       ref={ref}
       aria-labelledby={titleId}
       className={`app-dialog ${wide ? 'app-dialog-wide' : ''}`}
-      {...({ closedby: lightDismiss ? 'any' : 'closerequest' } as Record<string, unknown>)}
+      onCancel={event => { if (busy) event.preventDefault(); }}
+      {...({ closedby: busy ? 'none' : lightDismiss ? 'any' : 'closerequest' } as Record<string, unknown>)}
     >
-      <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-[var(--border)]">
+      <div className="flex items-center justify-between gap-3 px-4 py-4 bg-[var(--surface)] border-b border-[var(--border)]">
         <h2 id={titleId} className="text-lg font-bold">
           {title}
         </h2>
         <button
           type="button"
+          disabled={busy}
           onClick={() => ref.current?.close()}
           aria-label="關閉視窗"
-          className="inline-flex items-center justify-center w-10 h-10 rounded-[var(--radius-sm)] text-[var(--ink-muted)] hover:bg-[var(--surface-muted)] cursor-pointer"
+          className="inline-flex shrink-0 items-center justify-center gap-1 min-w-11 min-h-11 px-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] font-semibold text-[var(--ink)] bg-[var(--surface-muted)] hover:bg-[var(--surface-raised)] cursor-pointer"
         >
-          <X size={20} />
+          <X size={23} aria-hidden="true" />
+          {showCloseLabel && '關閉'}
         </button>
       </div>
       <div className="p-5 max-h-[80dvh] overflow-y-auto">{children}</div>

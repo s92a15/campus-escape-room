@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createSupabaseAdapter } from '../supabaseAdapter';
 import { createSeedBlueprint } from '../../data/seedBlueprint';
+import { blankBlueprint } from '../../lib/blueprint';
 import { localAdapter } from '../localAdapter';
 
-const client = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn(), auth: { signOut: vi.fn(), getUser: vi.fn() }, functions: { invoke: vi.fn() } }));
+const client = vi.hoisted(() => ({
+  rpc: vi.fn(), from: vi.fn(), functions: { invoke: vi.fn() },
+  auth: {
+    signOut: vi.fn(), getUser: vi.fn(), initialize: vi.fn(), getSession: vi.fn(),
+    resetPasswordForEmail: vi.fn(), updateUser: vi.fn(),
+  },
+}));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => client }));
 const remote = createSupabaseAdapter('', '');
 const failure = { data: null, error: new Error('unavailable') };
@@ -28,12 +35,38 @@ beforeEach(() => {
   client.from.mockReturnValue(chain);
 });
 
+it('sends reset links to the deployed base path and only updates the account that followed the link', async () => {
+  vi.stubGlobal('window', { location: { origin: 'https://school.invalid', pathname: '/game/' } });
+  const email = createSupabaseAdapter('', '').hostEmail;
+  if (!email) throw new Error('Missing email authentication');
+  client.auth.resetPasswordForEmail.mockResolvedValue({ error: null });
+  client.auth.initialize.mockResolvedValue({ error: null });
+  client.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'owner' } } } });
+  client.auth.updateUser.mockResolvedValue({ error: null });
+  await email.requestReset(' teacher@school.invalid ');
+  expect(client.auth.resetPasswordForEmail).toHaveBeenCalledWith('teacher@school.invalid', { redirectTo: 'https://school.invalid/game/' });
+  await email.finishLink('signup');
+  await expect(email.updatePassword('fixture')).rejects.toThrow('重新申請');
+  client.auth.initialize.mockResolvedValueOnce(failure);
+  await expect(email.finishLink('recovery')).rejects.toThrow('unavailable');
+  await expect(email.updatePassword('fixture')).rejects.toThrow('重新申請');
+  await email.finishLink('recovery');
+  client.auth.getUser.mockResolvedValueOnce({ data: { user: { id: 'other' } } });
+  await expect(email.updatePassword('fixture')).rejects.toThrow('重新申請');
+  expect(client.auth.updateUser).not.toHaveBeenCalled();
+  await email.updatePassword('fixture');
+  expect(client.auth.updateUser).toHaveBeenCalledWith({ password: 'fixture' });
+  await expect(email.updatePassword('fixture')).rejects.toThrow('重新申請');
+});
+
 it.each([
   ['sign out', () => remote.signOutHost()], ['read blueprint', () => remote.getBlueprint('bp')],
   ['delete blueprint', () => remote.deleteBlueprint('bp')], ['host console', () => remote.getHostConsoleState('room')],
   ['status', () => remote.updateRoomStatus('room', 'PLAYING')], ['extension', () => remote.extendRoomTime('room', 60)],
   ['randomize', () => remote.randomizeTeams('room', 2)], ['broadcast', () => remote.sendBroadcast('room', 'hello')],
   ['arrive override', () => remote.overrideForceArrive('room', 'a', 'b')], ['clear override', () => remote.overrideForceClear('room', 'a', 'b')],
+  ['undo rescue', () => remote.undoOverride('room', 'id')],
+  ['request help', () => remote.requestArrivalHelp({ roomId: 'room', sessionToken: 'test', playerId: 'a' }, 'stage')],
   ['adjust', () => remote.adjustParticipantScore('room', 'a', 20)], ['kick', () => remote.kickPlayer('room', 'a')],
   ['projector', () => remote.getProjectorState('room')], ['peek', () => remote.peekRoomInfo('room')],
   ['select', () => remote.selectStage('room', 'a', 'b')], ['arrival', () => remote.verifyArrival('room', 'a', 'b', {})],
@@ -107,6 +140,14 @@ it('preserves actionable AI errors for both HTTP and JSON failures', async () =>
   }
 });
 
+it('checks the latest stored blueprint before creating a room, even if the dashboard showed an older version', async () => {
+  const draft = blankBlueprint('owner');
+  vi.spyOn(remote, 'getBlueprint').mockResolvedValueOnce(draft);
+  await expect(remote.createRoom({ blueprintId: draft.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
+    allowLateJoin: true, allowSplitTeam: false })).rejects.toThrow(/標題/);
+  expect(client.from).not.toHaveBeenCalled();
+});
+
 it('returns usable AI drafts with provider, prompt and application metadata', async () => {
   const hintsDraft = [{ title: '觀察', content: '向北看', unlockDelaySec: 5, penaltyPoints: 0 }];
   client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['提示'], hintsDraft, providerLabel: 'Gemini' }, error: null });
@@ -159,6 +200,7 @@ it('uses the server ranking on every screen, not incomplete client-side progress
   const player = await localAdapter.getPlayerState(state.room.id, state.players[0].sessionToken);
   if (!player) throw new Error('missing demo player');
   const board = player.leaderboard.map((entry, index) => ({ ...entry, totalScore: 1000 - index }));
+  const unfiltered = [{ ...board[0], participantId: 'empty', memberNames: [] }, ...board];
   const roomRow = { id: state.room.id, blueprint_snapshot: state.room.blueprintSnapshot, play_mode: 'TEAM' };
   client.from.mockImplementation((name: string) => ({
     data: name === 'room_sessions' ? roomRow : [], error: null,
@@ -166,9 +208,9 @@ it('uses the server ranking on every screen, not incomplete client-side progress
     order: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
   }));
   client.rpc.mockImplementation((name: string) => {
-    if (name === 'rpc_host_leaderboard') return { data: board, error: null };
-    if (name === 'rpc_get_player_state') return { data: { ...player, leaderboard: board }, error: null };
-    return { data: { ...state, progress: [], leaderboard: board }, error: null };
+    if (name === 'rpc_host_leaderboard') return { data: unfiltered, error: null };
+    if (name === 'rpc_get_player_state') return { data: { ...player, leaderboard: unfiltered }, error: null };
+    return { data: { ...state, progress: [], leaderboard: unfiltered }, error: null };
   });
   expect((await remote.getHostConsoleState(state.room.id)).leaderboard).toEqual(board);
   expect((await remote.getPlayerState(state.room.id, 'fixture'))?.leaderboard).toEqual(board);

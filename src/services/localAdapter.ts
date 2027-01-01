@@ -5,7 +5,7 @@ import {
   computeAnswerSlotCount,
   computeEffectiveElapsedMs,
   computeRemainingSeconds,
-  computeStageScore,
+  progressScore,
   countUnicodeChars,
   generateCode,
   generateId,
@@ -16,6 +16,7 @@ import {
   recommendedStart,
 } from '../lib/gameLogic';
 import { prepareNewBlueprint } from './importBlueprint';
+import { checkPublishable, publishIssues } from '../lib/blueprint';
 import { playerDetails } from '../lib/joinForm';
 import { createSeedBlueprint, createSeedDemoRoom } from '../data/seedBlueprint';
 import type {
@@ -52,6 +53,7 @@ const CHANNEL_NAME = 'campus-escape-sync-v1';
 const LOCAL_CHANGE_CHECK_MS = 2000;
 
 interface LocalDb {
+  rescues?: { id: string; roomId: string; participantId: string; stageId: string; before?: StageProgress; after: string }[];
   receipts?: string[];
   resumeRequests?: { id: string; playerId: string; receipt: string; expires: number; status: 'pending' | 'approved' | 'denied' }[];
   firstClears?: Record<string, string>;
@@ -155,11 +157,7 @@ function recordClear(db: LocalDb, room: RoomSession, stage: StageBlueprint, prog
   progress.cooldownUntil = null;
   progress.consecutiveWrong = 0;
   progress.isFirstBlood = isFirstBlood;
-  progress.earnedScore = computeStageScore({
-    baseScore: stage.baseScore, firstBloodBonus: stage.firstBloodBonus, isFirstBlood,
-    puzzlePenalty: stage.puzzleHints.reduce((sum, hint) => sum + (progress.unlockedHintIds.includes(hint.id) ? hint.penaltyPoints : 0), 0),
-    routePenalty: stage.routeHints.reduce((sum, hint) => sum + (progress.unlockedRouteHintIds.includes(hint.id) ? hint.penaltyPoints : 0), 0),
-  });
+  progress.earnedScore = progressScore(stage, progress, isFirstBlood).earnedScore;
   return { isFirstBlood, earnedScore: progress.earnedScore, clearedAt: progress.clearedAt };
 }
 
@@ -286,6 +284,7 @@ function playerActions(db: LocalDb, commit: () => void): Pick<BackendAdapter, 's
         db.progress.push(prog);
       } else if (prog.status !== 'CLEARED') {
         prog.status = 'SOLVING';
+        prog.helpRequested = false;
         prog.arrivedAt = prog.arrivedAt ?? now;
       }
       db.eventLogs.unshift({
@@ -437,17 +436,79 @@ function directActions(roomId: string) {
   return playerActions(db, () => saveDb(db, roomId));
 }
 
+const hostListeners = new Set<() => void>();
+
+function readHostAccount(): HostAccount | null {
+  try {
+    const raw = localStorage.getItem(HOST_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveHostAccount(account: HostAccount | null) {
+  if (account) localStorage.setItem(HOST_KEY, JSON.stringify(account));
+  else localStorage.removeItem(HOST_KEY);
+  hostListeners.forEach(notify => notify());
+}
+
+function participantProgress(db: LocalDb, roomId: string, participantId: string) {
+  return JSON.stringify(db.progress.filter(row => row.roomId === roomId && row.participantId === participantId));
+}
+
+function rescueStage(roomId: string, participantId: string, stageId: string, clear: boolean) {
+  const db = loadDb();
+  const room = db.rooms.find(item => item.id === roomId);
+  const stage = room?.blueprintSnapshot.stages.find(item => item.id === stageId);
+  if (!room || !stage) throw new Error('找不到關卡');
+  if (room.status === 'ENDED' || room.status === 'ARCHIVED') throw new Error('遊戲已結束。');
+  const blocked = stageBlock(db, room, participantId, stageId, true);
+  if (blocked) throw new Error(blocked);
+  const previous = db.progress.find(row => row.roomId === roomId && row.participantId === participantId && row.stageId === stageId);
+  if (previous?.status === 'CLEARED' || (!clear && previous?.status === 'SOLVING')) return null;
+  const before = previous && structuredClone(previous);
+  const now = new Date().toISOString();
+  const progress: StageProgress = previous ?? {
+    id: generateId('pr'), roomId, participantId, stageId, status: 'SOLVING', startedNavigatingAt: now,
+    arrivedAt: now, clearedAt: null, wrongAttempts: 0, consecutiveWrong: 0, cooldownUntil: null,
+    unlockedHintIds: [], unlockedRouteHintIds: [], earnedScore: 0, isFirstBlood: false, clearedByPlayerId: null,
+  };
+  if (!previous) db.progress.push(progress);
+  progress.status = 'SOLVING';
+  progress.arrivedAt ??= now;
+  progress.helpRequested = false;
+  progress.hostOverrideNote = clear ? '主持人補發徽章通關' : '主持人手動解鎖到達';
+  if (clear) recordClear(db, room, stage, progress, false);
+  const id = generateId('rescue');
+  db.rescues = (db.rescues ?? []).filter(item => item.roomId !== roomId || item.participantId !== participantId);
+  db.rescues.push({ id, roomId, participantId, stageId, before, after: participantProgress(db, roomId, participantId) });
+  saveDb(db, roomId);
+  return id;
+}
+
 const local: BackendAdapter = {
   mode: 'local',
 
-  async getHostAccount(): Promise<HostAccount | null> {
-    const raw = localStorage.getItem(HOST_KEY);
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw) as HostAccount;
-    } catch {
-      return null;
-    }
+  async getHostAccount() {
+    return readHostAccount();
+  },
+
+  subscribeHostSession(onChange) {
+    const notify = () => {
+      const host = readHostAccount();
+      onChange(host?.isApproved ? `${host.id}:${host.email}` : null);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === HOST_KEY || event.key === null) notify();
+    };
+    hostListeners.add(notify);
+    window.addEventListener('storage', onStorage);
+    notify();
+    return () => {
+      hostListeners.delete(notify);
+      window.removeEventListener('storage', onStorage);
+    };
   },
 
   async signInHostWithEmail(email: string): Promise<HostAccount> {
@@ -458,7 +519,7 @@ const local: BackendAdapter = {
       isApproved: true,
       isAdmin: true,
     };
-    localStorage.setItem(HOST_KEY, JSON.stringify(account));
+    saveHostAccount(account);
     return account;
   },
 
@@ -470,12 +531,12 @@ const local: BackendAdapter = {
       isApproved: true,
       isAdmin: true,
     };
-    localStorage.setItem(HOST_KEY, JSON.stringify(account));
+    saveHostAccount(account);
     return { account, needsEmailConfirm: false };
   },
 
   async signOutHost(): Promise<void> {
-    localStorage.removeItem(HOST_KEY);
+    saveHostAccount(null);
   },
 
   async listBlueprints(): Promise<GameBlueprint[]> {
@@ -526,6 +587,7 @@ const local: BackendAdapter = {
     const db = loadDb();
     const bp = db.blueprints.find((b) => b.id === params.blueprintId);
     if (!bp) throw new Error('找不到劇本');
+    checkPublishable(bp);
     const roomId = generateId('room');
     const roomCode = generateCode(6);
     const now = new Date().toISOString();
@@ -669,79 +731,48 @@ const local: BackendAdapter = {
     saveDb(db, roomId);
   },
 
-  async overrideForceArrive(roomId: string, participantId: string, stageId: string): Promise<void> {
+  async requestArrivalHelp({ roomId, sessionToken }, stageId) {
     const db = loadDb();
     const room = db.rooms.find(item => item.id === roomId);
-    if (!room) throw new Error('找不到房間');
-    const blocked = stageBlock(db, room, participantId, stageId, true);
+    const player = db.players.find(item => item.roomId === roomId && item.sessionToken === sessionToken && !item.isKicked);
+    const participantId = player?.teamId ?? player?.id;
+    if (!room || !participantId) throw new Error('無效的玩家身分');
+    const blocked = stageBlock(db, room, participantId, stageId);
     if (blocked) throw new Error(blocked);
-    const now = new Date().toISOString();
-    let prog = db.progress.find((p) => p.roomId === roomId && p.participantId === participantId && p.stageId === stageId);
-    if (!prog) {
-      prog = {
-        id: generateId('pr'),
-        roomId,
-        participantId,
-        stageId,
-        status: 'SOLVING',
-        startedNavigatingAt: now,
-        arrivedAt: now,
-        clearedAt: null,
-        wrongAttempts: 0,
-        consecutiveWrong: 0,
-        cooldownUntil: null,
-        unlockedHintIds: [],
-        unlockedRouteHintIds: [],
-        earnedScore: 0,
-        isFirstBlood: false,
-        clearedByPlayerId: null,
-        hostOverrideNote: '主持人手動解鎖到達',
-      };
-      db.progress.push(prog);
-    } else if (prog.status !== 'CLEARED') {
-      prog.status = 'SOLVING';
-      prog.arrivedAt = prog.arrivedAt ?? now;
-      prog.hostOverrideNote = '主持人手動解鎖到達';
+    const progress = db.progress.find(row => row.roomId === roomId && row.participantId === participantId && row.stageId === stageId);
+    if (progress?.status !== 'NAVIGATING' || !room.blueprintSnapshot.stages.some(stage => stage.id === stageId && stage.arrivalMode === 'QR_CODE')) {
+      throw new Error('請先選擇需要掃碼的關卡。');
     }
+    if (progress.helpRequested) return;
+    progress.helpRequested = true;
     saveDb(db, roomId);
   },
 
-  async overrideForceClear(roomId: string, participantId: string, stageId: string): Promise<void> {
+  async overrideForceArrive(roomId, participantId, stageId) {
+    return rescueStage(roomId, participantId, stageId, false);
+  },
+
+  async overrideForceClear(roomId, participantId, stageId) {
+    return rescueStage(roomId, participantId, stageId, true);
+  },
+
+  async undoOverride(roomId, rescueId) {
     const db = loadDb();
-    const room = db.rooms.find((r) => r.id === roomId);
-    const stage = room?.blueprintSnapshot.stages.find((s) => s.id === stageId);
-    if (!room || !stage) throw new Error('找不到關卡');
-    const blocked = stageBlock(db, room, participantId, stageId, true);
-    if (blocked) throw new Error(blocked);
-    const now = new Date().toISOString();
-    let prog = db.progress.find((p) => p.roomId === roomId && p.participantId === participantId && p.stageId === stageId);
-    if (prog?.status === 'CLEARED') return;
-    if (!prog) {
-      prog = {
-        id: generateId('pr'),
-        roomId,
-        participantId,
-        stageId,
-        status: 'CLEARED',
-        startedNavigatingAt: now,
-        arrivedAt: now,
-        clearedAt: now,
-        wrongAttempts: 0,
-        consecutiveWrong: 0,
-        cooldownUntil: null,
-        unlockedHintIds: [],
-        unlockedRouteHintIds: [],
-        earnedScore: stage.baseScore,
-        isFirstBlood: false,
-        clearedByPlayerId: 'host_demo',
-        hostOverrideNote: '主持人補發徽章通關',
-      };
-      db.progress.push(prog);
-    } else {
-      prog.arrivedAt = prog.arrivedAt ?? now;
-      prog.hostOverrideNote = '主持人補發徽章通關';
+    const rescue = db.rescues?.find(item => item.roomId === roomId && item.id === rescueId);
+    const room = db.rooms.find(item => item.id === roomId);
+    if (!room || ['ENDED', 'ARCHIVED'].includes(room.status)) throw new Error('遊戲已結束。');
+    if (!rescue || rescue.after !== participantProgress(db, roomId, rescue.participantId)) {
+      throw new Error('已有新進度，無法復原這次救援。');
     }
-    recordClear(db, room, stage, prog, false);
+    const { participantId, stageId, before } = rescue;
+    const index = db.progress.findIndex(row => row.roomId === roomId && row.participantId === participantId && row.stageId === stageId);
+    if (before) db.progress[index] = before;
+    else db.progress.splice(index, 1);
+    const key = JSON.stringify([roomId, stageId]);
+    if (db.firstClears?.[key] === participantId && !db.progress.some(row => row.roomId === roomId && row.stageId === stageId && row.status === 'CLEARED')) {
+      delete db.firstClears[key];
+    }
+    db.rescues = db.rescues?.filter(item => item.id !== rescueId);
     saveDb(db, roomId);
   },
 
@@ -963,6 +994,9 @@ const local: BackendAdapter = {
         orderIndex: s.orderIndex,
         isFinalStage: s.isFinalStage,
         title: s.title,
+        locationNote: s.locationNote,
+        firstClearAvailable: !db.firstClears?.[JSON.stringify([roomId, s.id])],
+        helpRequested: pr?.status === 'NAVIGATING' && !!pr.helpRequested,
         badgeConfig: s.badgeConfig,
         status: effectiveStatus,
         isRecommendedStart: Boolean(team) && (room.blueprintSnapshot.orderMode === 'SEQUENTIAL'
@@ -1021,6 +1055,7 @@ const local: BackendAdapter = {
     const myEntry = leaderboard.find((e) => e.participantId === participantId);
 
     return {
+      joinedNames: db.players.filter(item => item.roomId === roomId && !item.isKicked).map(item => item.displayName),
       room: {
         id: room.id,
         roomCode: room.roomCode,
@@ -1190,7 +1225,9 @@ const local: BackendAdapter = {
         hintsDraft: [
           { title: '提示 1 · 觀察方向', content: `先仔細檢查「${stage?.title || '現場'}」的邊角標記與顏色排列。`, unlockDelaySec: 0, penaltyPoints: 10 },
           { title: '提示 2 · 解碼線索', content: '把找到的線索依照由左至右或由上至下的順序重新排列組合。', unlockDelaySec: 30, penaltyPoints: 20 },
-          { title: '提示 3 · 臨門一腳', content: `將整理好的結果轉化為 ${computeAnswerSlotCount(stage?.acceptedAnswers ?? ['1928']).slotCount} 個字元輸入下方答案格。`, unlockDelaySec: 60, penaltyPoints: 30 },
+          { title: '提示 3 · 臨門一腳', content: stage?.acceptedAnswers.length
+            ? `將整理好的結果轉化為 ${computeAnswerSlotCount(stage.acceptedAnswers).slotCount} 個字元輸入下方答案格。`
+            : '核對線索的順序，再輸入整理好的答案。', unlockDelaySec: 60, penaltyPoints: 30 },
         ],
       };
     }
@@ -1228,7 +1265,7 @@ const local: BackendAdapter = {
       aspectRatio: '3:4',
       textOverlayMode: 'BLANK_ZONE_OVERLAY',
       overlayTitle: `${stage.title}｜現場線索卡`,
-      overlayText: `請仔細觀察海報細節，找出關鍵密碼（共 ${computeAnswerSlotCount(stage.acceptedAnswers).slotCount} 字）。`,
+      overlayText: stage.acceptedAnswers.length ? `請仔細觀察海報細節，找出關鍵密碼（共 ${computeAnswerSlotCount(stage.acceptedAnswers).slotCount} 字）。` : '請仔細觀察海報細節，找出關鍵密碼。',
       promptZh: `配合「${THEMES[blueprint.themeId].name}」畫風的 A4 直式線索海報，中央保留乾淨留白區供系統自動疊加繁體中文說明。`,
       status: 'PROMPT_ONLY',
       printNote: `建議彩印 A4 直式 1 張，張貼於：${stage.locationNote || '關卡現場'}`,
@@ -1238,7 +1275,10 @@ const local: BackendAdapter = {
   },
 
   async runBlueprintQa(blueprint: GameBlueprint): Promise<AiQaReport> {
-    const issues: AiQaIssue[] = [];
+    const issues: AiQaIssue[] = publishIssues(blueprint).map(({ stage, message }) => ({
+      id: generateId('qa'), severity: 'error', stageId: stage?.id ?? null, stageTitle: stage?.title || '發布前檢查',
+      category: 'preflight', title: '尚未完成', detail: message,
+    }));
     const estimatedMinutes = Math.max(15, blueprint.stages.length * 9);
 
     if (estimatedMinutes * 60 > blueprint.timeLimitSec) {
@@ -1264,28 +1304,7 @@ const local: BackendAdapter = {
     }
 
     for (const s of blueprint.stages) {
-      if (s.arrivalMode === 'LOCATION_CODE' && !s.arrivalCode.trim()) {
-        issues.push({
-          id: generateId('qa'),
-          severity: 'error',
-          stageId: s.id,
-          stageTitle: s.title,
-          category: 'preflight',
-          title: '尚未設定地點暗號',
-          detail: '到達驗證選擇「輸入地點暗號」，但暗號欄位為空，玩家將無法解鎖題目。',
-        });
-      }
-      if (s.acceptedAnswers.length === 0) {
-        issues.push({
-          id: generateId('qa'),
-          severity: 'error',
-          stageId: s.id,
-          stageTitle: s.title,
-          category: 'solvability',
-          title: '缺少標準答案',
-          detail: '本關尚未填入任何可接受答案，請至少填入一組標準答案。',
-        });
-      } else {
+      if (s.acceptedAnswers.length && s.questionType === 'PASSWORD') {
         const slot = computeAnswerSlotCount(s.acceptedAnswers, s.answerSlotCountOverride);
         if (s.answerInputMode === 'BOXED' && slot.hasLengthMismatch) {
           issues.push({
@@ -1328,7 +1347,7 @@ const local: BackendAdapter = {
     const warnings = issues.filter((i) => i.severity === 'warning').length;
     return {
       generatedAt: new Date().toISOString(),
-      providerLabel: 'AI 品質檢核（規則＋情境試玩審查）',
+      providerLabel: '完整度檢查（依欄位規則）',
       summary: errors > 0 ? `發現 ${errors} 項必改錯誤、${warnings} 項建議優化。` : `結構可玩！發現 ${warnings} 項建議優化。`,
       estimatedMinutes,
       issues,
@@ -1381,6 +1400,8 @@ export const localAdapter: BackendAdapter = {
   sendBroadcast: serialized(local.sendBroadcast),
   overrideForceArrive: serialized(local.overrideForceArrive),
   overrideForceClear: serialized(local.overrideForceClear),
+  undoOverride: serialized(local.undoOverride),
+  requestArrivalHelp: serialized(local.requestArrivalHelp),
   adjustParticipantScore: serialized(local.adjustParticipantScore),
   kickPlayer: serialized(local.kickPlayer),
   requestResume: serialized(local.requestResume),

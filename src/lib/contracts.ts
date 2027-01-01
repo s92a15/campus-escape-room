@@ -57,6 +57,7 @@ const stageFields = {
 const hintFields = { id: text, orderIndex: numeric, title: text, unlockDelaySec: numeric, penaltyPoints: numeric };
 const playerStage = z.object({
   ...stageFields,
+  locationNote: z.optional(text), firstClearAvailable: z.optional(flag), helpRequested: z.optional(flag),
   status: z.enum(['LOCKED', 'AVAILABLE', 'NAVIGATING', 'SOLVING', 'CLEARED']),
   isRecommendedStart: flag,
   arrivalSlotCount: z.nullable(numeric),
@@ -80,17 +81,18 @@ const playerStage = z.object({
   storyFragment: nullableText,
 });
 
-const leaderboard = z.array(z.object({
+const leaderboard = z.pipe(z.array(z.object({
   participantId: text, name: text, memberNames: strings, clearedCount: numeric, totalRequired: numeric,
   isCompleted: flag, totalScore: numeric, scoreAdjustment: numeric, completionBonusEarned: numeric,
   effectiveElapsedMs: numeric, lastClearedAt: nullableText, totalWrongAttempts: numeric, totalHintsUnlocked: numeric,
-}));
+})), z.transform(entries => entries.filter(entry => entry.memberNames.length > 0)));
 
 export function parseLeaderboard(data: unknown) {
   return leaderboard.parse(data);
 }
 
 export const playerState = z.object({
+  joinedNames: z.optional(strings),
   serverNowMs: z.optional(numeric),
   room: z.object({
     ...storyFields,

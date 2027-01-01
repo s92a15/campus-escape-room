@@ -8,6 +8,7 @@ import { RoomCountdown, isEnded } from '../../components/ui/RoomCountdown';
 import { Standings } from '../../components/ui/Standings';
 import type { HostConsoleState } from '../../types/domain';
 import { roomJoinUrl } from '../../lib/joinForm';
+import { formatDurationMs } from '../../lib/gameLogic';
 import { QrCodeCanvas } from '../../components/ui/QrCodeCanvas';
 
 export function ProjectorPage() {
@@ -43,6 +44,8 @@ export function ProjectorPage() {
 
   const { room, leaderboard, broadcasts, players } = state;
   const ended = isEnded(room);
+  const completed = leaderboard.length > 0 && leaderboard.every(entry => entry.isCompleted);
+  const canJoin = room.status === 'WAITING' || room.allowLateJoin;
 
   return (
     <div className="projection min-h-dvh flex flex-col p-4 lg:p-10 gap-6">
@@ -52,13 +55,18 @@ export function ProjectorPage() {
         <div>
           <h1 className="text-3xl lg:text-4xl font-bold">{room.blueprintSnapshot.title}</h1>
           <p className="text-lg text-[var(--ink-muted)] mt-1">
-            {ended ? '已結束 · ' : room.status === 'PAUSED' ? '已暫停 · ' : ''}房碼 <span className="font-mono-code font-bold text-[var(--ink)]">{room.roomCode}</span> · 已加入{' '}
+            {ended ? '已結束 · ' : room.status === 'PAUSED' ? '已暫停 · ' : ''}房間代碼 <span className="font-mono-code font-bold text-[var(--ink)]">{room.roomCode}</span> · 已加入{' '}
             {players.filter((p) => !p.isKicked).length} 人
           </p>
         </div>
         <div className="clock-plaque">
           <Clock size={32} className="text-[var(--primary)]" />
-          <span className="text-4xl lg:text-5xl font-bold font-mono-code"><RoomCountdown room={room} /></span>
+          <div>
+            <p className="text-sm">{completed ? '全員完賽耗時' : ended ? '結束時剩餘' : '剩餘時間'}</p>
+            <span className="text-4xl lg:text-5xl font-bold font-mono-code">
+              {completed ? formatDurationMs(Math.max(...leaderboard.map(entry => entry.effectiveElapsedMs))) : <RoomCountdown room={room} />}
+            </span>
+          </div>
         </div>
       </header>
 
@@ -71,11 +79,12 @@ export function ProjectorPage() {
 
       <main className={`grid gap-6 items-start ${ended ? 'final-board' : 'lg:grid-cols-[310px_minmax(0,1fr)]'}`}>
         {!ended && <section className="qr-sign surface-panel p-6 flex flex-col items-center text-center gap-4">
-          <p className="text-xl font-bold flex items-center gap-2"><MapPin/>掃描加入或接續遊戲</p>
+          <p className="text-xl font-bold flex items-center gap-2"><MapPin/>{canJoin ? '掃描加入或接續遊戲' : '僅限原玩家掃碼接續'}</p>
           <QrCodeCanvas value={roomJoinUrl(room.roomCode)} size={240} />
+          <p>{canJoin ? '也可輸入房間代碼加入' : '接續用房間代碼'}</p>
           <p className="text-4xl font-bold font-mono-code tracking-widest">{room.roomCode}</p>
         </section>}
-        <div className="surface-panel p-4 lg:p-7"><Standings entries={leaderboard.slice(0, 10)} podium final={ended} /></div>
+        <div className="surface-panel min-w-0 p-4 lg:p-7"><Standings entries={leaderboard.slice(0, 10)} podium final={ended || completed} /></div>
       </main>
     </div>
   );

@@ -36,9 +36,10 @@ it('keeps non-join routes, AI and the camera out of the initial production JS gr
   const cached = new Set<string>();
   const listeners = new Map<string, (event: object) => void>();
   const fetch = vi.fn().mockRejectedValue(new Error('no network'));
+  const skipWaiting = vi.fn().mockResolvedValue(undefined);
   const network = { onLine: true };
   runInNewContext(worker.source, {
-    self: { registration: { scope }, navigator: network, addEventListener: listeners.set.bind(listeners) },
+    self: { registration: { scope }, navigator: network, skipWaiting, addEventListener: listeners.set.bind(listeners) },
     Request, URL, AbortSignal, fetch,
     caches: {
       open: async () => ({ addAll: async (requests: Request[]) => {
@@ -54,6 +55,8 @@ it('keeps non-join routes, AI and the camera out of the initial production JS gr
     },
   });
   await new Promise<void>(resolve => listeners.get('install')?.({ waitUntil: resolve }));
+  expect(skipWaiting).toHaveBeenCalledOnce();
+  expect([...cached].some(url => /\/(Host|AiCopilot)/.test(url))).toBe(false);
   const load = (url: string, mode: RequestMode) => new Promise<string>(resolve => listeners.get('fetch')?.({
     request: { url, method: 'GET', mode, headers: new Headers() }, respondWith: resolve,
   }));

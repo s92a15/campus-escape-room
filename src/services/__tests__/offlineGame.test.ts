@@ -43,7 +43,7 @@ async function start() {
   window.dispatchEvent(new Event('offline'));
   await game.dispatch({ type: 'select', stageId: first.id });
   await game.dispatch({ type: 'arrive', stageId: first.id, proof: { selfConfirm: true } });
-  return { room, first, second, session, render, open, sent, latest };
+  return { room, first, second, session, render, open, sent, latest, backend };
 }
 
 it('restores the puzzle on offline reload, keeps time and unlocks the next stage before uploading in order', async () => {
@@ -63,7 +63,7 @@ it('restores the puzzle on offline reload, keeps time and unlocks the next stage
   expect(computeRemainingSeconds(restored.state.room, Date.parse(room.createdAt) + 61000)).toBeLessThan(room.timeLimitSec - 58);
   await game.dispatch({ type: 'answer', stageId: first.id, submitted: first.acceptedAnswers });
   expect(latest()?.state.stages[1].status).toBe('AVAILABLE');
-  expect(latest()?.state.totalScore).toBe(first.baseScore - hint.penaltyPoints);
+  expect(latest()?.state.totalScore).toBe(first.baseScore + first.firstBloodBonus - hint.penaltyPoints);
   await game.dispatch({ type: 'select', stageId: second.id });
   const arrive = (locationCode: string) => game.dispatch({ type: 'arrive', stageId: second.id, proof: { locationCode } });
   expect((await arrive('wrong')).ok).toBe(false);
@@ -77,10 +77,39 @@ it('restores the puzzle on offline reload, keeps time and unlocks the next stage
   await vi.waitFor(() => expect(latest()?.connection).toBe('synced'));
   expect(sent.mock.calls.map(([, event]) => event.action.type)).toEqual(['select', 'arrive', 'hint', 'answer', 'select', 'arrive', 'arrive']);
   expect(restoreGame(session)?.events).toEqual([]);
-  expect(latest()?.adjustment).toBe(first.firstBloodBonus);
+  expect(latest()?.state.totalScore).toBe(first.baseScore + first.firstBloodBonus - hint.penaltyPoints);
   const host = await localAdapter.getHostConsoleState(room.id);
   expect(host.leaderboard[0].totalScore).toBe(first.baseScore - hint.penaltyPoints + first.firstBloodBonus);
   expect(host.progress.find(row => row.stageId === second.id)?.status).toBe('SOLVING');
+});
+
+it('waits for the scoring read even with an older refresh in flight and a competing first clear', async () => {
+  const { first, room, session, latest, render, backend } = await start();
+  network.onLine = true;
+  await game.refresh();
+  const stale = await backend.getPlayerState(room.id, session.sessionToken);
+  let release!: () => void;
+  vi.spyOn(backend, 'getPlayerState').mockImplementationOnce(() => new Promise(resolve => {
+    release = () => resolve(stale);
+  }));
+  const reading = game.refresh();
+  const other = await localAdapter.joinRoom({ roomCode: room.roomCode, displayName: '小溪' });
+  await localAdapter.verifyArrival(room.id, other.sessionToken, first.id, { selfConfirm: true });
+  await localAdapter.submitAnswer(room.id, other.sessionToken, first.id, first.acceptedAnswers);
+  await localAdapter.adjustParticipantScore(room.id, session.playerId, 40);
+  render.mockClear();
+  const answer = game.dispatch({ type: 'answer', stageId: first.id, submitted: first.acceptedAnswers });
+  await vi.waitFor(() => expect(restoreGame(session)?.events).toHaveLength(1));
+  release();
+  await Promise.all([reading, answer]);
+  expect(latest()?.state.stages[0]).toMatchObject({ isFirstBlood: false, earnedScore: first.baseScore });
+  const clears = render.mock.calls.map(([update]) => update.state).filter(state => state.clearedCount);
+  expect(clears.length).toBeGreaterThan(0);
+  for (const state of clears) {
+    expect(state.totalScore).toBe(first.baseScore + 40);
+    expect(state.stages[0].isFirstBlood).toBe(false);
+    expect(state.leaderboard.find(entry => entry.participantId === session.playerId)?.scoreAdjustment).toBe(40);
+  }
 });
 
 it('retries lost receipts without double-counting mistakes, badges or points', async () => {

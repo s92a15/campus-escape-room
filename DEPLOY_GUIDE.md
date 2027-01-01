@@ -8,7 +8,7 @@
 
 1. 前往 [Supabase](https://supabase.com/)，直接用 **GitHub 帳號登入**。
 2. 點擊 **New project**，選擇離台灣最近的區域（如 `Northeast Asia (Tokyo)` 或 `Southeast Asia (Singapore)`），設定資料庫密碼並建立專案。
-3. 進入 **SQL Editor**，依序執行尚未套用的 migration。若已套用到 `000010`，只需依序執行 `000011`、`000012`，不要重跑舊檔：
+3. 進入 **SQL Editor**，依序執行尚未套用的 migration。若已套用到 `000010`，只需依序執行 `000011` 至 `000014`，不要重跑舊檔：
    - [20261231000001_init_schema.sql](supabase/migrations/20261231000001_init_schema.sql)（建立資料表、Realtime、Storage Bucket `escape-media` 與 RLS 防作弊規則）
    - [20261231000002_game_rpcs.sql](supabase/migrations/20261231000002_game_rpcs.sql)（建立加入房間、安全讀取字數方格等 RPC）
    - [20261231000003_auth_host_trigger.sql](supabase/migrations/20261231000003_auth_host_trigger.sql)（主持人帳號建立流程）
@@ -21,6 +21,8 @@
    - [20261231000010_validate_join.sql](supabase/migrations/20261231000010_validate_join.sql)（加入時檢查 1–20 字暱稱）
    - [20261231000011_room_resume.sql](supabase/migrations/20261231000011_room_resume.sql)（先套用，再部署前端。保留舊資料，更新加入規則並建立接續申請與主持人核准 RPC。）
    - [20261231000012_offline_play.sql](supabase/migrations/20261231000012_offline_play.sql)（玩家離線資料包、依序補送操作與防重複計分收據。）
+   - [20261231000013_ai_usage_writer.sql](supabase/migrations/20261231000013_ai_usage_writer.sql)（授予 Edge Function 寫入 AI 使用紀錄及取用流水號的權限，不開放玩家或主持人直接寫入。）
+   - [20270101000014_live_play.sql](supabase/migrations/20270101000014_live_play.sql)（部署前端前先套用。加入玩家名單、地點與首通狀態，支援掃碼求助及主持人救援復原。）
 
    選擇沒有進行中場次的時段升級。`000007` 會回填舊通關紀錄；舊資料只有累計暫停時間，無法精確還原完賽後才發生的暫停。舊關卡得分不會重算。部署後請主持人重新載入編輯器，避免舊頁面沿用分次儲存流程。
 
@@ -37,14 +39,14 @@
 ## 步驟二：設定 Email 密碼登入與主持人白名單
 
 1. 在 Supabase 的 **Authentication → Providers** 啟用 Email 密碼登入。
-2. 在 **Authentication → URL Configuration** 設定正式站網址及驗證信的返回網址。
+2. 在 **Authentication → URL Configuration** 設定正式站網址，並將部署首頁加入允許的返回網址。驗證信與重設密碼信共用這個網址；保留部署子目錄和結尾的 `/`，不要加 `#/host`。部署後用測試帳號實際收信，確認連結可開啟設定新密碼頁，且新密碼可登入。
 3. 第一位註冊的主持人會成為管理者。後續帳號由管理者確認後，在 `host_profiles` 將 `is_approved` 設為 `true`。
 
 ---
 
 ## 步驟三：部署 AI 助手 Edge Function（支援 Gemini & OpenAI 相容介面）
 
-若已啟用 AI 助手，本次升級也請重新部署 `ai-copilot`（包含同目錄的 `deno.json` 與 `contract.ts`），讓設定、配額、使用紀錄與模型回覆格式錯誤都能傳回明確訊息。此步驟不會隨 SQL migration 或前端部署自動執行。
+若已啟用 AI 助手，套用 `000013` 後請重新部署 `ai-copilot`（包含同目錄的 `deno.json` 與 `contract.ts`）。新版用登入者身分讀取主持人核准狀態、設定與配額，只在寫入使用紀錄時使用服務角色。此步驟不會隨 SQL migration 或前端部署自動執行。部署後請用已核准帳號測試「AI 切分三段提示」，並確認未核准帳號仍無法呼叫模型。
 
 若已安裝 Supabase CLI：
 

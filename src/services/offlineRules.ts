@@ -1,5 +1,5 @@
 import { offlineKit, type OfflineKit, type PlayAction } from '../lib/contracts';
-import { computeRemainingSeconds, computeStageScore, getCooldownDurationSec, isStageUnlockedForParticipant, normalizeAnswer, sortLeaderboard } from '../lib/gameLogic';
+import { computeEffectiveElapsedMs, computeRemainingSeconds, computeStageScore, getCooldownDurationSec, isStageUnlockedForParticipant, normalizeAnswer, sortLeaderboard } from '../lib/gameLogic';
 import type { PlayerSessionState, RoomSession } from '../types/domain';
 
 async function digest(room: string, stage: string, value: string) {
@@ -94,7 +94,9 @@ export async function applyPlayAction(previous: PlayerSessionState, kit: Offline
       stage.explanation = rule.explanation;
       stage.storyFragment = rule.storyFragment;
       const penalty = (hints: typeof stage.routeHints) => hints.reduce((sum, hint) => sum + (hint.unlocked ? hint.penaltyPoints : 0), 0);
-      stage.earnedScore = computeStageScore({ ...stage, isFirstBlood: false,
+      stage.isFirstBlood = stage.firstClearAvailable !== false && stage.firstBloodBonus > 0;
+      stage.firstClearAvailable = false;
+      stage.earnedScore = computeStageScore({ ...stage,
         puzzlePenalty: penalty(stage.puzzleHints), routePenalty: penalty(stage.routeHints) });
       const cleared = new Set(stages.filter(item => item.status === 'CLEARED').map(item => item.id));
       for (const item of stages) {
@@ -107,7 +109,7 @@ export async function applyPlayAction(previous: PlayerSessionState, kit: Offline
       state.totalScore += stage.earnedScore + bonus;
       state.leaderboard = sortLeaderboard(state.leaderboard.map(entry => entry.participantId !== state.participantId ? entry : {
         ...entry, clearedCount: cleared.size, isCompleted: state.isCompleted, totalScore: state.totalScore,
-        completionBonusEarned: bonus, lastClearedAt: iso,
+        completionBonusEarned: bonus, lastClearedAt: iso, effectiveElapsedMs: computeEffectiveElapsedMs(room, now),
       }));
       return result(true, `答對了！獲得「${stage.badgeConfig.label}」，本關 ${stage.earnedScore} 分！`);
     }

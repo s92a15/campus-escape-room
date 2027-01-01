@@ -200,6 +200,7 @@ export interface StageProgress {
   isFirstBlood: boolean;
   clearedByPlayerId: string | null;
   hostOverrideNote?: string;
+  helpRequested?: boolean;
 }
 
 export interface BroadcastMessage {
@@ -257,6 +258,9 @@ export interface PlayerSafeHint {
 
 export interface PlayerSafeStageView {
   id: string;
+  locationNote?: string;
+  firstClearAvailable?: boolean;
+  helpRequested?: boolean;
   orderIndex: number;
   isFinalStage: boolean;
   title: string;
@@ -296,6 +300,7 @@ export interface PlayerSafeStageView {
 }
 
 export interface PlayerSessionState {
+  joinedNames?: string[];
   serverNowMs?: number;
   room: {
     id: string;
@@ -455,6 +460,7 @@ export interface BackendAdapter {
   mode: 'local' | 'supabase';
   // Auth
   getHostAccount(): Promise<HostAccount | null>;
+  subscribeHostSession(onChange: (identity: string | null) => void): () => void;
   signInHostWithEmail(email: string, password: string): Promise<HostAccount>;
   signUpHostWithEmail(
     email: string,
@@ -462,6 +468,11 @@ export interface BackendAdapter {
     displayName: string
   ): Promise<{ account: HostAccount | null; needsEmailConfirm: boolean }>;
   signOutHost(): Promise<void>;
+  hostEmail?: {
+    requestReset(email: string): Promise<void>;
+    finishLink(type: 'signup' | 'recovery'): Promise<void>;
+    updatePassword(password: string): Promise<void>;
+  };
   // Blueprints
   listBlueprints(): Promise<GameBlueprint[]>;
   getBlueprint(id: string): Promise<GameBlueprint | null>;
@@ -476,8 +487,10 @@ export interface BackendAdapter {
   extendRoomTime(roomId: string, addSeconds: number): Promise<void>;
   randomizeTeams(roomId: string, teamCount: number): Promise<void>;
   sendBroadcast(roomId: string, content: string): Promise<void>;
-  overrideForceArrive(roomId: string, participantId: string, stageId: string): Promise<void>;
-  overrideForceClear(roomId: string, participantId: string, stageId: string): Promise<void>;
+  overrideForceArrive(roomId: string, participantId: string, stageId: string): Promise<string | null>;
+  overrideForceClear(roomId: string, participantId: string, stageId: string): Promise<string | null>;
+  undoOverride(roomId: string, rescueId: string): Promise<void>;
+  requestArrivalHelp(session: PlayerSession, stageId: string): Promise<void>;
   adjustParticipantScore(roomId: string, participantId: string, delta: number, note?: string): Promise<void>;
   kickPlayer(roomId: string, playerId: string): Promise<void>;
   listResumeRequests(roomId: string): Promise<ResumeEntry[]>;

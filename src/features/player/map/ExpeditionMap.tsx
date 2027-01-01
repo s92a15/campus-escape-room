@@ -46,7 +46,9 @@ export function ExpeditionMap({ state, pending, teamBusy, unlocked, onSelect }: 
             <span className="route-sign"><Icon size={22}/></span>}
           <span className="stage-description">
             <strong>{stage.isFinalStage ? '最終壓軸關' : `第 ${stage.orderIndex + 1} 關`} · {stage.title}</strong>
+            {stage.locationNote && <span><MapPin size={16}/>{stage.locationNote}</span>}
             <span><b>{label}</b><span>基礎 {stage.baseScore} 分</span>
+              {stage.firstBloodBonus > 0 && status !== 'CLEARED' && <span>{stage.firstClearAvailable === false ? '首通已結算' : `首通 +${stage.firstBloodBonus} 分`}</span>}
               {status === 'CLEARED' && <b>得分 {stage.earnedScore} 分</b>}
               {stage.isRecommendedStart && status !== 'LOCKED' && <b className="text-[var(--primary)]">推薦起點</b>}
             </span>

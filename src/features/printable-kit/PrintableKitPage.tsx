@@ -46,6 +46,7 @@ export function PrintableKitPage() {
       </header>
 
       <main className="print-container max-w-[820px] mx-auto px-4 py-6">
+        <p className="no-print mb-4">選擇 A4 直式、原始比例列印或存成 PDF。依關卡名稱張貼，保留 QR 四周白邊，開場前用玩家手機試掃。</p>
         {/* 第 1 頁：各關卡到達驗證 QR */}
         {bp.stages.map((stage, idx) => (
           <section key={stage.id} className="print-sheet flex flex-col items-center justify-between text-center gap-6">

@@ -23,6 +23,7 @@ import type {
   Team,
 } from '../types/domain';
 import { generateCode, generateId, presetTeamNames, recommendedStart } from '../lib/gameLogic';
+import { checkPublishable } from '../lib/blueprint';
 import { answerResult, offlineKit, parseLeaderboard, parsePlayerState, playerSession, stageActionResult } from '../lib/contracts';
 import { aiFailure, invalidResponse, parseSuggestions } from '../../supabase/functions/ai-copilot/contract';
 import { localAdapter } from './localAdapter';
@@ -42,9 +43,24 @@ function checkError({ error }: { error: unknown }) {
 
 export function createSupabaseAdapter(url: string, anonKey: string): BackendAdapter {
   const supabase: SupabaseClient = createClient(url, anonKey);
+  const emailReturnUrl = () => window.location.origin + window.location.pathname;
+  let recoveryUserId: string | undefined;
+
+  async function rescue(roomId: string, participantId: string, stageId: string, action: 'arrive' | 'clear') {
+    const { data, error } = await supabase.rpc('rpc_host_rescue', {
+      p_room_id: roomId, p_participant_id: participantId, p_stage_id: stageId, p_action: action,
+    });
+    if (error) throw error;
+    return z.nullable(z.uuid()).parse(data);
+  }
 
   return {
     mode: 'supabase',
+
+    subscribeHostSession(onChange) {
+      const { data } = supabase.auth.onAuthStateChange((_event, session) => onChange(session?.user.id ?? null));
+      return () => data.subscription.unsubscribe();
+    },
 
     async getHostAccount(): Promise<HostAccount | null> {
       const { data, error } = await supabase.auth.getUser();
@@ -81,7 +97,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         password,
         options: {
           data: { full_name: displayName.trim() },
-          emailRedirectTo: window.location.origin + window.location.pathname + '#/host',
+          emailRedirectTo: emailReturnUrl(),
         },
       });
       if (error) throw error;
@@ -94,6 +110,28 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
 
     async signOutHost(): Promise<void> {
       checkError(await supabase.auth.signOut());
+      recoveryUserId = undefined;
+    },
+
+    hostEmail: {
+      async requestReset(email) {
+        checkError(await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: emailReturnUrl() }));
+      },
+      async finishLink(type) {
+        recoveryUserId = undefined;
+        checkError(await supabase.auth.initialize());
+        if (type === 'recovery') {
+          const { data, error } = await supabase.auth.getSession();
+          if (error || !data.session) throw new Error('重設連結已失效。');
+          recoveryUserId = data.session.user.id;
+        }
+      },
+      async updatePassword(password) {
+        const { data, error } = await supabase.auth.getUser();
+        if (error || !recoveryUserId || data.user?.id !== recoveryUserId) throw new Error('請重新申請重設密碼信。');
+        checkError(await supabase.auth.updateUser({ password }));
+        recoveryUserId = undefined;
+      },
     },
 
     async listBlueprints(): Promise<GameBlueprint[]> {
@@ -216,6 +254,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       const names = presetTeamNames(params);
       const bp = await this.getBlueprint(params.blueprintId);
       if (!bp) throw new Error('找不到劇本');
+      checkPublishable(bp);
       const { data: authData, error: authError } = await supabase.auth.getUser();
       if (authError) throw authError;
       if (!authData.user) throw new Error('請先登入主持人帳號。');
@@ -291,21 +330,21 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       checkError(await supabase.from('broadcasts').insert({ id: generateId('br'), room_id: roomId, content }));
     },
 
-    async overrideForceArrive(roomId: string, participantId: string, stageId: string): Promise<void> {
-      checkError(await supabase.rpc('rpc_host_override_progress', {
-        p_room_id: roomId,
-        p_participant_id: participantId,
-        p_stage_id: stageId,
-        p_action: 'arrive',
-      }));
+    overrideForceArrive(roomId, participantId, stageId) {
+      return rescue(roomId, participantId, stageId, 'arrive');
     },
 
-    async overrideForceClear(roomId: string, participantId: string, stageId: string): Promise<void> {
-      checkError(await supabase.rpc('rpc_host_override_progress', {
-        p_room_id: roomId,
-        p_participant_id: participantId,
-        p_stage_id: stageId,
-        p_action: 'clear',
+    overrideForceClear(roomId, participantId, stageId) {
+      return rescue(roomId, participantId, stageId, 'clear');
+    },
+
+    async undoOverride(roomId, rescueId) {
+      checkError(await supabase.rpc('rpc_host_undo_rescue', { p_room_id: roomId, p_rescue_id: rescueId }));
+    },
+
+    async requestArrivalHelp({ roomId, sessionToken }, stageId) {
+      checkError(await supabase.rpc('rpc_request_arrival_help', {
+        p_room_id: roomId, p_session_token: sessionToken, p_stage_id: stageId,
       }));
     },
 
@@ -499,13 +538,14 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
     async runFieldAssist(req: AiFieldAssistRequest): Promise<AiFieldAssistResult> {
       const userPrompt = JSON.stringify(req);
       const draftFormat = req.field === 'puzzleHints'
-        ? '另附非空 hintsDraft 陣列，各項包含 title、content 字串及 unlockDelaySec、penaltyPoints 非負整數。'
+        ? '另附由淺入深的三段提示 hintsDraft 陣列，各項包含 title、content 字串及 unlockDelaySec、penaltyPoints 非負整數。'
         : req.field === 'acceptedAnswers' ? '另附非空 answersDraft 字串陣列。' : '';
       const systemPrompt = `只回傳 JSON 物件，suggestions 為非空的繁體中文建議字串陣列。${draftFormat}`;
       const { data, error } = await supabase.functions.invoke('ai-copilot', {
         body: { action: 'field_assist', field: req.field, userPrompt, systemPrompt },
       });
       if (error?.context instanceof Response) {
+        if (error.context.status === 401) throw new Error('登入憑證已失效。請在另一分頁登入同一個主持人帳號，再回到這裡重試。');
         const failure = aiFailure.safeParse(await error.context.json().catch(() => null));
         throw new Error(failure.success ? failure.data.message : `AI 服務請求失敗（HTTP ${error.context.status}）。`);
       }
@@ -745,6 +785,7 @@ function mapProgressRow(row: Record<string, unknown>): StageProgress {
     isFirstBlood: Boolean(row.is_first_blood),
     clearedByPlayerId: row.cleared_by_player_id ? String(row.cleared_by_player_id) : null,
     hostOverrideNote: row.host_override_note ? String(row.host_override_note) : undefined,
+    helpRequested: row.help_requested === true,
   };
 }
 

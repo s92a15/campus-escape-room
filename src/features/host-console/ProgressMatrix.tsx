@@ -14,6 +14,7 @@ interface ProgressMatrixProps {
 export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, selectedId, onSelect }: ProgressMatrixProps) {
   const [filter, setFilter] = useState<'all' | 'stuck' | 'done'>('all');
   const { leaderboard } = state;
+  const team = state.room.playMode === 'TEAM';
   const ended = isEnded(state.room);
   const stages = state.room.blueprintSnapshot.stages;
   const lastSync = new Map<string, number>();
@@ -27,7 +28,7 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
   return (
     <div className="flex flex-col gap-3 min-w-0">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <h2 className="font-bold text-lg">{ended ? '最終關卡紀錄' : '各隊即時進度矩陣'}</h2>
+        <h2 className="field-heading">{ended ? '最終關卡紀錄' : team ? '各隊即時進度矩陣' : '玩家即時進度矩陣'}</h2>
         {!ended && <div className="progress-filters flex gap-1.5">
           {[
             { id: 'all' as const, label: '全部' },
@@ -37,8 +38,9 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
             <button
               key={f.id}
               type="button"
+              aria-pressed={filter === f.id}
               onClick={() => setFilter(f.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] border cursor-pointer ${
+              className={`px-3 py-1.5 text-sm font-medium rounded-[var(--radius-sm)] border cursor-pointer ${
                 filter === f.id
                   ? 'bg-[var(--primary)] text-[var(--primary-ink)] border-[var(--primary)]'
                   : 'bg-[var(--surface)] border-[var(--border-strong)]'
@@ -51,7 +53,7 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
       </div>
 
       {!leaderboard.length || (!ended && (filter === 'done' && !doneCount || filter === 'stuck' && !stuckCount)) ? (
-        <p className="empty-note">{leaderboard.length ? '目前沒有符合篩選條件的隊伍。' : '等待探險隊加入，進度將顯示在這裡。'}</p>
+        <p className="empty-note">{leaderboard.length ? '目前沒有符合篩選條件的紀錄。' : ended ? '本場沒有參賽紀錄。' : `等待${team ? '隊伍' : '玩家'}加入，進度將顯示在這裡。`}</p>
       ) : <div className="progress-matrix matrix-table-wrapper" tabIndex={0} role="region" aria-label="關卡進度矩陣">
         <table className="matrix-table">
           <thead>
@@ -74,10 +76,13 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
               return (
                 <tr
                   key={entry.participantId}
-                  className={`cursor-pointer ${selected ? 'is-selected' : ''}`}
-                  onClick={() => onSelect(entry.participantId)}
+                  className={ended ? '' : `cursor-pointer ${selected ? 'is-selected' : ''}`}
+                  onClick={ended ? undefined : () => onSelect(entry.participantId)}
                 >
-                  <th data-place={rank + 1}><button type="button" aria-pressed={selected}><b className="rank-medal">{rank + 1}</b>{entry.name}</button>
+                  <th data-place={rank + 1}>
+                    {ended ? <><b className="rank-medal">{rank + 1}</b> {entry.name}</> : <button type="button" aria-controls="rescue-panel" aria-pressed={selected}>
+                      <b className="rank-medal">{rank + 1}</b>{entry.name}<span className="rescue-label">救援</span>
+                    </button>}
                     {!ended && seconds > 75 && <small className="block text-[var(--warning)]">離線 · {Math.floor(seconds / 60)} 分鐘未同步</small>}
                   </th>
                   <td data-label="積分" className="font-mono-code font-bold">{entry.totalScore}</td>
@@ -93,7 +98,7 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
                       ? stuck
                         ? '解題中·卡關'
                         : '解題中'
-                      : '前往中';
+                      : pr.helpRequested ? '請求解鎖' : '前往中';
                     const cls =
                       pr?.status === 'CLEARED'
                         ? 'bg-[var(--success-bg)] text-[var(--success)]'
@@ -104,7 +109,7 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
                         : 'bg-[var(--surface-muted)] text-[var(--ink-muted)]';
                     return (
                       <td key={s.id} data-label={s.isFinalStage ? '最終壓軸' : `第 ${idx + 1} 關`}>
-                        <span className={`px-2 py-0.5 text-xs rounded-[var(--radius-sm)] ${cls}`}>{label}</span>
+                        <span className={`px-2 py-0.5 rounded-[var(--radius-sm)] ${cls}`}>{label}</span>
                       </td>
                     );
                   })}

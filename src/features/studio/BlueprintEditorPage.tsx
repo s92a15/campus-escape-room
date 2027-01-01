@@ -1,11 +1,16 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, BookOpen, Flag, Link2, Map, Plus, Printer, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
 import { backend } from '../../services/backend';
 import { errorMessage, showError, useAction } from '../../lib/useAction';
 import { applyTheme, themeArt, THEME_LIST, THEMES } from '../../themes/themes';
 import { BadgeEmblem } from '../../components/ui/BadgeEmblem';
-import { computeAnswerSlotCount, generateArrivalToken, generateId } from '../../lib/gameLogic';
+import { computeAnswerSlotCount, generateCode, generateId } from '../../lib/gameLogic';
+import { blankStage, publishIssues, stageLabel } from '../../lib/blueprint';
+import { useStudioDraft } from './useStudioDraft';
+import { HintEditor } from './HintEditor';
+import { HostSession } from '../auth/HostSession';
+import { ModalDialog } from '../../components/ui/ModalDialog';
 import type {
   AiFieldAssistRequest,
   AiFieldAssistResult,
@@ -22,33 +27,67 @@ import '../../styles/host.css';
 
 const AiCopilotPanel = lazy(() => import('../ai-assistant/AiCopilotPanel').then(module => ({ default: module.AiCopilotPanel })));
 
-export function reconcileSave(current: GameBlueprint | null, submitted: GameBlueprint, saved: GameBlueprint) {
-  if (!current || current.id !== submitted.id || current.updatedAt !== submitted.updatedAt) return current;
-  return current === submitted ? saved : { ...current, updatedAt: saved.updatedAt };
-}
+export { reconcileSave } from './useStudioDraft';
 
 export function BlueprintEditorPage() {
   const { blueprintId } = useParams();
+  return blueprintId ? <HostSession><LoadEditor key={blueprintId} id={blueprintId} /></HostSession> : null;
+}
+
+function LoadEditor({ id }: { id: string }) {
   const navigate = useNavigate();
-  const [bp, setBp] = useState<GameBlueprint | null>(null);
-  const [selectedStageId, setSelectedStageId] = useState<string>('');
+  const [initial, setInitial] = useState<GameBlueprint>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    backend.getBlueprint(id).then(loaded => {
+      if (!active) return;
+      if (!loaded) navigate('/host/dashboard', { replace: true });
+      else setInitial(loaded);
+    }).catch(failure => { if (active) setError(errorMessage(failure)); });
+    return () => { active = false; };
+  }, [id, navigate]);
+  return initial ? <Editor initial={initial} /> : <div className="min-h-dvh grid place-items-center">{error || '載入劇本中…'}</div>;
+}
+
+type Removal = { kind: 'stage'; stage: StageBlueprint; props: { index: number; prop: GameBlueprint['props'][number] }[] }
+  | { kind: 'answer'; stageId: string; answer: string; index: number };
+
+function ordered(stages: StageBlueprint[]) {
+  return {
+    stages: stages.map((stage, orderIndex) => ({ ...stage, orderIndex })),
+    hasFinalStage: stages.some(stage => stage.isFinalStage),
+  };
+}
+
+function Editor({ initial }: { initial: GameBlueprint }) {
+  const navigate = useNavigate();
+  const { bp, setBp, dirty, saving, save, error, dialogs, draftError } = useStudioDraft(initial);
+  const [selectedStageId, setSelectedStageId] = useState(initial.stages[0]?.id);
+  const [removal, setRemoval] = useState<Removal>();
+  const [undo, setUndo] = useState<Removal>();
   const [newAnswerText, setNewAnswerText] = useState('');
   const [newChoiceText, setNewChoiceText] = useState('');
   const [newLinkTitle, setNewLinkTitle] = useState('');
   const [newLinkUrl, setNewLinkUrl] = useState('');
-  const [error, setError] = useState('');
-  const [lastSaved, setLastSaved] = useState<GameBlueprint | null>(null);
-  const { pending: saving, run: save } = useAction(failure => setError(errorMessage(failure)));
-
   const [aiTab, setAiTab] = useState<'assist' | 'props' | 'qa'>('props');
   const [assistResult, setAssistResult] = useState<AiFieldAssistResult | null>(null);
-  const [assistField, setAssistField] = useState<AiFieldAssistRequest['field'] | null>(null);
+  const [assistField, setAssistField] = useState<AiFieldAssistRequest['field']>();
+  const [assistError, setAssistError] = useState('');
   const [assistLoading, setAssistLoading] = useState(false);
+  const requestNumber = useRef(0);
   const [qaReport, setQaReport] = useState<AiQaReport | null>(null);
-  const [qaLoading, setQaLoading] = useState(false);
+  const [qaError, setQaError] = useState('');
+  const { pending: qaLoading, run: runQa } = useAction(failure => setQaError(errorMessage(failure)));
   const stageForm = useRef<HTMLElement>(null);
   const assistant = useRef<HTMLDivElement>(null);
-  const stageIndex = useRef<HTMLElement>(null);
+  const stageIndex = useRef<HTMLHeadingElement>(null);
+  const activeStage = bp.stages.find(stage => stage.id === selectedStageId) ?? bp.stages[0];
+  const slotInfo = activeStage ? computeAnswerSlotCount(activeStage.acceptedAnswers, activeStage.answerSlotCountOverride) : null;
+  const issues = publishIssues(bp);
+
+  useEffect(() => { applyTheme(bp.themeId); }, [bp.themeId]);
+  useEffect(() => { setQaReport(null); }, [bp]);
 
   const reveal = (section: HTMLElement | null) => {
     if (!section) return;
@@ -56,142 +95,170 @@ export function BlueprintEditorPage() {
     section.scrollIntoView({ block: 'start' });
   };
 
-  useEffect(() => {
-    if (!blueprintId) return;
-    let active = true;
-    setBp(null);
-    setError('');
-    backend.getBlueprint(blueprintId).then((loaded) => {
-      if (!active) return;
-      if (!loaded) {
-        navigate('/host/dashboard');
-        return;
-      }
-      setBp(loaded);
-      applyTheme(loaded.themeId);
-      if (loaded.stages[0]) setSelectedStageId(loaded.stages[0].id);
-    }).catch(failure => { if (active) setError(errorMessage(failure)); });
-    return () => { active = false; };
-  }, [blueprintId, navigate]);
-
-  if (!bp) {
-    return <div className="min-h-dvh flex items-center justify-center text-[var(--ink-muted)]">{error || '載入劇本中...'}</div>;
-  }
-
-  const activeStage = bp.stages.find((s) => s.id === selectedStageId) ?? bp.stages[0];
-  const slotInfo = activeStage ? computeAnswerSlotCount(activeStage.acceptedAnswers, activeStage.answerSlotCountOverride) : null;
-
-  const updateStage = (patch: Partial<StageBlueprint>) => {
-    if (!activeStage) return;
-    setBp({
-      ...bp,
-      stages: bp.stages.map((s) => (s.id === activeStage.id ? { ...s, ...patch } : s)),
-    });
+  const selectStage = (id: string) => {
+    if (id !== activeStage?.id) {
+      requestNumber.current++;
+      setAssistLoading(false);
+      setAssistResult(null);
+      setAssistError('');
+      setNewChoiceText('');
+      setNewAnswerText('');
+      setNewLinkTitle('');
+      setNewLinkUrl('');
+    }
+    setSelectedStageId(id);
+    reveal(stageForm.current);
   };
 
-  const handleSave = () => save(async () => {
-    setError('');
-    setLastSaved(null);
-    const saved = await backend.saveBlueprint(bp);
-    setBp(current => reconcileSave(current, bp, saved));
-    setLastSaved(saved);
-  });
+  const updateStage = (patch: Partial<StageBlueprint>) => {
+    setBp(current => ({ ...current, stages: current.stages.map(stage => stage.id === activeStage.id ? { ...stage, ...patch } : stage) }));
+  };
+
+  const confirmRemoval = () => {
+    if (!removal) return;
+    if (removal.kind === 'stage') {
+      const stages = bp.stages.filter(stage => stage.id !== removal.stage.id);
+      setBp({ ...bp, ...ordered(stages), props: bp.props.filter(prop => prop.stageId !== removal.stage.id) });
+      selectStage(stages[Math.min(removal.stage.orderIndex, stages.length - 1)].id);
+    } else {
+      updateStage({ acceptedAnswers: activeStage.acceptedAnswers.filter((_, index) => index !== removal.index) });
+    }
+    setUndo(removal);
+    setRemoval(undefined);
+  };
+
+  const restoreRemoval = () => {
+    if (!undo) return;
+    if (undo.kind === 'stage') {
+      const stages = [...bp.stages];
+      const restored = undo.stage.isFinalStage && bp.hasFinalStage ? { ...undo.stage, isFinalStage: false } : undo.stage;
+      stages.splice(undo.stage.orderIndex, 0, restored);
+      const props = [...bp.props];
+      for (const { index, prop } of undo.props) props.splice(index, 0, prop);
+      setBp({ ...bp, ...ordered(stages), props });
+      selectStage(undo.stage.id);
+    } else {
+      setBp({ ...bp, stages: bp.stages.map(stage => {
+        if (stage.id !== undo.stageId || stage.acceptedAnswers.includes(undo.answer)) return stage;
+        const answers = [...stage.acceptedAnswers];
+        answers.splice(undo.index, 0, undo.answer);
+        return { ...stage, acceptedAnswers: answers };
+      }) });
+      selectStage(undo.stageId);
+    }
+    setUndo(undefined);
+  };
 
   const handleThemeChange = (themeId: ThemeId) => {
-    applyTheme(themeId);
     setBp({ ...bp, themeId, styleAnchor: THEMES[themeId].styleAnchor });
   };
 
   const triggerFieldAssist = async (field: AiFieldAssistRequest['field']) => {
     setAiTab('assist');
     reveal(assistant.current);
+    if (assistLoading) return;
+    const request = ++requestNumber.current;
     setAssistField(field);
     setAssistLoading(true);
+    setAssistError('');
     setAssistResult(null);
-    await backend.runFieldAssist({ field, blueprint: bp, stage: activeStage })
-      .then(setAssistResult).catch(showError).finally(() => setAssistLoading(false));
+    try {
+      const result = await backend.runFieldAssist({ field, blueprint: bp, stage: activeStage });
+      if (request === requestNumber.current) setAssistResult(result);
+    } catch (failure) {
+      if (request === requestNumber.current) setAssistError(errorMessage(failure));
+    } finally {
+      if (request === requestNumber.current) setAssistLoading(false);
+    }
   };
 
-  const handleRunQa = async () => {
+  const handleRunQa = () => runQa(async () => {
     setAiTab('qa');
     reveal(assistant.current);
-    setQaLoading(true);
+    setQaError('');
     setQaReport(null);
-    await backend.runBlueprintQa(bp).then(setQaReport).catch(showError).finally(() => setQaLoading(false));
-  };
+    setQaReport(await backend.runBlueprintQa(bp));
+  });
 
   const handleAddStage = () => {
-    const newStage: StageBlueprint = {
-      id: generateId('st'),
-      blueprintId: bp.id,
-      orderIndex: bp.stages.length,
-      isFinalStage: false,
-      title: `新關卡 ${bp.stages.length + 1}`,
-      locationNote: '',
-      badgeConfig: { label: '探索徽章', iconName: 'Star', color: THEMES[bp.themeId].previewPrimary },
-      routeRiddle: '',
-      routeHints: [],
-      arrivalMode: 'QR_CODE',
-      arrivalToken: generateArrivalToken(),
-      arrivalCode: '',
-      arrivalInputMode: 'BOXED',
-      questionContent: '',
-      mediaAttachments: [],
-      questionType: 'PASSWORD',
-      choices: [],
-      acceptedAnswers: [],
-      matchOptions: { ignoreCase: true, ignoreWhitespace: true, normalizeFullWidth: true, ignorePunctuation: true },
-      answerInputMode: 'BOXED',
-      answerSlotCountOverride: null,
-      puzzleHints: [],
-      baseScore: bp.scoringConfig.defaultBaseScore,
-      firstBloodBonus: bp.scoringConfig.defaultFirstBloodBonus,
-      explanation: '',
-      storyFragment: '',
-    };
+    const newStage = blankStage(bp);
     setBp({ ...bp, stages: [...bp.stages, newStage] });
-    setSelectedStageId(newStage.id);
-    reveal(stageForm.current);
+    selectStage(newStage.id);
   };
 
   return (
     <div className="workshop min-h-dvh">
+      {dialogs}
+      {removal && <ModalDialog open lightDismiss={false} onClose={() => setRemoval(undefined)}
+        title={removal.kind === 'stage' ? `刪除「${stageLabel(removal.stage)}」？` : `移除答案「${removal.answer}」？`}>
+        <p className="mb-4">{removal.kind === 'stage' ? '本關題目、提示與相關道具將一併移除。' : '移除後玩家不能再使用這個答案。'}可在下次移除或離開前復原。</p>
+        <div className="paired-actions">
+          <button className="btn-outline" onClick={() => setRemoval(undefined)}>取消</button>
+          <button className="btn-danger" onClick={confirmRemoval}>{removal.kind === 'stage' ? '確認刪除' : '確認移除'}</button>
+        </div>
+      </ModalDialog>}
       <header className="field-bar workshop-bar">
         <div className="workshop-caption">
           <h1 className="font-display font-bold text-xl">劇本工坊</h1>
-          <span className="truncate">{bp.title}</span>
+          <span className="truncate">{bp.title || '未命名劇本'}</span>
         </div>
         <div className="workshop-tools">
             <button type="button" className="btn-outline" onClick={() => navigate('/host/dashboard')}>
               <ArrowLeft size={16} />返回
             </button>
-            <button type="button" className="btn-outline" onClick={handleRunQa} aria-label="AI 品質審查">
-              <ShieldCheck size={16} />AI 審查
+            <button type="button" className="btn-outline" disabled={qaLoading} onClick={handleRunQa} aria-label="完整度檢查">
+              <ShieldCheck size={16} />檢查
             </button>
             <button type="button" className="btn-outline" onClick={() => navigate(`/host/print/${bp.id}`)} aria-label="A4 列印包">
               <Printer size={16} />列印
             </button>
-            <button type="button" className="btn-primary" disabled={saving} onClick={handleSave} aria-label="儲存劇本">
+            <button type="button" className="btn-primary" disabled={saving || !dirty} onClick={save} aria-label="儲存劇本">
               <Save size={16} />{saving ? '儲存中' : '儲存'}
             </button>
         </div>
-        {lastSaved?.id === bp.id && <span role="status" className="text-xs font-medium">{lastSaved === bp ? '已儲存' : '尚有未儲存的變更'}</span>}
+        <span role="status" className="text-sm font-medium">
+          {dirty ? `尚未儲存${draftError ? '' : ' · 本機已備份'} · 上次儲存` : '已儲存'} {new Date(bp.updatedAt).toLocaleTimeString('zh-TW', { hour12: false })}
+        </span>
+        {undo && <div className="undo-strip" role="status">
+          <span className="truncate">已移除「{undo.kind === 'stage' ? stageLabel(undo.stage) : undo.answer}」</span>
+          <button className="btn-outline" onClick={restoreRemoval}>復原</button>
+          <button aria-label="關閉復原提示" onClick={() => setUndo(undefined)}>關閉</button>
+        </div>}
         {error && <p role="alert" className="text-[var(--danger)]">儲存失敗：{error}</p>}
       </header>
 
       <div className="workbench">
-        <aside className="stage-index surface-panel" ref={stageIndex} tabIndex={-1} aria-label="劇本與關卡">
+        <aside className="stage-index surface-panel" aria-label="劇本與關卡">
           <h2 className="field-heading"><BookOpen />劇本設定</h2>
+          <ol className="studio-checklist">
+            <li>填寫標題、簡介與限時</li>
+            <li>逐關設定抵達方式、題目和答案</li>
+            <li>檢查完整度，儲存後列印道具</li>
+            <li>回劇本庫「發布並建立房間」</li>
+          </ol>
+          <details className="text-sm">
+            <summary>{issues.length ? `發布前待完成 ${issues.length} 項` : '欄位已齊全，可儲存並返回發布'}</summary>
+            {issues.map(issue => <p key={issue.stage?.id ?? issue.message} className="mb-2">{issue.message}</p>)}
+          </details>
           <label className="grid gap-1 text-sm font-semibold">劇本標題
             <input
               type="text"
               className="field-input font-bold"
+              placeholder="例如：消失的校鐘"
               value={bp.title}
               onChange={(e) => setBp({ ...bp, title: e.target.value })}
             />
           </label>
+          <label className="grid gap-1 text-sm font-semibold">劇本簡介
+            <textarea className="field-input" rows={3} placeholder="簡述故事背景與玩家任務" value={bp.description}
+              onChange={event => setBp({ ...bp, description: event.target.value })} />
+          </label>
+          <label className="grid gap-1 text-sm font-semibold">遊戲限時（5–240 分鐘）
+            <input className="field-input" type="number" min={5} max={240} value={bp.timeLimitSec / 60 || ''}
+              onChange={event => setBp({ ...bp, timeLimitSec: Number(event.target.value) * 60 })} />
+          </label>
           <fieldset className="min-w-0">
-            <legend className="text-sm font-semibold mb-2">主題皮膚</legend>
+            <legend className="text-sm font-semibold mb-2">主題皮膚（玩家看到的配色與插畫）</legend>
             <div className="grid grid-cols-2 gap-2">
             {THEME_LIST.map((t) => (
               <button
@@ -215,27 +282,27 @@ export function BlueprintEditorPage() {
                 {activeStage && <BadgeEmblem badge={activeStage.badgeConfig} themeId={bp.themeId} size="sm" unlocked/>}
                 <span><small>{THEMES[bp.themeId].name} · 玩家預覽</small><strong>{activeStage?.title || bp.title}</strong></span>
               </figcaption>
-              <span className="btn-primary">前往挑戰</span>
+              <span className="preview-label">預覽 · 不可操作</span>
             </figure>
           </fieldset>
-          <h2 className="field-heading border-t border-dashed border-[var(--border-strong)] pt-4"><Map />關卡清單 · {bp.stages.length} 關</h2>
+          <h2 ref={stageIndex} tabIndex={-1} className="field-heading border-t border-dashed border-[var(--border-strong)] pt-4"><Map />關卡清單 · {bp.stages.length} 關</h2>
           <div className="stage-directory">
             {bp.stages.map((s, idx) => (
               <button
                 key={s.id}
                 type="button"
                 aria-current={s.id === activeStage?.id ? 'step' : undefined}
-                onClick={() => { setSelectedStageId(s.id); reveal(stageForm.current); }}
+                onClick={() => selectStage(s.id)}
                 className={`px-3 py-2.5 rounded-[var(--radius-sm)] text-left text-sm border cursor-pointer ${
                   s.id === activeStage?.id
                     ? 'bg-[var(--warning-bg)] border-[var(--primary)] font-bold'
-                    : 'bg-[var(--surface)] border-transparent hover:bg-[var(--surface-muted)]'
+                    : 'bg-[var(--surface-muted)] border-[var(--border-strong)] hover:bg-[var(--surface-raised)]'
                 }`}
               >
                 <span className="text-xs text-[var(--ink-muted)] block">
                   {s.isFinalStage ? '最終壓軸關' : `第 ${idx + 1} 關`}
                 </span>
-                <span className="block">{s.title}</span>
+                <span className="block">{stageLabel(s)}</span>
               </button>
             ))}
           </div>
@@ -260,6 +327,7 @@ export function BlueprintEditorPage() {
                   <label htmlFor="stage-title" className="text-sm font-semibold">目前編輯關卡名稱</label>
                   <input
                     id="stage-title"
+                    placeholder="例如：走廊的腳印"
                     type="text"
                     className="field-input font-bold text-lg mt-1"
                     value={activeStage.title}
@@ -271,15 +339,24 @@ export function BlueprintEditorPage() {
                     type="button"
                     aria-label="刪除本關"
                     className="btn-outline text-[var(--danger)] mt-5"
-                    onClick={() => {
-                      const next = bp.stages.filter((s) => s.id !== activeStage.id);
-                      setBp({ ...bp, stages: next, props: bp.props.filter(prop => prop.stageId !== activeStage.id) });
-                      setSelectedStageId(next[0]?.id ?? '');
-                    }}
+                    onClick={() => setRemoval({
+                      kind: 'stage', stage: activeStage,
+                      props: bp.props.flatMap((prop, index) => prop.stageId === activeStage.id ? [{ index, prop }] : []),
+                    })}
                   >
                     <Trash2 size={16} />刪除本關
                   </button>
                 )}
+              </div>
+
+              <div className="final-setting">
+                <SwitchControl checked={activeStage.isFinalStage}
+                  disabled={!activeStage.isFinalStage && bp.stages.length < 2}
+                  onChange={checked => setBp({ ...bp, ...ordered(bp.stages.map(stage => ({
+                    ...stage, isFinalStage: stage.id === activeStage.id && checked,
+                  }))) })}
+                  label={activeStage.isFinalStage ? '最終關 · 集滿其他徽章才解鎖' : '設為最終關'} />
+                <p>集滿一般關卡徽章才可挑戰。{bp.stages.length < 2 ? '請先新增其他關卡。' : '每個劇本限一關，開啟後會取代原最終關。'}</p>
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -317,7 +394,7 @@ export function BlueprintEditorPage() {
                     />
                   </div>
                   <div className="flex flex-col gap-1">
-                    <label className="text-xs text-[var(--ink-muted)]">首殺加分</label>
+                    <label className="text-xs text-[var(--ink-muted)]">首隊過關加分</label>
                     <input
                       type="number"
                       min={0}
@@ -327,16 +404,11 @@ export function BlueprintEditorPage() {
                     />
                   </div>
                 </div>
-                <SwitchControl
-                  checked={activeStage.isFinalStage}
-                  onChange={(checked) => updateStage({ isFinalStage: checked })}
-                  label="設為最終壓軸關（需集滿其他所有一般關卡徽章才解鎖）"
-                />
               </div>
 
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-sm font-semibold">前往目的地謎語</label>
+                  <label htmlFor="route-riddle" className="text-sm font-semibold">前往目的地謎語</label>
                   <button type="button" className="btn-outline text-xs min-h-[34px] px-2.5" onClick={() => triggerFieldAssist('routeRiddle')}>
                     <Sparkles size={14} className="text-[var(--primary)]" />
                     AI 輔助
@@ -346,6 +418,8 @@ export function BlueprintEditorPage() {
                   rows={3}
                   className="field-input"
                   value={activeStage.routeRiddle}
+                  id="route-riddle"
+                  placeholder="用線索引導玩家前往下一個地點"
                   onChange={(e) => updateStage({ routeRiddle: e.target.value })}
                 />
               </div>
@@ -355,34 +429,42 @@ export function BlueprintEditorPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {(
                     [
-                      { id: 'QR_CODE', label: '掃描現場 QR' },
-                      { id: 'LOCATION_CODE', label: '輸入地點暗號' },
-                      { id: 'SELF_CONFIRM', label: '點擊已到達' },
-                    ] as { id: ArrivalMode; label: string }[]
+                      { id: 'QR_CODE', label: '掃描現場 QR', note: '掃描快速，需列印張貼並開啟相機。' },
+                      { id: 'LOCATION_CODE', label: '輸入地點暗號', note: '不需相機，但暗號可能被轉傳。' },
+                      { id: 'SELF_CONFIRM', label: '點擊已到達', note: '誠實制，不需佈置，也不驗證位置。' },
+                    ] satisfies { id: ArrivalMode; label: string; note: string }[]
                   ).map((mode) => (
                     <button
                       key={mode.id}
                       type="button"
-                      onClick={() => updateStage({ arrivalMode: mode.id })}
-                      className={`min-h-[42px] px-3 text-sm rounded-[var(--radius-sm)] border cursor-pointer ${
+                      aria-pressed={activeStage.arrivalMode === mode.id}
+                      onClick={() => updateStage({ arrivalMode: mode.id,
+                        arrivalCode: mode.id === 'LOCATION_CODE' && (!activeStage.arrivalCode.trim() || activeStage.arrivalCode.trim().toUpperCase() === 'CODE')
+                          ? generateCode() : activeStage.arrivalCode })}
+                      className={`p-3 text-left text-sm rounded-[var(--radius-sm)] border cursor-pointer ${
                         activeStage.arrivalMode === mode.id
                           ? 'bg-[var(--primary)] text-[var(--primary-ink)] border-[var(--primary)] font-bold'
                           : 'bg-[var(--surface)] border-[var(--border-strong)]'
                       }`}
                     >
-                      {mode.label}
+                      <strong className="block mb-1">{mode.label}</strong>{mode.note}
                     </button>
                   ))}
                 </div>
+                {activeStage.arrivalMode === 'QR_CODE' && <p className="text-sm">儲存後到列印包，將本關 QR 張貼在目的地，並先用手機試掃。
+                  <Link className="print-link" to={`/host/print/${bp.id}`}>查看 A4 列印指引與 QR</Link>
+                </p>}
                 {activeStage.arrivalMode === 'LOCATION_CODE' && (
-                  <div className="flex gap-2 items-center mt-1">
+                  <div className="flex flex-wrap gap-2 items-center mt-1">
                     <input
                       type="text"
                       className="field-input font-mono-code"
                       placeholder="輸入現場實體暗號，例如 LEAF"
                       value={activeStage.arrivalCode}
+                      aria-label="地點暗號"
                       onChange={(e) => updateStage({ arrivalCode: e.target.value })}
                     />
+                    <button type="button" className="btn-outline text-sm" onClick={() => updateStage({ arrivalCode: generateCode() })}>隨機產生暗號</button>
                     <button type="button" className="btn-outline text-xs shrink-0" onClick={() => triggerFieldAssist('locationCode')}>
                       AI 建議
                     </button>
@@ -392,7 +474,7 @@ export function BlueprintEditorPage() {
 
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-sm font-semibold">解謎題目內容</label>
+                  <label htmlFor="question-content" className="text-sm font-semibold">解謎題目內容</label>
                   <button type="button" className="btn-outline text-xs min-h-[34px] px-2.5" onClick={() => triggerFieldAssist('questionContent')}>
                     <Sparkles size={14} className="text-[var(--primary)]" />
                     AI 輔助
@@ -402,6 +484,8 @@ export function BlueprintEditorPage() {
                   rows={4}
                   className="field-input"
                   value={activeStage.questionContent}
+                  id="question-content"
+                  placeholder="玩家抵達後要解開的題目"
                   onChange={(e) => updateStage({ questionContent: e.target.value })}
                 />
                 <div className="surface-muted p-3 rounded-[var(--radius-sm)] border border-[var(--border)] flex flex-col gap-2.5">
@@ -428,7 +512,7 @@ export function BlueprintEditorPage() {
                             ? 'pdf'
                             : 'image';
                           const attachment = { id: generateId('att'), type, title: file.name, url };
-                          setBp(current => current && ({
+                          setBp(current => ({
                             ...current, stages: current.stages.map(stage => stage.id === activeStage.id
                               ? { ...stage, mediaAttachments: [...stage.mediaAttachments, attachment] } : stage),
                           }));
@@ -602,11 +686,7 @@ export function BlueprintEditorPage() {
                         type="button"
                         aria-label={`移除答案 ${ans}`}
                         className="cursor-pointer font-bold"
-                        onClick={() =>
-                          updateStage({
-                            acceptedAnswers: activeStage.acceptedAnswers.filter((_, i) => i !== idx),
-                          })
-                        }
+                        onClick={() => setRemoval({ kind: 'answer', stageId: activeStage.id, answer: ans, index: idx })}
                       >
                         移除
                       </button>
@@ -619,10 +699,11 @@ export function BlueprintEditorPage() {
                     type="text"
                     className="field-input"
                     placeholder="輸入可接受答案後按新增"
+                    aria-label="新增可接受答案"
                     value={newAnswerText}
                     onChange={(e) => setNewAnswerText(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && newAnswerText.trim()) {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing && newAnswerText.trim()) {
                         e.preventDefault();
                         updateStage({ acceptedAnswers: [...activeStage.acceptedAnswers, newAnswerText.trim()] });
                         setNewAnswerText('');
@@ -648,14 +729,16 @@ export function BlueprintEditorPage() {
                       <label className="inline-flex items-center gap-1.5 cursor-pointer">
                         <input
                           type="radio"
+                          name="answer-input-mode"
                           checked={activeStage.answerInputMode === 'BOXED'}
                           onChange={() => updateStage({ answerInputMode: 'BOXED' })}
                         />
-                        字數方格提示（目前 {slotInfo.slotCount} 格）
+                        字數方格提示（{slotInfo.slotCount ? '目前 ' : '尚無答案，'}{slotInfo.slotCount} 格）
                       </label>
                       <label className="inline-flex items-center gap-1.5 cursor-pointer">
                         <input
                           type="radio"
+                          name="answer-input-mode"
                           checked={activeStage.answerInputMode === 'TEXT'}
                           onChange={() => updateStage({ answerInputMode: 'TEXT' })}
                         />
@@ -664,7 +747,7 @@ export function BlueprintEditorPage() {
                     </div>
                     {activeStage.answerInputMode === 'BOXED' && (
                       <div className="flex items-center gap-2">
-                        <span className="text-xs text-[var(--ink-muted)]">手動覆寫格數（留空則依第一組答案字數）：</span>
+                        <span className="text-sm text-[var(--ink-muted)]">玩家看到的輸入格數，留空依第一個答案字數（不計空白）：</span>
                         <input
                           type="number"
                           min={1}
@@ -687,6 +770,7 @@ export function BlueprintEditorPage() {
                   </div>
                 )}
 
+                <p className="text-sm">{activeStage.questionType === 'MULTI_CHOICE' ? '多選須選齊所有正解，順序不限。' : '符合任一可接受答案即過關。'}先去除頭尾空白，再按勾選規則比對；忽略空白包含字間空格，忽略標點也會略過符號。</p>
                 <div className="flex flex-wrap gap-4 text-sm">
                   {(
                     [
@@ -720,62 +804,7 @@ export function BlueprintEditorPage() {
                     AI 切分三段提示
                   </button>
                 </div>
-                {activeStage.puzzleHints.map((h, idx) => (
-                  <div key={h.id} className="surface-muted p-3 rounded-[var(--radius-sm)] flex flex-col gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        className="field-input flex-1 min-h-[36px] text-sm"
-                        value={h.title}
-                        onChange={(e) =>
-                          updateStage({
-                            puzzleHints: activeStage.puzzleHints.map((item, i) =>
-                              i === idx ? { ...item, title: e.target.value } : item
-                            ),
-                          })
-                        }
-                      />
-                      <span className="text-xs text-[var(--ink-muted)]">等待(秒)</span>
-                      <input
-                        type="number"
-                        className="field-input w-20 min-h-[36px] text-sm"
-                        value={h.unlockDelaySec}
-                        onChange={(e) =>
-                          updateStage({
-                            puzzleHints: activeStage.puzzleHints.map((item, i) =>
-                              i === idx ? { ...item, unlockDelaySec: Number(e.target.value) || 0 } : item
-                            ),
-                          })
-                        }
-                      />
-                      <span className="text-xs text-[var(--ink-muted)]">扣分</span>
-                      <input
-                        type="number"
-                        className="field-input w-20 min-h-[36px] text-sm"
-                        value={h.penaltyPoints}
-                        onChange={(e) =>
-                          updateStage({
-                            puzzleHints: activeStage.puzzleHints.map((item, i) =>
-                              i === idx ? { ...item, penaltyPoints: Number(e.target.value) || 0 } : item
-                            ),
-                          })
-                        }
-                      />
-                    </div>
-                    <textarea
-                      rows={2}
-                      className="field-input text-sm"
-                      value={h.content}
-                      onChange={(e) =>
-                        updateStage({
-                          puzzleHints: activeStage.puzzleHints.map((item, i) =>
-                            i === idx ? { ...item, content: e.target.value } : item
-                          ),
-                        })
-                      }
-                    />
-                  </div>
-                ))}
+                <HintEditor key={activeStage.id} hints={activeStage.puzzleHints} onChange={puzzleHints => updateStage({ puzzleHints })} />
               </div>
 
               <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-4">
@@ -789,7 +818,7 @@ export function BlueprintEditorPage() {
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-sm font-semibold">通關劇情碎片（串聯背景故事）</label>
+                  <label className="text-sm font-semibold">劇情碎片（過關後讀到的一小段故事）</label>
                   <textarea
                     rows={2}
                     className="field-input text-sm"
@@ -798,6 +827,9 @@ export function BlueprintEditorPage() {
                   />
                 </div>
               </div>
+              <button type="button" className="btn-primary stage-save" disabled={saving || !dirty} onClick={save}>
+                <Save size={16}/>{saving ? '儲存中' : '儲存劇本'}
+              </button>
             </>
           )}
         </main>
@@ -814,22 +846,27 @@ export function BlueprintEditorPage() {
             onTabChange={setAiTab}
             assistResult={assistResult}
             assistLoading={assistLoading}
+            assistError={assistError}
+            onRetry={() => assistField && triggerFieldAssist(assistField)}
+            qaError={qaError}
             onApplyText={(text) => {
               if (assistField === 'routeRiddle') updateStage({ routeRiddle: text });
               else if (assistField === 'questionContent') updateStage({ questionContent: text });
               else if (assistField === 'locationCode') updateStage({ arrivalCode: text });
             }}
-            onApplyHints={(hints) =>
-              updateStage({
-                puzzleHints: hints.map((h, i) => ({ id: generateId('h'), orderIndex: i, ...h })),
-              })
-            }
+            onApplyHints={hints => {
+              const existing = activeStage.puzzleHints;
+              updateStage({ puzzleHints: [...existing, ...hints.map((hint, index) => ({
+                id: generateId('h'), orderIndex: existing.length + index, ...hint,
+              }))] });
+              setAssistResult(null);
+            }}
             onApplyAnswers={(answers) =>
               updateStage({
                 acceptedAnswers: Array.from(new Set([...activeStage.acceptedAnswers, ...answers])),
               })
             }
-            onUpdateProps={update => setBp(current => current && current.id === bp.id
+            onUpdateProps={update => setBp(current => current.stages.some(stage => stage.id === activeStage.id)
               ? { ...current, props: update(current.props) } : current)}
             qaReport={qaReport}
             qaLoading={qaLoading}

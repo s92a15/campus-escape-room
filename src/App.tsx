@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { createHashRouter, createRoutesFromElements, Navigate, Route, RouterProvider } from 'react-router-dom';
 import { JoinPage } from './features/player/JoinPage';
 
 const PlayPage = lazy(() => import('./features/player/PlayPage').then(module => ({ default: module.PlayPage })));
@@ -10,11 +10,8 @@ const PrintableKitPage = lazy(() => import('./features/printable-kit/PrintableKi
 const HostConsolePage = lazy(() => import('./features/host-console/HostConsolePage').then(module => ({ default: module.HostConsolePage })));
 const ProjectorPage = lazy(() => import('./features/projector/ProjectorPage').then(module => ({ default: module.ProjectorPage })));
 
-export function App() {
-  return (
-    <HashRouter>
-      <Suspense fallback={<div role="status" className="min-h-dvh grid place-items-center">載入中…</div>}>
-        <Routes>
+const routes = createRoutesFromElements(
+      <>
         <Route path="/" element={<JoinPage />} />
         <Route path="/play" element={<PlayPage />} />
         <Route path="/host" element={<HostLoginPage />} />
@@ -24,8 +21,14 @@ export function App() {
         <Route path="/host/room/:roomId" element={<HostConsolePage />} />
         <Route path="/projector/:roomCode" element={<ProjectorPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </Suspense>
-    </HashRouter>
+      </>
+);
+
+export function createApp() {
+  const router = createHashRouter(routes);
+  return (
+    <Suspense fallback={<div role="status" className="min-h-dvh grid place-items-center">載入中…</div>}>
+      <RouterProvider router={router} />
+    </Suspense>
   );
 }

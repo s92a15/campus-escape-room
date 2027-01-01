@@ -20,6 +20,9 @@ interface AiCopilotPanelProps {
   onTabChange: (tab: 'assist' | 'props' | 'qa') => void;
   assistResult: AiFieldAssistResult | null;
   assistLoading: boolean;
+  assistError: string;
+  onRetry: () => void;
+  qaError: string;
   onApplyText: (text: string) => void;
   onApplyHints: (hints: NonNullable<AiFieldAssistResult['hintsDraft']>) => void;
   onApplyAnswers: (answers: string[]) => void;
@@ -36,6 +39,9 @@ export function AiCopilotPanel({
   onTabChange,
   assistResult,
   assistLoading,
+  assistError,
+  onRetry,
+  qaError,
   onApplyText,
   onApplyHints,
   onApplyAnswers,
@@ -86,7 +92,7 @@ export function AiCopilotPanel({
         {[
           { id: 'assist' as const, label: '欄位助手', icon: Sparkles },
           { id: 'props' as const, label: '道具工坊', icon: Wand2 },
-          { id: 'qa' as const, label: '品質審查', icon: ShieldCheck },
+          { id: 'qa' as const, label: '完整度檢查', icon: ShieldCheck },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -116,6 +122,11 @@ export function AiCopilotPanel({
               選擇關卡欄位旁的「AI 輔助」，就能在這裡預覽符合劇本風格的草稿。選擇套用後才會更新原文。
             </p>
             {assistLoading && <p className="text-sm font-medium text-[var(--primary)]">AI 生成草稿中...</p>}
+            {assistError && <div role="alert" className="grid gap-2 text-sm">
+              <strong>未能產生建議：{assistError}</strong>
+              <p>編輯內容沒有變動。可繼續手動編輯，或用目前內容重試，不必重新整理。</p>
+              <button className="btn-outline" onClick={onRetry}>重試 AI 輔助</button>
+            </div>}
             {assistResult && (
               <div className="flex flex-col gap-3">
                 <span className="text-xs text-[var(--ink-muted)]">{assistResult.providerLabel}</span>
@@ -146,7 +157,7 @@ export function AiCopilotPanel({
                     className="btn-primary text-sm"
                     onClick={() => onApplyHints(assistResult.hintsDraft!)}
                   >
-                    套用三段漸進提示
+                    加入提示，保留手寫內容
                   </button>
                 )}
                 <button
@@ -317,8 +328,10 @@ export function AiCopilotPanel({
           <div className="flex flex-col gap-3">
             <button type="button" className="btn-primary text-sm" disabled={qaLoading} onClick={onRunQa}>
               <ShieldCheck size={16} />
-              {qaLoading ? '模擬試玩審查中...' : '執行 AI 全劇本品質審查'}
+              {qaLoading ? '正在檢查…' : '執行全劇本完整度檢查'}
             </button>
+            {qaError && <p role="alert">{qaError}</p>}
+            <p className="text-sm">依必填欄位、答案、提示與道具檢查，不評分。每關估 9 分鐘，全程至少估 15 分鐘；未計入實際步行與排隊時間。</p>
             {qaReport && (
               <>
                 <div className="surface-muted p-3 text-sm border border-[var(--border)]">

@@ -91,23 +91,18 @@ serve(async (req) => {
     const body = await req.json();
     const { action, field, systemPrompt, userPrompt, useReviewModel } = body;
 
-    const admin = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    );
-
-    const { data: profile, error: profileError } = await admin
+    const { data: profile, error: profileError } = await supabase
       .from('host_profiles')
       .select('is_approved, daily_ai_quota')
       .eq('id', userData.user.id)
-      .single();
-    if (profileError) throw new Error('無法確認主持人權限。');
+      .maybeSingle();
+    if (profileError) return failure(500, 'PROFILE_UNAVAILABLE', '暫時無法讀取主持人資料，請稍後重試。');
 
     if (!profile?.is_approved) {
       return failure(403, 'NOT_APPROVED', '主持人帳號尚未核准。');
     }
 
-    const { data: settings, error: settingsError } = await admin
+    const { data: settings, error: settingsError } = await supabase
       .from('host_ai_settings')
       .select('*')
       .eq('host_id', userData.user.id)
@@ -128,7 +123,7 @@ serve(async (req) => {
     } else {
       const startOfDay = new Date();
       startOfDay.setUTCHours(0, 0, 0, 0);
-      const { count, error: quotaError } = await admin
+      const { count, error: quotaError } = await supabase
         .from('ai_usage_logs')
         .select('id', { count: 'exact', head: true })
         .eq('host_id', userData.user.id)
@@ -152,6 +147,10 @@ serve(async (req) => {
       return failure(503, 'NO_API_KEY', '尚未設定平台或個人 AI API Key，請使用複製提示詞模式。');
     }
 
+    const admin = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+    );
     const adapter = provider === 'openai_compatible' ? openAiCompatibleAdapter : geminiAdapter;
     const content = await adapter.generate({ systemPrompt, userPrompt, model, apiKey, apiBaseUrl });
     const rawText = typeof content === 'string' ? content : '';

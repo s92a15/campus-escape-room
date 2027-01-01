@@ -41,6 +41,50 @@ async function fixture(params: Partial<CreateRoomParams> = {}, orderMode: GameBl
 }
 
 describe('game rules', () => {
+  it('keeps preset teams available for joining but ranks only those with active members', async () => {
+    const { room, join, host } = await fixture({ playMode: 'TEAM' });
+    const { teams, leaderboard } = await host();
+    expect(teams).toHaveLength(2);
+    expect(leaderboard).toEqual([]);
+    const session = await join('玩家', teams[1].id);
+    expect((await host()).leaderboard.map(entry => entry.name)).toEqual(['B']);
+    expect((await game.getProjectorState(room.roomCode))?.leaderboard.map(entry => entry.name)).toEqual(['B']);
+    expect((await game.getPlayerState(room.id, session.sessionToken))?.joinedNames).toEqual(['玩家']);
+    await game.kickPlayer(room.id, session.playerId);
+    expect((await host()).leaderboard).toEqual([]);
+    expect((await game.peekRoomInfo(room.roomCode))?.teams).toHaveLength(2);
+  });
+
+  it('restores hints, score and first-clear eligibility when undoing a host clear exactly once', async () => {
+    const { room, join, host, stages, play, arrive, answer } = await fixture();
+    const session = await join('玩家');
+    await play();
+    await arrive(session.sessionToken);
+    await game.unlockHint(room.id, session.sessionToken, stages[0].id, 'hint', 'puzzle');
+    await game.adjustParticipantScore(room.id, session.playerId, 20);
+    const before = await host();
+    const id = await game.overrideForceClear(room.id, session.playerId, stages[0].id);
+    if (!id) throw new Error('missing rescue');
+    expect((await host()).leaderboard[0]).toMatchObject({ totalScore: 157, completionBonusEarned: 50 });
+    await game.undoOverride(room.id, id);
+    expect((await host()).progress).toEqual(before.progress);
+    expect((await host()).leaderboard[0]).toMatchObject({ totalScore: 20, isCompleted: false });
+    await expect(game.undoOverride(room.id, id)).rejects.toThrow();
+    expect(await answer(session.sessionToken)).toMatchObject({ isFirstBlood: true, earnedScore: 107 });
+  });
+
+  it('does not undo a forced arrival over a newer answer', async () => {
+    const { room, join, host, stages, play, answer } = await fixture();
+    const session = await join('玩家');
+    await play();
+    await expect(game.requestArrivalHelp(session, stages[0].id)).rejects.toThrow();
+    const id = await game.overrideForceArrive(room.id, session.playerId, stages[0].id);
+    if (!id) throw new Error('missing rescue');
+    await answer(session.sessionToken);
+    await expect(game.undoOverride(room.id, id)).rejects.toThrow('已有新進度');
+    expect((await host()).leaderboard[0]).toMatchObject({ totalScore: 170, isCompleted: true });
+  });
+
   it('rejects answers, arrival and hints after the host ends a live challenge', async () => {
     const { room, join, play, arrive, answer, stages, host } = await fixture();
     const { sessionToken } = await join('A');

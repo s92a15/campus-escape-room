@@ -14,6 +14,7 @@ declare
   v_board jsonb;
   v_receipt uuid;
   v_request uuid;
+  v_rescue uuid;
   v_event jsonb;
   v_frozen bigint;
   v_blueprint jsonb := '{
@@ -106,7 +107,7 @@ begin
     then raise exception 'completion changed after pause'; end if;
 
   v_blueprint := jsonb_set(v_blueprint, '{stages}', (v_blueprint->'stages') || '[
-    {"id":"second","orderIndex":1,"arrivalMode":"SELF_CONFIRM"},
+    {"id":"second","orderIndex":1,"arrivalMode":"QR_CODE","locationNote":"Library"},
     {"id":"final","orderIndex":2,"isFinalStage":true,"arrivalMode":"SELF_CONFIRM"}]'::jsonb);
   insert into public.room_sessions (id, room_code, host_id, play_mode, team_rule, allow_split_team, blueprint_snapshot)
     values (v_team_room, v_team_room, v_host, 'TEAM', 'PLAYER_CREATE', false, v_blueprint),
@@ -134,7 +135,21 @@ begin
   if (select wrong_attempts from public.stage_progress where room_id = v_team_room and stage_id = 'gate') is distinct from 2
     then raise exception 'lost team attempts'; end if;
   perform public.rpc_host_override_progress(v_team_room, v_team, 'gate', 'clear');
-  perform public.rpc_host_override_progress(v_team_room, v_team, 'second', 'clear');
+  perform public.rpc_select_stage(v_team_room, v_token, 'second');
+  perform public.rpc_request_arrival_help(v_team_room, v_token, 'second');
+  v_state := public.rpc_get_player_state(v_team_room, v_token);
+  if v_state#>>'{stages,1,helpRequested}' is distinct from 'true' or v_state#>>'{stages,1,locationNote}' is distinct from 'Library'
+    or jsonb_array_length(v_state->'joinedNames') is distinct from 2 then raise exception 'missing arrival help or roster'; end if;
+  v_rescue := public.rpc_host_rescue(v_team_room, v_team, 'second', 'arrive');
+  if public.rpc_get_player_state(v_team_room, v_token)#>>'{stages,1,status}' is distinct from 'SOLVING'
+    then raise exception 'arrival rescue failed'; end if;
+  perform public.rpc_host_undo_rescue(v_team_room, v_rescue);
+  v_rescue := public.rpc_host_rescue(v_team_room, v_team, 'second', 'clear');
+  perform public.rpc_host_undo_rescue(v_team_room, v_rescue);
+  v_state := public.rpc_get_player_state(v_team_room, v_token);
+  if v_state#>>'{stages,1,helpRequested}' is distinct from 'true' or v_state#>>'{stages,1,firstClearAvailable}' is distinct from 'true'
+    or v_state#>>'{stages,1,status}' is distinct from 'NAVIGATING' then raise exception 'rescue rollback failed'; end if;
+  perform public.rpc_host_rescue(v_team_room, v_team, 'second', 'clear');
   perform public.rpc_host_adjust_score(v_team_room, v_team, -10);
   v_state := public.rpc_get_player_state(v_team_room, v_token);
   if v_state#>>'{stages,2,status}' is distinct from 'AVAILABLE' or v_state->>'totalScore' is distinct from '190'

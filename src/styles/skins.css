@@ -11,7 +11,8 @@
 .skin-proof figcaption span { display: grid; min-width: 0; gap: 3px; }
 .skin-proof small { color: var(--ink-muted); }
 .skin-proof strong { font: 800 18px/1.4 var(--font-display); }
-.skin-proof .btn-primary { pointer-events: none; cursor: default; }
+.skin-proof { pointer-events: none; user-select: none; }
+.preview-label { grid-row: 1; border-bottom: 1px dashed var(--border-strong); padding-bottom: 6px; font-size: .875rem; font-weight: 800; color: var(--secondary); }
 .projection-art { width: clamp(160px, 17vw, 310px); max-height: 15dvh; object-fit: contain; }
 .projection header > div:not(.clock-plaque) { flex: 1 1 330px; }
 .projection .qr-sign canvas { max-width: 100%; height: auto !important; }
@@ -27,11 +28,11 @@
 .clue-image { display: grid; justify-items: center; gap: 6px; color: var(--primary); }
 .clue-image > span { display: inline-flex; align-items: center; gap: 5px; font-size: 14px; }
 .clue-image img { max-height: 240px; object-fit: contain; }
-.player-hud .hud-row > button { flex-direction: column; gap: 2px; padding: 0; height: 44px; font-size: 11px; line-height: 1.1; }
+.player-hud .hud-row > button { flex-direction: column; gap: 2px; padding: 0; min-height: 44px; font-size: 14px; line-height: 1.2; }
 .player-hud .hud-row > button[aria-pressed='true'] { color: var(--primary); }
 .join-form, .join-sheet { min-width: 0; }
 .join-sheet { grid-template-columns: minmax(0,1fr); }
-.join-form > :is(.scan-button, .enter-button) { width: 100%; }
+.join-form > .scan-button { width: 100%; }
 .returning-players > div > button { width: 100%; }
 
 @media screen {
