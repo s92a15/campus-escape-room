@@ -6,7 +6,7 @@ import './styles/skins.css';
 import { App } from './App';
 
 if (import.meta.env.PROD && navigator.serviceWorker) {
-  void navigator.serviceWorker.register('./offline.js').catch(() => undefined);
+  void navigator.serviceWorker.register('./offline.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => undefined);
 }
 
 createRoot(document.getElementById('root')!).render(

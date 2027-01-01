@@ -4,6 +4,7 @@ const clues = prefix + 'clues';
 const paths = new Set(files.map(file => new URL(file, self.registration.scope).href));
 
 self.addEventListener('install', event => {
+  self.skipWaiting();
   event.waitUntil(caches.open(shell).then(cache => cache.addAll([...paths].map(url => new Request(url, { cache: 'reload' })))));
 });
 
