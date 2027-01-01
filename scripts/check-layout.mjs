@@ -43,13 +43,31 @@ try {
         const scope = document.querySelector('dialog[open]') ?? document;
         if (document.documentElement.scrollWidth > innerWidth) errors.push('horizontal page scroll');
         if (document.querySelector('.workshop,.command-desk,.player-shell,.projection') && document.documentElement.scrollHeight > innerHeight + 1) errors.push('vertical page scroll');
+        const actions = scope.querySelector('.publish-actions,.settings-actions');
+        if (actions && actions.getBoundingClientRect().top < actions.previousElementSibling.getBoundingClientRect().bottom) errors.push('dialog actions cover settings');
+        const clock = scope.querySelector('.desk-clock');
+        if (clock && innerWidth < 740) {
+          const bar = clock.getBoundingClientRect();
+          const content = scope.querySelector('.command-desk > main').getBoundingClientRect();
+          if (Math.abs(content.bottom - bar.top) > 1 || Math.abs(bar.bottom - innerHeight) > 1) errors.push('clock detached from workspace');
+        }
         const comparison = scope.querySelector('.draft-compare');
         if (comparison) {
+          for (const style of [getComputedStyle(scope), getComputedStyle(scope, '::backdrop'), getComputedStyle(comparison.querySelector('thead th'))]) {
+            if (style.opacity !== '1' || !style.backgroundColor.startsWith('rgb(')) errors.push('translucent comparison');
+          }
           const [local, latest] = [...comparison.querySelectorAll('thead th')].map(cell => cell.getBoundingClientRect());
           if (local.top !== latest.top || local.right > latest.left + 1 || comparison.scrollWidth > comparison.clientWidth + 1) {
             errors.push('versions not side by side');
           }
         }
+        const rescue = scope.querySelector('.rescue');
+        if (rescue && innerWidth >= 1024) {
+          if (rescue.getBoundingClientRect().top > scope.querySelector('.desk-stats').getBoundingClientRect().top + 1) errors.push('rescue below stats');
+          if (parseFloat(getComputedStyle(scope.querySelector('.desk-code')).fontSize) < 28) errors.push('small room code');
+        }
+        const qr = scope.querySelector('dialog[open] .desk-qr canvas,.qr-sign canvas');
+        if (qr && innerWidth >= 1024 && Math.min(qr.clientWidth, qr.clientHeight) <= 240) errors.push('small QR');
         for (const selector of targets) {
           const target = scope.querySelector(selector);
           if (!target) { errors.push(`missing ${selector}`); continue; }
@@ -73,7 +91,6 @@ try {
   };
 
   await page.goto('https://game.test/#/host');
-  await page.addStyleTag({ content: '.entry-hint,.host-login form > strong,.empty-note,.journal > p,.desk-requests p,.app-dialog p:not([role]),.kit-bar + main > p {visibility:hidden}' });
   await check('login', ['#host-email', '#host-password', '.host-login [type=submit]', '.auth-modes button:last-child']);
   await click('申請主持人帳號');
   await check('apply', ['#host-name', '#host-password', '.host-login [type=submit]']);
@@ -89,6 +106,8 @@ try {
   await click('發布並建立房間');
   await check('publish', ['.publish-actions .btn-primary', '#team-rule', '#team-list', '#time-limit-min']);
   await click('取消');
+  await activate(page.locator('.journal-menu summary').first());
+  await check('library actions', ['.journal-menu[open] summary', '.journal-menu [aria-label="刪除劇本"]']);
   await click('編輯');
   const tools = ['[aria-label="儲存劇本"]', '.editor-tabs button:last-child', '.skin-proof', '.preview-content', '.stage-index button'];
   for (const [tab, field] of [['劇本', '.editor-fields input'], ['關卡', '#stage-title'], ['抵達', '#route-riddle'], ['題目', '#question-content'], ['答案', '[aria-label="題型"]'], ['提示', '[aria-label="提示 1 內容"]'], ['過關', '.editor-fields textarea'], ['AI 助手', '.copilot-tabs button']]) {
@@ -132,9 +151,18 @@ try {
   assert.equal(await page.inputValue('#question-content'), '找出校園的鐘聲。');
   await click('返回');
   await click('不儲存');
+  await activate(page.locator('.journal-menu summary').first());
   await click('編輯');
   await click('A4 列印包');
   await check('print', ['.kit-bar .btn-primary', '.kit-bar .btn-outline']);
+  await page.emulateMedia({ media: 'print' });
+  assert.ok(await page.locator('.checklist-items').evaluate(list => {
+    const pageHeight = list.closest('.print-sheet').getBoundingClientRect().height;
+    const last = list.lastElementChild.getBoundingClientRect();
+    return parseFloat(getComputedStyle(list).fontSize) >= 20 && last.top - list.getBoundingClientRect().top > pageHeight / 2;
+  }));
+  await page.pdf({ preferCSSPageSize: true, path: process.env.PRINT_PDF });
+  await page.emulateMedia({ media: 'screen' });
   await click('返回編輯器');
   await click('返回');
   await activate(page.locator('.library-modes button:last-child'));
@@ -161,7 +189,7 @@ try {
   await check('end-confirm', ['.btn-outline', '.btn-primary']);
   await click('取消');
   await click('加入 QR／接續');
-  await check('qr', ['canvas', '[aria-label="關閉視窗"]']);
+  await check('qr', ['.desk-qr canvas', '.desk-qr strong', '[aria-label="關閉視窗"]']);
   await click('關閉視窗');
   await click('發送廣播');
   await check('broadcast', ['textarea', '.btn-primary']);

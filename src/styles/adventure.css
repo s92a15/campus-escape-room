@@ -115,10 +115,14 @@
 .sample-script details { border-top: 1px dashed var(--border-strong); margin-top: 14px; }
 .sample-script summary { color: var(--secondary); font-size: 17px; }
 .sample-script ol { list-style: decimal inside; margin-top: 6px; }
-.join-form .scan-button, .join-form .enter-button { min-height: 53px; font-size: 17px; border-width: 2px; letter-spacing: .04em; gap: 10px; box-shadow: inset 0 0 0 3px #251a0c26, inset 0 0 0 4px #ffe7a680,0 3px 0 var(--ink-line),0 6px 8px #672a1226; text-shadow: 0 1px 2px #32190866; }
-.join-form .enter-button { width: 100%; font-size: 19px; letter-spacing: .1em; }
+.join-form .scan-button, .join-form .enter-button { min-height: 53px; gap: 10px; }
+.join-form .scan-button { font-size: 17px; letter-spacing: .04em; color: var(--secondary); border-color: var(--secondary); }
+.join-form .enter-button {
+  width: 100%; font-size: 19px; letter-spacing: .1em; border-width: 2px;
+  box-shadow: inset 0 0 0 3px #251a0c26, inset 0 0 0 4px #ffe7a680,0 3px 0 var(--ink-line),0 6px 8px #672a1226;
+  text-shadow: 0 1px 2px #32190866;
+}
 @media (min-width: 861px) {
-  .join-submit { position: sticky; z-index: 1; padding-block: 6px; background: var(--paper),var(--surface); }
   .expedition-join[data-room='true'] .join-world { padding-block: 12px; }
   .expedition-join[data-room='true'] .join-form { gap: 8px; }
 }
@@ -150,14 +154,6 @@ details.returning-players { display: block; padding: 4px 10px; }
 }
 @media(max-width: 860px) {
   .expedition-join { padding: 17px 17px max(20px, env(safe-area-inset-bottom)); }
-  .expedition-join:has(.join-submit) { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
-  html:has(.join-submit) { scroll-padding-bottom: calc(90px + env(safe-area-inset-bottom)); }
-  .join-submit {
-    position: fixed; z-index: 30; inset-inline: 0; display: grid; justify-items: center;
-    padding: 9px 16px calc(13px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border-strong);
-    background: var(--paper),var(--surface); box-shadow: 0 -4px 12px var(--cast);
-  }
-  .join-submit .enter-button { max-width: 475px; }
   .expedition-join::before { inset: 7px; }
   .join-world { max-width: 475px; grid-template-columns: minmax(0,1fr); gap: 0; padding: 0; }
   .join-tools { max-width: 475px; gap: 6px; flex-wrap: wrap; }

@@ -64,6 +64,10 @@ export function AiCopilotPanel({
 
   const stageProps = blueprint.props.filter((p) => p.stageId === stage.id);
   const hints = assistResult?.hintsDraft;
+  const warnings = qaReport?.issues.filter(issue => issue.severity === 'warning') ?? [];
+  const counts = (required: number, suggested: number) => [
+    required && `必改 ${required} 項`, suggested && `建議 ${suggested} 項`,
+  ].filter(Boolean).join(' · ') || '完成';
 
   const handlePlanProps = async () => {
     const suggested = await backend.planStageProps(blueprint, stage);
@@ -115,8 +119,10 @@ export function AiCopilotPanel({
                   : 'border-transparent text-[var(--ink-muted)] hover:bg-[var(--surface-muted)]'
               }`}
             >
-              <Icon size={15} />
               <span>{tab.label}</span>
+              {tab.id === 'qa' && preflight.length > 0
+                ? <span className="qa-count" aria-label={`必改 ${preflight.length} 項`}>{preflight.length}</span>
+                : <Icon size={15} />}
             </button>
           );
         })}
@@ -126,6 +132,7 @@ export function AiCopilotPanel({
         {activeTab === 'assist' && (
           <div className="flex flex-col gap-3">
             {!assistLoading && !assistError && !assistResult && <div className="grid grid-cols-2 gap-2">
+              <p className="col-span-2">選擇欄位產生草稿，確認後再套用。</p>
               <button type="button" className="btn-outline" onClick={() => onAssist('routeRiddle')}>產生地點謎語</button>
               <button type="button" className="btn-outline" onClick={() => onAssist('questionContent')}>產生題目</button>
               <button type="button" className="btn-outline" onClick={() => onAssist('puzzleHints')}>產生提示</button>
@@ -335,15 +342,14 @@ export function AiCopilotPanel({
               <ShieldCheck size={16} />
               {qaLoading ? '正在檢查…' : '執行全劇本完整度檢查'}
             </button>
-            <strong>{preflight.length ? `發布前待完成 ${preflight.length} 項` : '發布欄位已填妥'}</strong>
+            <strong role="status">全劇本 · {counts(preflight.length, warnings.length)}</strong>
             <div className="qa-list">
               {[null, ...blueprint.stages].map(item => {
                 const missing = preflight.filter(issue => issue.stage?.id === item?.id);
-                const suggestions = qaReport?.issues.filter(issue => issue.stageId === (item?.id ?? null) && issue.severity !== 'pass') ?? [];
-                const count = missing.length + suggestions.length;
-                const Status = missing.length ? CircleAlert : count ? TriangleAlert : CircleCheck;
+                const suggestions = warnings.filter(issue => issue.stageId === (item?.id ?? null));
+                const Status = missing.length ? CircleAlert : suggestions.length ? TriangleAlert : CircleCheck;
                 return <div className="qa-row" key={item?.id ?? 'script'}>
-                  <strong><Status size={17} aria-hidden="true" />{item ? `第 ${item.orderIndex + 1} 關` : '劇本'} · {count ? `${count} 項` : '完成'}</strong>
+                  <strong><Status size={17} aria-hidden="true" />{item ? `第 ${item.orderIndex + 1} 關` : '劇本設定'} · {counts(missing.length, suggestions.length)}</strong>
                   <div className="flex flex-wrap gap-x-1">
                     {missing.map(issue => <button type="button" key={issue.message} aria-label={issue.message} title={issue.message}
                       onClick={() => onJump(issue)}>{issue.field}</button>)}
@@ -357,16 +363,7 @@ export function AiCopilotPanel({
             </div>
             {!preflight.length && <button type="button" className="btn-outline" onClick={onPublish}>回劇本庫發布</button>}
             {qaError && <p role="alert">{qaError}</p>}
-            {qaReport && (
-              <>
-                <div className="surface-muted p-3 text-sm border border-[var(--border)]">
-                  <p className="font-bold">{qaReport.summary}</p>
-                  <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-                    預估 {qaReport.estimatedMinutes} 分鐘（不含走路、排隊）· {qaReport.providerLabel}
-                  </p>
-                </div>
-              </>
-            )}
+            {qaReport && <p className="text-sm text-[var(--ink-muted)]">預估 {qaReport.estimatedMinutes} 分鐘，不含移動與排隊。</p>}
           </div>
         )}
       </div>

@@ -225,7 +225,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
               <ArrowLeft size={16} />返回
             </button>
             <h1 className="font-bold text-lg">{room.blueprintSnapshot.title} {ended && <strong>已結束</strong>}</h1>
-            <span className="px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-muted)] border border-[var(--border)] font-mono-code font-bold text-sm">
+            <span className="desk-code px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-muted)] border border-[var(--border)] font-mono-code font-bold text-sm">
               房碼 {room.roomCode}
             </span>
             <span className="inline-flex items-center gap-1.5 font-mono-code font-bold text-base text-[var(--primary)]">
@@ -301,6 +301,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
 
       <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 py-5 flex flex-col gap-5">
         {!ended && !qrOpen && <div className="desk-requests">{notifications}</div>}
+        <section ref={progressPanel} tabIndex={-1} className="desk-workspace grid grid-cols-1">
         <section className="desk-stats grid grid-cols-4">
           <div className="p-4">
             <p>已加入人數<span>{room.playMode === 'TEAM' ? ` · ${leaderboard.length} 隊` : ' · 個人賽'}</span></p>
@@ -324,7 +325,6 @@ function RoomConsole({ roomId }: { roomId: string }) {
           </div>
         </section>
 
-        <section ref={progressPanel} tabIndex={-1} className="desk-workspace grid grid-cols-1 gap-5">
           <ProgressMatrix state={state} progress={progress} selectedId={selectedEntry?.participantId} onSelect={selectParticipant} />
 
           {ended ? <aside className="surface-panel p-4"><Standings entries={leaderboard} final/></aside> : <aside id="rescue-panel" ref={rescuePanel} tabIndex={-1} aria-label="即時救援" data-open={rescueOpen} className="rescue surface-panel p-5 flex flex-col gap-4">
@@ -480,11 +480,13 @@ function RoomConsole({ roomId }: { roomId: string }) {
       </ModalDialog>
 
       <ModalDialog open={qrOpen} onClose={() => setQrOpen(false)} title="掃描加入或接續遊戲">
-        {qrOpen && notifications}
-        <div className="grid justify-items-center text-center gap-3">
-          <QrCodeCanvas value={roomJoinUrl(room.roomCode)} size={240} />
-          <strong className="text-xl font-mono-code">房間代碼 {room.roomCode}</strong>
-        </div>
+        {qrOpen && <>
+          {notifications}
+          <div className="desk-qr grid justify-items-center text-center gap-3">
+            <QrCodeCanvas value={roomJoinUrl(room.roomCode)} size={512} />
+            <strong className="font-mono-code">房間代碼 {room.roomCode}</strong>
+          </div>
+        </>}
       </ModalDialog>
 
       <ModalDialog open={!!confirmation} onClose={() => setConfirmation(null)} title={confirmation?.action ?? ''} busy={pending}>

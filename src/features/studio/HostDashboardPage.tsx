@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  Archive,
+  ArchiveRestore,
   BookOpen,
   CalendarDays,
   Copy,
@@ -13,6 +15,7 @@ import {
   Settings,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { backend, isDemoMode } from '../../services/backend';
 import { providerBase } from '../../services/modelProbe';
@@ -26,6 +29,7 @@ import type { GameBlueprint, HostAccount, HostAiSettings, PlayMode, RoomSession,
 import { HostSession } from '../auth/HostSession';
 import { ModelSettings } from './ModelSettings';
 import { extraDrafts, readDraft, sameContent } from './studioDraft';
+import { displayTime } from './studioTime';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { SwitchControl } from '../../components/ui/SwitchControl';
 import { WindRose } from '../../components/ui/Adventure';
@@ -39,17 +43,46 @@ interface Library {
 
 let lastLibrary: Library | null = null;
 
-const displayTime = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'short', timeStyle: 'medium', hour12: false });
+const archiveKey = (blueprint: GameBlueprint) => `studio:archived:${blueprint.ownerId}:${blueprint.id}`;
+const staleDraft = (timestamp: number) => Date.now() - timestamp >= 30 * 86400000;
+const staleNotice = '草稿已滿 30 天，內容可能過期，請確認是否保留。';
 
 function libraryCard(saved: GameBlueprint) {
+  let record;
+  let archived = false;
   try {
-    const draft = readDraft(saved)?.draft;
-    return { saved, preview: draft && !sameContent(draft, saved) ? draft : saved };
-  } catch { return { saved, preview: saved }; }
+    archived = localStorage.getItem(archiveKey(saved)) === '1';
+    record = readDraft(saved);
+  } catch {}
+  const preview = record && !sameContent(record.draft, saved) ? record.draft : saved;
+  const draft = preview !== saved || publishIssues(saved).length > 0;
+  const stale = draft && staleDraft(preview !== saved && record ? record.backedUpAt : Date.parse(saved.updatedAt));
+  return { saved, preview, archived, draft, stale };
 }
 
 function libraryTitle(blueprint: GameBlueprint) {
   return blueprint.title.trim() || `未命名劇本 · ${blueprint.id.slice(-4).toUpperCase()}`;
+}
+
+function DraftNotice({ ownerId, drafts }: { ownerId: string; drafts: ReturnType<typeof extraDrafts> }) {
+  const navigate = useNavigate();
+  const key = `studio:dismissed-drafts:${ownerId}`;
+  const version = JSON.stringify(drafts.map(item => [item.key, item.backedUpAt]).sort());
+  const [dismissed, setDismissed] = useState(() => {
+    try { return localStorage.getItem(key); } catch { return null; }
+  });
+  if (dismissed === version) return <button className="entry-link self-start" onClick={() => setDismissed(null)}>查看本機草稿（{drafts.length}）</button>;
+  return <aside className="draft-notice" aria-label="本機草稿提醒">
+    <button type="button" className="float-right grid place-items-center" aria-label="關閉草稿提醒" onClick={() => {
+      setDismissed(version);
+      try { localStorage.setItem(key, version); } catch {}
+    }}><X size={18}/></button>
+    {drafts.map(({ key, draft, branch, backedUpAt }) => <div className="flex flex-wrap items-center gap-2" key={key}>
+      <strong>{libraryTitle(draft)} · 共 {draft.stages.length} 關</strong>
+      {staleDraft(backedUpAt) && <span>{staleNotice}</span>}
+      <button className="entry-link" onClick={() => navigate(`/host/studio/${draft.id}${branch ? `?draft=${encodeURIComponent(branch)}` : ''}`)}>還原本機草稿</button>
+    </div>)}
+  </aside>;
 }
 
 function buildFreshSeedBlueprint(ownerId: string) {
@@ -72,6 +105,7 @@ function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('active');
   const [sort, setSort] = useState('updatedAt');
   const [publishError, setPublishError] = useState('');
   const { pending: publishing, run: publish } = useAction(failure => setPublishError(errorMessage(failure)));
@@ -161,7 +195,10 @@ function Dashboard() {
   }
   const { owner: { id: ownerId }, blueprints, rooms } = library;
   const search = query.trim().toLocaleLowerCase();
-  const visible = cards.filter(({ saved, preview }) => [preview, saved].some(blueprint =>
+  const visible = cards.filter(({ archived, draft }) => {
+    if (filter === 'archived') return archived;
+    return !archived && (filter === 'active' || (filter === 'draft' ? draft : !draft));
+  }).filter(({ saved, preview }) => [preview, saved].some(blueprint =>
     `${libraryTitle(blueprint)} ${blueprintDescription(blueprint)}`.toLocaleLowerCase().includes(search)))
     .sort((first, second) => {
       if (sort === 'title') return libraryTitle(first.preview).localeCompare(libraryTitle(second.preview), 'zh-TW');
@@ -282,12 +319,15 @@ function Dashboard() {
             </div>
           </div>
 
-          {recoverable.map(({ key, draft, branch }) => <div className="flex flex-wrap items-center gap-3" key={key}>
-            <strong>{libraryTitle(draft)} · 共 {draft.stages.length} 關</strong>
-            <button className="btn-outline" onClick={() => navigate(`/host/studio/${draft.id}${branch ? `?draft=${encodeURIComponent(branch)}` : ''}`)}>還原本機草稿</button>
-          </div>)}
+          {recoverable.length > 0 && <DraftNotice key={ownerId} ownerId={ownerId} drafts={recoverable}/>}
           {blueprints.length > 0 && <div className="library-filters">
             <input type="search" className="field-input" aria-label="搜尋劇本" placeholder="搜尋標題或簡介" value={query} onChange={event => setQuery(event.target.value)} />
+            <select className="field-input" aria-label="劇本篩選" value={filter} onChange={event => setFilter(event.target.value)}>
+              <option value="active">未封存</option>
+              <option value="draft">草稿</option>
+              <option value="ready">可發布</option>
+              <option value="archived">已封存（本機）</option>
+            </select>
             <select className="field-input" aria-label="劇本排序" value={sort} onChange={event => setSort(event.target.value)}>
               <option value="updatedAt">最近修改</option>
               <option value="createdAt">最近建立</option>
@@ -295,21 +335,24 @@ function Dashboard() {
             </select>
           </div>}
           {!loading && !loadError && !blueprints.length && !recoverable.length && <p className="empty-note">劇本庫還是空的。</p>}
-          {!loading && !loadError && blueprints.length > 0 && !visible.length && <p role="status">找不到符合的劇本。<button className="btn-outline" onClick={() => setQuery('')}>清除搜尋</button></p>}
+          {!loading && !loadError && blueprints.length > 0 && !visible.length && <p role="status">找不到符合的劇本。<button className="btn-outline" onClick={() => { setQuery(''); setFilter('active'); }}>重設篩選</button></p>}
           <div className="journal-shelf">
-            {visible.map(({ saved, preview: bp }) => {
+            {visible.map(({ saved, preview: bp, archived, draft, stale }) => {
               const theme = THEMES[bp.themeId];
-              const missing = publishIssues(bp);
               const localDraft = bp !== saved;
               const description = blueprintDescription(bp);
-              const draft = missing.length > 0 || localDraft;
               const published = rooms.some(room => room.blueprintId === bp.id && room.blueprintSnapshot.updatedAt === bp.updatedAt);
               const edit = () => navigate(`/host/studio/${bp.id}`);
+              const toggleArchive = () => run(async () => {
+                if (archived) localStorage.removeItem(archiveKey(saved));
+                else localStorage.setItem(archiveKey(saved), '1');
+                setLibrary({ ...library });
+              });
               return (
                 <article key={bp.id} className="journal surface-panel p-5 flex flex-col gap-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="journal-status">{localDraft ? '本機草稿待還原' : draft ? '草稿' : published ? '已發布' : '可發布'}</span>
+                      <span className="journal-status">{archived && '已封存 · '}{localDraft ? '本機草稿待還原' : draft ? '草稿' : published ? '已發布' : '可發布'}</span>
                       <h2 className="font-bold text-xl">{libraryTitle(bp)}</h2>
                       <p className="text-sm text-[var(--ink-muted)] mt-0.5">
                         主題：{theme.name} · 共 {bp.stages.length} 關 · 限時 {Math.round(bp.timeLimitSec / 60)} 分鐘
@@ -325,9 +368,11 @@ function Dashboard() {
                     <time dateTime={bp.createdAt}>建立 {displayTime.format(new Date(bp.createdAt))}</time>
                     <time dateTime={saved.updatedAt}>{localDraft ? '上次儲存' : '修改'} {displayTime.format(new Date(saved.updatedAt))}</time>
                   </div>
+                  {stale && <p className="text-sm text-[var(--warning)]">{staleNotice}</p>}
                   {description && <p className="text-sm text-[var(--ink-muted)] line-clamp-2">{description}</p>}
                   <div className="journal-tools mt-auto">
-                    {draft ? <button className="btn-primary" onClick={edit}><BookOpen size={16}/>{localDraft ? '還原本機草稿' : '繼續編輯'}</button> : <>
+                    {archived ? <button className="btn-primary" onClick={toggleArchive}><ArchiveRestore size={16}/>取消封存</button>
+                    : draft ? <button className="btn-primary" onClick={edit}><BookOpen size={16}/>{localDraft ? '還原本機草稿' : '繼續編輯'}</button> :
                     <button
                       type="button"
                       className="btn-primary text-sm"
@@ -339,14 +384,19 @@ function Dashboard() {
                     >
                       <Play size={15} />
                       發布並建立房間
-                    </button>
-                    <button type="button" className="btn-outline text-sm" onClick={edit}>
-                      <BookOpen size={15} />
-                      編輯
-                    </button>
-                    </>}
-                    <details className="journal-menu">
+                    </button>}
+                    <details className="journal-menu" name="journal-actions" onKeyDown={event => {
+                      if (event.key !== 'Escape') return;
+                      event.currentTarget.open = false;
+                      event.currentTarget.querySelector('summary')?.focus();
+                    }} onBlur={event => {
+                      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                    }}>
                     <summary className="btn-outline">更多操作</summary>
+                    <div>
+                    {(!draft || archived) && <button type="button" className="btn-outline" onClick={edit}>
+                      <BookOpen size={15}/>{localDraft ? '還原本機草稿' : '編輯'}
+                    </button>}
                     {!draft && <button type="button" className="btn-outline text-sm" aria-label="列印道具包" onClick={() => navigate(`/host/print/${bp.id}`)}>
                       <Printer size={15} />列印
                     </button>}
@@ -370,6 +420,7 @@ function Dashboard() {
                     >
                       <Download size={15} />{localDraft ? '匯出草稿' : '匯出'}
                     </button>
+                    {!archived && <button type="button" className="btn-outline" title="在這台裝置封存" onClick={toggleArchive}><Archive size={15}/>封存</button>}
                     <button
                       type="button"
                       className="btn-outline text-sm text-[var(--danger)]"
@@ -379,12 +430,14 @@ function Dashboard() {
                         if (confirm(`刪除「${libraryTitle(saved)}」與本機草稿？無法復原。`)) {
                           await backend.deleteBlueprint(bp.id);
                           localStorage.removeItem(draftKey(bp));
+                          localStorage.removeItem(archiveKey(saved));
                           reload();
                         }
                       })}
                     >
                       <Trash2 size={15} />刪除
                     </button>
+                    </div>
                     </details>
                   </div>
                 </article>

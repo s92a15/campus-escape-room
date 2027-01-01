@@ -66,6 +66,10 @@ export function ZhuyinButton({ compact = false }: { compact?: boolean }) {
 
 type TextPart = string | number | false | null | undefined;
 
+export function ReadingName({ children }: { children: string }) {
+  return useReading() ? <bdi className="reading">{children}</bdi> : children;
+}
+
 export function Reading({ children }: { children: TextPart | TextPart[] }) {
   const dictionary = useContext(ReadingContext);
   if (!dictionary || children === false || children == null) return children;

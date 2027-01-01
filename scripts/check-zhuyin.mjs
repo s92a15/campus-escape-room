@@ -53,8 +53,15 @@ try {
           if (document.documentElement.scrollHeight > innerHeight) failures.push(`join page scroll ${document.documentElement.scrollHeight - innerHeight}px`);
           const title = scope.querySelector('.ornament-title');
           if (rect(title).height > parseFloat(getComputedStyle(title).lineHeight) * 1.25 || title.scrollWidth > title.clientWidth) failures.push('wrapped join title');
-          const submit = scope.querySelector('.join-submit');
-          if (innerWidth <= 860 && rect(scope.querySelector('.join-sample')).bottom > rect(submit).top) failures.push('sample behind submit');
+        }
+        const enter = scope.querySelector('.enter-button');
+        if (enter) {
+          const button = rect(enter);
+          const field = rect(scope.querySelector('.team-options') ?? scope.querySelector('#player-name'));
+          const resume = rect(scope.querySelector('.join-resume'));
+          if (button.top < field.bottom || button.bottom > resume.top || Math.abs(button.left - field.left) > 1 || Math.abs(button.right - field.right) > 1) {
+            failures.push('enter button outside form flow');
+          }
         }
         for (const label of visible('.player-nav .reading, .enter-button .reading')) {
           const bounds = rect(label.closest('button'));
@@ -82,14 +89,11 @@ try {
           }
         }
         if (innerWidth === 390 && document.querySelector('.zhuyin-on')) {
-          const data = JSON.parse(localStorage.getItem('campus_escape_room_local_db_v1'));
-          const names = data ? [...data.teams.map(team => team.name), ...data.players.map(player => player.displayName)] : [];
           const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
           while (walker.nextNode()) {
             const node = walker.currentNode;
             if (!/\p{Unified_Ideograph}/u.test(node.data) || node.parentElement.closest('.reading,.sr-only,.code-slots,svg')) continue;
-            const text = names.reduce((value, name) => value.replaceAll(name, ''), node.data);
-            if (/\p{Unified_Ideograph}/u.test(text) && rect(node.parentElement).width) failures.push(`unannotated: ${text.slice(0, 24)}`);
+            if (rect(node.parentElement).width) failures.push(`unannotated: ${node.data.slice(0, 24)}`);
           }
         }
         for (const element of visible('button,summary,input,.code-slots,.reading,.map-pin small,.player-dock')) {
@@ -120,6 +124,15 @@ try {
           if (box.bottom > innerHeight || box.top < 0 || !submit.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) failures.push('submit obscured');
           const dock = scope.querySelector('.player-dock');
           if (dock && rect(dock).height > innerHeight / 3) failures.push('answer dock too tall');
+          const stage = scope.querySelector('.stage-page');
+          if (stage && submit.closest('.answer-bar') && rect(dock).top - rect(stage).bottom > 12) failures.push('answer separated from stage');
+          const arrival = submit.closest('.arrival-bar');
+          if (stage && arrival) {
+            const gap = rect(arrival).top - rect(stage).bottom;
+            if (gap < 0 || gap > 24) failures.push('arrival separated from stage');
+          }
+          const nav = scope.querySelector('.player-nav:not([hidden])');
+          if (nav && Math.abs(innerHeight - rect(nav).bottom) > 1) failures.push('navigation detached from bottom');
         }
         return failures;
       }, { primary: targets, screen: name });
@@ -161,7 +174,8 @@ try {
   }
 
   await page.goto('https://game.test/');
-  await check('default', '.zhuyin-button[aria-pressed=false]');
+  const joinControls = ['.scan-button', '#player-name', '.enter-button', '.join-resume button', '.join-sample button'];
+  await check('default', '.zhuyin-button[aria-pressed=false]', joinControls);
   assert.deepEqual(downloads, []);
   rejectFont = true;
   await press('.zhuyin-button');
@@ -172,7 +186,7 @@ try {
   rejectFont = false;
   downloads.length = 0;
   await press('.zhuyin-button');
-  await check('join', '.join-intro .reading', ['.scan-button', '#player-name', '.join-form .entry-link']);
+  await check('join', '.join-intro .reading', joinControls);
   assert.equal(downloads.length, 1, downloads.join(', '));
   assert.match(downloads[0], /campus-zhuyin-core-.*\.woff2/);
   const client = await page.context().newCDPSession(page);
@@ -190,6 +204,21 @@ try {
   assert.equal(downloads.length, 3, downloads.join(', '));
   assert.match(downloads[1], /campus-zhuyin-common-/);
   assert.match(downloads[2], /campus-zhuyin-9000-9FFF-/);
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 460 });
+    await page.locator('.enter-button').evaluate(button => {
+      window.scrollTo(0, 0);
+      const start = button.getBoundingClientRect().top;
+      window.scrollBy(0, 120);
+      const box = button.getBoundingClientRect();
+      if (!scrollY || Math.abs(start - box.top - scrollY) > 1 || box.bottom > innerHeight || !button.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 2))) {
+        throw Error(`Enter button detached or obscured after scrolling at ${innerWidth}px`);
+      }
+      window.scrollTo(0, 0);
+    });
+  }
+  await press('.enter-button');
+  await check('missing fields', '#room-error', ['#room-error', '#name-error', '.enter-button']);
   await page.reload();
   await ready('.zhuyin-button[aria-pressed=true] .reading');
   await press('.join-sample button');
@@ -200,14 +229,29 @@ try {
   await check('resume', '#resume-list summary .reading', ['#resume-list summary', '#resume-list button:first-child', '.join-form .entry-link']);
   assert.equal(await page.locator('#player-name,.enter-button').count(), 0);
   await press('.join-form .entry-link');
-  await enter('#player-name', '松果夥伴');
+  await enter('#player-name', '松果夥伴音樂銀行');
   await check('team', '#team-prompt .reading', ['#team-prompt', '.team-options button']);
+  assert.ok(await page.locator('.team-options button .reading:first-child').count() > 0);
+  await press('.enter-button');
+  await check('missing team', '#team-error:focus', ['#team-prompt', '#team-error', '.team-options button', '.enter-button']);
   await room('WAITING');
   await press('.enter-button');
   await press('.join-form button[aria-pressed]');
   await press('.enter-button');
   await check('lobby', '.lobby .reading', ['.lobby > strong', '.lobby .zhuyin-button', '.lobby > button']);
-  assert.equal(await page.locator('.squad-flag p:first-of-type .reading').count(), 0);
+  const flag = page.locator('.squad-flag p:first-of-type .reading');
+  assert.match(await flag.innerText(), /松果夥伴音樂銀行/);
+  assert.equal(await flag.locator('[style*="font-feature-settings"]').count(), 0);
+  assert.match(await flag.evaluate(name => getComputedStyle(name).fontFamily), /Campus Zhuyin/);
+  await press('.lobby-roster summary');
+  await check('roster', '.lobby-roster[open] p .reading', ['.lobby-roster summary']);
+  const expected = await page.evaluate(() => {
+    const data = JSON.parse(localStorage.getItem('campus_escape_room_local_db_v1'));
+    return data.players.filter(player => player.roomId === data.rooms[0].id && !player.isKicked)
+      .map(player => [data.teams.find(team => team.id === player.teamId)?.name, player.displayName]);
+  });
+  const groups = await page.locator('.lobby-roster p').allInnerTexts();
+  for (const [team, nickname] of expected) assert.ok(groups.some(row => row.startsWith(`${team}：`) && row.includes(nickname)));
   await page.goto('https://game.test/');
   await check('return', '.join-resume button:nth-child(2) .reading', ['.join-resume button', '.enter-button']);
   await press('.join-resume button:first-child');
@@ -273,7 +317,7 @@ try {
   await room('ENDED');
   await press('.report-details summary');
   await check('report', '.report-details[open] .score-lines .reading');
-  assert.equal(await page.locator('.standings li strong .reading').count(), 0);
+  assert.ok(await page.locator('.standings li strong .reading').count() > 0);
   await press('.zhuyin-button');
   await page.reload();
   await ready('.report-scroll .zhuyin-button[aria-pressed=false]');

@@ -1,6 +1,8 @@
 import { memo, useCallback, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { formatDurationMs } from '../../lib/gameLogic';
+import { roomJoinUrl } from '../../lib/joinForm';
+import { QrCodeCanvas } from '../../components/ui/QrCodeCanvas';
 import { isEnded } from '../../components/ui/RoomCountdown';
 import type { HostConsoleState } from '../../types/domain';
 import type { useHostProgress } from './useHostProgress';
@@ -135,6 +137,14 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
             })}
           </tbody>
         </table>
+      </div>}
+      {!ended && <div className="desk-invite">
+        <div>
+          <QrCodeCanvas value={roomJoinUrl(state.room.roomCode)} size={384}/>
+          <p>{state.room.status === 'WAITING' || state.room.allowLateJoin ? '掃描加入或接續遊戲' : '僅限原玩家掃碼接續'}
+            <strong className="font-mono-code">{state.room.roomCode}</strong>
+          </p>
+        </div>
       </div>}
     </div>
   );

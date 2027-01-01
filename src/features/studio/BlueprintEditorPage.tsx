@@ -8,6 +8,7 @@ import { BadgeEmblem } from '../../components/ui/BadgeEmblem';
 import { computeAnswerSlotCount, generateCode, generateId } from '../../lib/gameLogic';
 import { blankStage, draftKey, publishIssues, stageLabel, type PublishIssue } from '../../lib/blueprint';
 import { readDraft } from './studioDraft';
+import { savedTime } from './studioTime';
 import { useStudioDraft } from './useStudioDraft';
 import { HintEditor } from './HintEditor';
 import { HostSession } from '../auth/HostSession';
@@ -100,7 +101,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
   const [assistError, setAssistError] = useState('');
   const [assistLoading, setAssistLoading] = useState(false);
   const requestNumber = useRef(0);
-  const [qaReport, setQaReport] = useState<AiQaReport | null>(null);
+  const [qaResult, setQaResult] = useState<{ source: GameBlueprint; report: AiQaReport }>();
   const [qaError, setQaError] = useState('');
   const { pending: qaLoading, run: runQa } = useAction(failure => setQaError(errorMessage(failure)));
   const [section, setSection] = useState<Section>(initial.title.trim() ? '關卡' : '劇本');
@@ -116,7 +117,6 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
   const issues = publishIssues(bp);
 
   useEffect(() => { applyTheme(bp.themeId); }, [bp.themeId]);
-  useEffect(() => { setQaReport(null); }, [bp]);
   useEffect(() => {
     try { sessionStorage.setItem('studio:ai-tab', aiTab); } catch {}
   }, [aiTab]);
@@ -228,8 +228,8 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
     setAiTab('qa');
     setSection('AI 助手');
     setQaError('');
-    setQaReport(null);
-    setQaReport(await backend.runBlueprintQa(bp));
+    setQaResult(undefined);
+    setQaResult({ source: bp, report: await backend.runBlueprintQa(bp) });
   });
 
   const handleAddStage = () => {
@@ -259,7 +259,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
               <ArrowLeft size={16} />返回
             </button>
             <button type="button" className="btn-outline" disabled={qaLoading} onClick={handleRunQa} aria-label="完整度檢查">
-              <ShieldCheck size={16} />檢查
+              {issues.length ? <span className="qa-count" title={`必改 ${issues.length} 項`}>{issues.length}</span> : <ShieldCheck size={16} />}檢查
             </button>
             <button type="button" className="btn-outline" onClick={() => navigate(`/host/print/${bp.id}`)} aria-label="A4 列印包">
               <Printer size={16} />列印
@@ -269,7 +269,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
             </button>
         </div>
         <span role="status" className="text-sm font-medium">
-          {dirty ? `尚未儲存${draftError ? '' : ' · 本機已備份'}` : `已儲存 ${new Date(bp.updatedAt).toLocaleTimeString('zh-TW', { hour12: false })}`}
+          {dirty ? `尚未儲存${draftError ? '' : ' · 本機已備份'}` : `已儲存 ${savedTime.format(new Date(bp.updatedAt))}`}
         </span>
         {undo && <div className="undo-strip" role="status">
           <span className="truncate">已移除「{undo.kind === 'stage' ? stageLabel(undo.stage) : undo.answer}」</span>
@@ -892,8 +892,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
             }}
             onUpdateProps={update => setBp(current => current.stages.some(stage => stage.id === activeStage.id)
               ? { ...current, props: update(current.props) } : current)}
-            qaReport={qaReport && { ...qaReport, issues: qaReport.issues.filter(item =>
-              !issues.some(issue => issue.message === item.detail && issue.stage?.id === (item.stageId ?? undefined))) }}
+            qaReport={qaResult?.source === bp ? qaResult.report : null}
             qaLoading={qaLoading}
             onRunQa={handleRunQa}
           />

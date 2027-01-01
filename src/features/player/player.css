@@ -1,5 +1,7 @@
 .player-shell { height: 100dvh; background: var(--paper), linear-gradient(90deg,#a86a241c,transparent 22% 78%,#a86a241c); }
-.player-hud, .player-dock { flex: none; }
+.player-hud, .player-dock, .player-nav { flex: none; }
+.player-nav { margin-top: auto; }
+.player-shell:has(.answer-bar) .player-content { flex: 0 1 auto; padding-bottom: 8px; }
 .player-broadcast { max-height: 14dvh; overflow: auto; }
 .player-broadcast button { position: sticky; top: 0; align-self: start; }
 .player-hud, .player-nav { box-shadow: 0 3px 14px var(--cast); background: var(--paper),var(--surface); }
@@ -11,16 +13,16 @@
 .hud-row > button:hover { color: var(--primary); }
 .player-content { max-width: 835px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .player-content > section { flex: none; animation: note-arrive .45s var(--spring); }
-.player-content > section:not(.map-section) { width: min(100%,650px); margin-inline: auto; }
+.player-content > section:not(.map-section), .arrival-bar { width: min(100%,650px); margin-inline: auto; }
 .player-content h1 { font-size: clamp(1.35rem,3.3vw,1.85rem); }
-.player-dock { position: sticky; z-index: 30; background: var(--paper),var(--surface); box-shadow: 0 -3px 14px var(--cast); }
-.arrival-bar { display: grid; gap: 8px; max-width: 680px; padding: 10px 14px; margin: auto; }
+.player-dock { position: sticky; z-index: 30; }
+.arrival-bar { flex: none; display: grid; gap: 8px; }
 .arrival-bar > .flex { gap: 8px; }
 .arrival-bar:has(.btn-outline) { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .arrival-bar button { padding-inline: 8px; }
 .arrival-bar .code-slots { flex-wrap: nowrap; }
 .arrival-bar .code-slots > div { min-width: 0; }
-.player-dock:has(nav[hidden]) { padding-bottom: env(safe-area-inset-bottom); }
+.player-dock:has(+ nav[hidden]) { padding-bottom: env(safe-area-inset-bottom); }
 .answer-bar { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 6px 10px; max-width: 680px; margin: auto; padding: 8px 12px 10px; }
 .answer-bar > span { align-self: center; }
 .answer-bar button { min-height: 48px; padding-inline: 12px; }
@@ -31,6 +33,9 @@
 .answer-bar .code-slots > div { flex: 1 1 0; max-width: 50px; padding: 0; }
 .answer-bar [data-feedback] { grid-column: 1 / -1; max-height: 4.5em; overflow-y: auto; text-align: center; font-size: .875rem; }
 .answer-bar [data-feedback='err'] { color: var(--danger); }
+@media (min-height: 780px) {
+  .player-dock:not(:has(+ nav[hidden])) .answer-bar:has(#puzzle-answer-input) { grid-template-columns: minmax(0,1fr); max-width: 480px; }
+}
 .puzzle-hints summary, .report-details summary { min-height: 44px; cursor: pointer; font-weight: 700; color: var(--secondary); }
 .puzzle-hints summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-block: 1px dashed var(--border-strong); }
 .puzzle-hints summary > span:first-child { margin-right: auto; }
@@ -48,6 +53,8 @@
 .map-rules summary, .lobby summary { min-height: 44px; cursor: pointer; font-weight: 700; font-size: .9375rem; color: var(--secondary); padding-block: 6px; }
 .lobby details[open], .squad-flag p + p { max-height: 20dvh; overflow: auto; }
 .lobby details[open] summary { position: sticky; top: 0; background: var(--surface); }
+.lobby-roster { overflow-wrap: anywhere; }
+.lobby-roster p { padding-block: 4px; }
 .puzzle-choices button { overflow-wrap: anywhere; }
 .puzzle-choices button[data-long='true'], .puzzle-choices button:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .puzzle-choices button[aria-pressed='true'] { font-weight: 800; outline: 2px solid var(--primary); outline-offset: 1px; }

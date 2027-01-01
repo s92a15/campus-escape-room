@@ -471,7 +471,7 @@ it('explains the rules and roster, confirms leaving and keeps same-device resume
     createElement(Route, { path: '/play', element: createElement(PlayerGame, { state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null }) }),
     createElement(Route, { path: '/', element: createElement(JoinPage) })))));
   expect(container.text).toMatch(/個人賽.*10:00.*首通獎勵.*小雨/s);
-  expect(container.text.match(/小溪/g)).toHaveLength(1);
+  expect(disclosure('已加入 2 人')?.text.match(/小溪/g)).toHaveLength(1);
   expect(container.text).toContain('已加入 2 人');
   expect(container.text).not.toContain('探險隊');
   await press('離開房間');
@@ -482,7 +482,7 @@ it('explains the rules and roster, confirms leaving and keeps same-device resume
   expect(loadPlayerSession(room.id)).toEqual(session);
 });
 
-it('shows a lone player without an empty roster and hides resume for a finished session', async () => {
+it('includes a lone player in the expandable roster and hides resume for a finished session', async () => {
   const [blueprint] = await backend.listBlueprints();
   const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
     allowLateJoin: true, allowSplitTeam: false, timeLimitSec: 600 });
@@ -494,7 +494,7 @@ it('shows a lone player without an empty roster and hides resume for a finished 
     state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null,
   }))));
   expect(container.text).toMatch(/小溪.*已加入 1 人/s);
-  expect(disclosure('已加入')).toBeUndefined();
+  expect(disclosure('已加入 1 人')?.text).toContain('小溪');
   await backend.updateRoomStatus(room.id, 'PLAYING');
   await backend.updateRoomStatus(room.id, 'ENDED');
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(JoinPage))));
@@ -502,7 +502,7 @@ it('shows a lone player without an empty roster and hides resume for a finished 
   expect(loadPlayerSession(room.id)).toEqual(session);
 });
 
-it('lists the player, teammates and other entrants once each in a team lobby', async () => {
+it('lists each player once under their own team inside the lobby roster', async () => {
   const [blueprint] = await backend.listBlueprints();
   const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'TEAM', teamRule: 'PRESET_SELECT',
     presetTeamNames: ['晨光隊', '藍天隊'], allowLateJoin: true, allowSplitTeam: false, timeLimitSec: 900 });
@@ -516,8 +516,34 @@ it('lists the player, teammates and other entrants once each in a team lobby', a
     state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null,
   }))));
   expect(container.text).toMatch(/晨光隊｜小溪.*隊友：小雨.*團隊賽.*15:00.*已加入 3 人.*藍天隊：小樹/s);
-  expect(container.text.match(/小溪|小雨|小樹/g)).toHaveLength(3);
-  expect(disclosure('已加入 3 人')?.text).toContain('藍天隊：小樹');
+  const roster = disclosure('已加入 3 人')?.text;
+  expect(roster).toContain('晨光隊：小溪、小雨');
+  expect(roster).toContain('藍天隊：小樹');
+  expect(roster?.match(/小溪|小雨|小樹/g)).toHaveLength(3);
+});
+
+it('keeps the roster expandable before assignment and after only one team member remains', async () => {
+  const [blueprint] = await backend.listBlueprints();
+  const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'TEAM', teamRule: 'HOST_RANDOM',
+    allowLateJoin: true, allowSplitTeam: false, timeLimitSec: 900 });
+  const session = await backend.joinRoom({ roomCode: room.roomCode, displayName: '小溪' });
+  const second = await backend.joinRoom({ roomCode: room.roomCode, displayName: '小雨' });
+  const renderLobby = async () => {
+    const state = await backend.getPlayerState(room.id, session.sessionToken);
+    if (!state) throw new Error('Missing lobby');
+    await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
+      state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null,
+    }))));
+  };
+  await renderLobby();
+  expect(disclosure('已加入 2 人')?.text).toContain('尚未分隊：小溪、小雨');
+  await backend.randomizeTeams(room.id, 1);
+  await renderLobby();
+  expect(disclosure('已加入 2 人')?.text).toContain('第 1 小隊：小溪、小雨');
+  await backend.kickPlayer(room.id, second.playerId);
+  await renderLobby();
+  expect(disclosure('已加入 1 人')?.text).toContain('第 1 小隊：小溪');
+  expect(container.text).not.toContain('小雨');
 });
 
 it('hides locked hint titles including the confirmation and omits empty hint sections', async () => {
@@ -714,18 +740,24 @@ const labelled = (name: string) => (element: TestElement) => element.attributes.
 const exactButton = (text: string) => fire('click', element => element.tagName === 'BUTTON' && element.text === text);
 
 it('opens the missing field on its own stage from the publication checklist', async () => {
+  vi.setSystemTime(new Date('2026-12-31T16:23:45Z'));
   const host = await backend.signInHostWithEmail('', '');
   const draft = blankBlueprint(host.id);
   const blueprint = await backend.saveBlueprint({ ...draft, stages: [...draft.stages, blankStage(draft)] }, 'insert');
   await openEditor(blueprint.id);
+  expect(container.text).toContain('已儲存 00:23:45');
   await fire('click', labelled('完整度檢查'));
   await act(async () => { await vi.dynamicImportSettled(); });
   expect(container.text).not.toContain('第 2 關 · 填寫題目');
-  expect(container.text).toContain('第 2 關 · 5 項');
+  expect(container.text).toContain('全劇本 · 必改 10 項 · 建議 2 項');
+  expect(container.text).toContain('第 2 關 · 必改 4 項 · 建議 1 項');
+  expect(container.text).not.toContain('待完成');
   await fire('click', labelled('第 2 關 · 填寫題目'));
   await fire('input', element => element.id === 'question-content', '第 2 關的問題');
   await exactButton('AI 助手');
   expect(container.find(labelled('第 2 關 · 填寫題目'))).toBeUndefined();
+  expect(container.text).toContain('第 2 關 · 必改 3 項');
+  expect(container.text).not.toContain('建議 2 項');
   await fire('click', labelled('第 1 關 · 設定正確答案'));
   expect(container.find(labelled('新增可接受答案'))).toBeDefined();
   await exactButton('題目');
@@ -746,7 +778,7 @@ it('remembers the selected AI tool across editor visits and honors the explicit 
   await exactButton('AI 助手');
   expect(activeTool()).toBe('道具工坊');
   await fire('click', labelled('完整度檢查'));
-  expect(activeTool()).toBe('完整度檢查');
+  expect(activeTool()).toBe('完整度檢查6');
 });
 
 it('omits self-confirmation station sheets while retaining numbering and the setup checklist', async () => {
@@ -1144,12 +1176,56 @@ it('keeps empty scripts editable and filters them separately from publishable sc
   expect(container.text).toContain(draft.id.slice(-4).toUpperCase());
   await fire('input', labelled('搜尋劇本'), sample.title);
   expect(container.text).not.toContain('繼續編輯');
-  expect(disclosure('更多操作')?.text).toMatch(/列印.*複製.*刪除/s);
+  expect(disclosure('更多操作')?.text).toMatch(/編輯.*列印.*複製.*封存.*刪除/s);
   expect(disclosure('更多操作')?.text).not.toContain('發布並建立房間');
   await press('發布並建立房間');
   expect(container.find(element => element.attributes.get('role') === 'switch')).toBeDefined();
   expect(container.find(element => element.attributes.get('class')?.includes('publish-actions') ?? false)?.text).toBe('取消發布並建立房間');
   expect(container.find(element => element.id === 'time-limit-min')?.value).toBe(String(sample.timeLimitSec / 60));
+});
+
+it('filters and restores archived scripts without altering their saved content', async () => {
+  const host = await backend.signInHostWithEmail('archives@example.test', '');
+  const draft = await backend.saveBlueprint({ ...blankBlueprint(host.id), title: '測試待封存' }, 'insert');
+  const dashboard = () => act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+  await dashboard();
+  await fire('change', labelled('劇本篩選'), 'draft');
+  expect(container.find(element => element.attributes.get('class') === 'journal-shelf')?.text).not.toContain('發布並建立房間');
+  await exactButton('封存');
+  expect(container.text).not.toContain(draft.title);
+  await act(async () => root.render(null));
+  await dashboard();
+  expect(container.text).not.toContain(draft.title);
+  await fire('change', labelled('劇本篩選'), 'archived');
+  expect(container.text).toContain(draft.title);
+  await exactButton('取消封存');
+  await fire('change', labelled('劇本篩選'), 'active');
+  expect(container.text).toContain(draft.title);
+  expect(await backend.getBlueprint(draft.id)).toEqual(draft);
+});
+
+it('dismisses a stale branch notice without losing the backup or hiding new drafts', async () => {
+  const host = await backend.signInHostWithEmail('backup@example.test', '');
+  const draft = { ...blankBlueprint(host.id), title: '舊分頁備份' };
+  const key = `${draftKey(draft)}:branch`;
+  const raw = JSON.stringify({ draft, backedUpAt: Date.now() - 31 * 86400000 });
+  localStorage.setItem(key, raw);
+  const dashboard = () => act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+  await dashboard();
+  expect(container.text).toContain('草稿已滿 30 天');
+  await fire('click', labelled('關閉草稿提醒'));
+  await act(async () => root.render(null));
+  await dashboard();
+  expect(container.text).not.toContain(draft.title);
+  expect(localStorage.getItem(key)).toBe(raw);
+  await press('查看本機草稿');
+  expect(container.text).toContain(draft.title);
+  await fire('click', labelled('關閉草稿提醒'));
+  await act(async () => root.render(null));
+  localStorage.setItem(key, JSON.stringify({ draft, backedUpAt: Date.now() }));
+  await dashboard();
+  expect(container.text).toContain(draft.title);
+  expect(container.text).not.toContain('草稿已滿 30 天');
 });
 
 it('waits for the first console snapshot before showing any participant state', async () => {

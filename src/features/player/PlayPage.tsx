@@ -1,4 +1,4 @@
-import { Reading, useReading, ZhuyinButton } from '../../components/ui/Reading';
+import { Reading, ReadingName, useReading, ZhuyinButton } from '../../components/ui/Reading';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -316,7 +316,8 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
   }
 
   if (state.room.status === 'WAITING') {
-    const teammates = new Set(state.player.teamName ? state.player.teamMembers : []);
+    const ownTeam = state.leaderboard.find(entry => entry.participantId === state.player.teamId);
+    const teammates = new Set([...state.player.teamMembers, ...(ownTeam?.memberNames ?? [])]);
     teammates.delete(state.player.displayName);
     const roster = new Set([...(state.joinedNames ?? []), ...state.leaderboard.flatMap(entry => entry.memberNames)]);
     roster.add(state.player.displayName);
@@ -325,7 +326,9 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
       ? state.leaderboard.filter(entry => entry.participantId !== state.player.teamId && entry.memberNames.length)
       : [];
     const grouped = new Set(otherTeams.flatMap(entry => entry.memberNames));
-    const others = [...roster].filter(name => name !== state.player.displayName && !teammates.has(name) && !grouped.has(name));
+    const ownNames = [state.player.displayName, ...teammates];
+    if (state.player.teamName) for (const name of ownNames) grouped.add(name);
+    const others = [...roster].filter(name => !grouped.has(name));
     return (
       <div className="atlas-page lobby-page flex flex-col items-center justify-center px-4 py-10">
         {leaveDialog}
@@ -342,20 +345,21 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
           <div className="squad-flag">
             <Flag size={24}/>
             <p className="font-semibold">
-              {state.player.teamName ? `${state.player.teamName}｜${state.player.displayName}` : state.player.displayName}
+              <ReadingName>{state.player.teamName ? `${state.player.teamName}｜${state.player.displayName}` : state.player.displayName}</ReadingName>
             </p>
-            {state.player.teamName && teammates.size > 0 && <p><Reading>隊友：</Reading>{[...teammates].join('、')}</p>}
+            {state.player.teamName && teammates.size > 0 && <p><Reading>隊友：</Reading><ReadingName>{[...teammates].join('、')}</ReadingName></p>}
           </div>
           <strong role="status"><Reading>等待主持人開始</Reading></strong>
           <section className="text-left grid gap-2 border-y border-[var(--border)] py-3">
             <h2 className="font-bold"><Reading>{state.room.playMode === 'TEAM' ? '團隊賽' : '個人賽'} · 共 {state.totalRequired} 關 · 限時 {formatDurationMs(state.room.timeLimitSec * 1000)}</Reading></h2>
             <GameRules state={state}/>
           </section>
-          {otherTeams.length || others.length ? <details className="lobby-roster text-sm text-left">
-            <summary><Reading>已加入 {roster.size} 人</Reading></summary>
-            {otherTeams.map(team => <p key={team.participantId}><strong>{team.name}：</strong>{team.memberNames.join('、')}</p>)}
-            {others.length > 0 && <p><Reading>{state.room.playMode === 'TEAM' ? '尚未分隊' : '其他玩家'}：</Reading>{others.join('、')}</p>}
-          </details> : <p className="text-sm"><Reading>已加入 {roster.size} 人</Reading></p>}
+          <details className="lobby-roster text-sm text-left">
+            <summary><Reading>已加入 {roster.size} 人 · 玩家名單</Reading></summary>
+            {state.player.teamName && <p><strong><ReadingName>{state.player.teamName}</ReadingName>：</strong><ReadingName>{ownNames.join('、')}</ReadingName></p>}
+            {otherTeams.map(team => <p key={team.participantId}><strong><ReadingName>{team.name}</ReadingName>：</strong><ReadingName>{team.memberNames.join('、')}</ReadingName></p>)}
+            {others.length > 0 && <p><Reading>{state.room.playMode === 'TEAM' ? '尚未分隊' : '個人賽'}：</Reading><ReadingName>{others.join('、')}</ReadingName></p>}
+          </details>
           <div className="flex flex-wrap justify-center gap-2"><SoundButton /><ZhuyinButton /></div>
           <button
             type="button"
@@ -434,7 +438,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
               <div>
                 <h1 className="text-xl font-bold"><Reading>{state.room.title}</Reading></h1>
                 <p className="text-sm text-[var(--ink-muted)]">
-                  {state.player.teamName || state.player.displayName}
+                  <ReadingName>{state.player.teamName || state.player.displayName}</ReadingName>
                 </p>
               </div>
               {nextStage && <button type="button" className="btn-primary shrink-0" disabled={pending}
@@ -666,7 +670,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                   }`}
                 >
                   <span>
-                    #{idx + 1} {entry.name}
+                    #{idx + 1} <ReadingName>{entry.name}</ReadingName>
                   </span>
                   <span className="tabular-nums">
                     <Reading>{entry.clearedCount}/{entry.totalRequired} 章 · {entry.totalScore} 分</Reading>
@@ -676,9 +680,6 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
             </div>
           </section>
         )}
-      </main>
-
-      <div className="player-dock" style={{ bottom: keyboardInset }}>
         {activeTab === 'stage' && activeStage?.status === 'NAVIGATING' && <div className="arrival-bar">
           {activeStage.arrivalMode === 'QR_CODE' && (
             <>
@@ -728,7 +729,10 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
           <button className="btn-primary" type="button" disabled={pending}
             onClick={() => handleSelectStage(nextStage, Promise.resolve())}><Reading>前往下一關</Reading></button>
         </div>}
-        {answering && <div className="answer-bar">
+      </main>
+
+      {answering && <div className="player-dock" style={{ bottom: keyboardInset }}>
+        <div className="answer-bar">
           {feedback && <p role="status" key={attempt} data-feedback={feedback.kind}><Reading>{feedback.text}</Reading></p>}
           {activeStage.questionType === 'PASSWORD' ? (
             <CharacterSlotInput
@@ -747,8 +751,9 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
           <button type="button" className="btn-primary" disabled={answerDisabled || !hasAnswer} onClick={handleSubmitAnswer}>
             <Reading>{pending ? '提交中…' : cooldownRemainingSec > 0 ? `冷卻 ${cooldownRemainingSec}s` : '提交答案'}</Reading>
           </button>
-        </div>}
-        <nav hidden={keyboardInset > 0} className="player-nav bg-[var(--surface)] border-t border-[var(--border)]">
+        </div>
+      </div>}
+      <nav hidden={keyboardInset > 0} className="player-nav bg-[var(--surface)] border-t border-[var(--border)]">
           <div className="max-w-2xl mx-auto grid grid-cols-3">
             {[
               { id: 'map' as const, label: '選關地圖', icon: Map },
@@ -777,8 +782,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
               );
             })}
           </div>
-        </nav>
-      </div>
+      </nav>
 
       <QrScannerModal
         open={qrOpen}

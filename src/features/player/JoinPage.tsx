@@ -1,4 +1,4 @@
-import { Reading, useReading, ZhuyinButton } from '../../components/ui/Reading';
+import { Reading, ReadingName, useReading, ZhuyinButton } from '../../components/ui/Reading';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, ChevronDown, QrCode, Users, GraduationCap, UserRound, Ticket, WandSparkles } from 'lucide-react';
@@ -14,7 +14,6 @@ import { SEED_ROOM_CODE } from '../../data/demoRoom';
 import { CharacterSlotInput } from '../../components/ui/CharacterSlotInput';
 import { QrScannerModal } from '../../components/ui/QrScannerModal';
 import { clearPlayerSession, loadPlayerSession, savePlayerSession } from './playerSession';
-import { useKeyboardInset } from './useKeyboardInset';
 import { errorMessage, useAction } from '../../lib/useAction';
 import type { PlayerSession } from '../../types/domain';
 
@@ -56,7 +55,6 @@ export function JoinPage() {
 function JoinForm({ linkCode }: { linkCode?: string }) {
   const reading = useReading();
   const navigate = useNavigate();
-  const keyboardInset = useKeyboardInset();
   const [roomCode, setRoomCode] = useState(() => linkCode === undefined ? cleanRoomCode(draftField('room')) : isRoomCode(linkCode) ? linkCode : '');
   const [displayName, setDisplayName] = useState(() => limitPlayerName(draftField('name')));
   const [teamId, setTeamId] = useState('');
@@ -307,7 +305,7 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
 
           {!waiting && <form noValidate onSubmit={event => { event.preventDefault(); if (joining) void handleJoin(); }}>
           <fieldset disabled={busy} className="join-form">
-            {!roomInfo && <button type="button" className="btn-secondary scan-button" onClick={() => setScannerOpen(true)}>
+            {!roomInfo && <button type="button" className="btn-outline scan-button" onClick={() => setScannerOpen(true)}>
               <QrCode size={23} /><Reading>掃描房間 QR Code</Reading>
             </button>}
             <div className="join-field">
@@ -342,7 +340,7 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
                 <summary><Users size={18}/><Reading>點自己的名字接續</Reading><ChevronDown size={18}/></summary>
                 <div>{roomInfo.players.map(player => (
                   <button key={player.id} type="button" className="btn-outline"
-                    onClick={() => requestResume(player.id, player.displayName)}>{player.displayName}</button>
+                    onClick={() => requestResume(player.id, player.displayName)}><ReadingName>{player.displayName}</ReadingName></button>
                 ))}</div>
               </details>
             )}
@@ -403,7 +401,7 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
                           : 'bg-[var(--surface)] text-[var(--ink)] border-[var(--border-strong)]'
                       }`}
                     >
-                      {t.name}<Reading>（{t.memberCount}人）</Reading>
+                      <ReadingName>{t.name}</ReadingName><Reading>（{t.memberCount}人）</Reading>
                     </button>
                   ))}
                 </div>
@@ -430,12 +428,10 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
             )}
 
             {joining && (
-              <div className="join-submit" style={{ bottom: keyboardInset }}>
-                <button type="submit" className="btn-primary enter-button" aria-busy={busy}>
-                  <Reading>{busy ? '處理中…' : '進入大廳'}</Reading>
-                  <ArrowRight size={21}/>
-                </button>
-              </div>
+              <button type="submit" className="btn-primary enter-button" aria-busy={busy}>
+                <Reading>{busy ? '處理中…' : '進入大廳'}</Reading>
+                <ArrowRight size={21}/>
+              </button>
             )}
             {joining && <div className="join-resume">
               {canReturn && !roomInfo && <button type="button" className="entry-link" onClick={() => navigate('/play')}><Reading>回到遊戲</Reading></button>}
@@ -445,7 +441,7 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
           </form>}
 
           {waiting && <section id="resume-waiting" className="returning-players" role="status" tabIndex={-1}>
-            <h3>{waiting.name}<Reading>，正在等待主持人核准接續</Reading></h3>
+            <h3><ReadingName>{waiting.name}</ReadingName><Reading>，正在等待主持人核准接續</Reading></h3>
             <p><Reading>房間 {roomCode} · 限時 5 分鐘，請勿離開。</Reading></p>
             {error && <p role="alert" className="text-[var(--danger)]"><Reading>{error}</Reading></p>}
             <button type="button" disabled={cancel} className="btn-outline w-full" onClick={() => setCancel(true)}>

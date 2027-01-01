@@ -77,10 +77,10 @@ export function ProjectorPage() {
         </div>
       )}
 
-      <main className={`grid gap-6 items-start ${ended ? 'final-board' : 'lg:grid-cols-[310px_minmax(0,1fr)]'}`}>
+      <main className={`grid gap-6 items-start ${ended ? 'final-board' : ''}`}>
         {!ended && <section className="qr-sign surface-panel p-6 flex flex-col items-center text-center gap-4">
           <p className="text-xl font-bold flex items-center gap-2"><MapPin/>{canJoin ? '掃描加入或接續遊戲' : '僅限原玩家掃碼接續'}</p>
-          <QrCodeCanvas value={roomJoinUrl(room.roomCode)} size={240} />
+          <QrCodeCanvas value={roomJoinUrl(room.roomCode)} size={512} />
           <p className="text-4xl font-bold font-mono-code tracking-widest">{room.roomCode}</p>
         </section>}
         <div className="surface-panel min-w-0 p-4 lg:p-7"><Standings entries={leaderboard.slice(0, 10)} podium final={ended || completed} /></div>

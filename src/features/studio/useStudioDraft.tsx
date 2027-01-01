@@ -91,7 +91,7 @@ export function useStudioDraft(initial: GameBlueprint, missing: boolean, storage
     }
   }
 
-  const preserve = () => store(recovery?.raw ?? `{"draft":${serialized},"base":${savedContent}}`);
+  const preserve = () => store(recovery?.raw ?? `{"draft":${serialized},"base":${savedContent},"backedUpAt":${Date.now()}}`);
 
   useLayoutEffect(() => {
     current.current = bp;

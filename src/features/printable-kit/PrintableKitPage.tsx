@@ -110,16 +110,16 @@ export function PrintableKitPage() {
         ))}
 
         {/* 最後 1 頁：場地張貼檢核表 */}
-        <section className="print-sheet flex flex-col gap-5">
+        <section className="print-sheet setup-checklist flex flex-col gap-5" data-dense={bp.stages.length > 6}>
           <div>
             <h1 className="field-heading"><ClipboardCheck />場地張貼檢核表</h1>
             <p className="text-sm text-[var(--ink-muted)] mt-1">
               劇本：{bp.title} · 遊戲網址：{baseUrl}
             </p>
           </div>
-          <div className="flex flex-col gap-3">
+          <div className="checklist-items">
             {bp.stages.map((s, i) => (
-              <div key={s.id} className="flex items-start gap-3 pb-3 border-b border-[var(--border)] text-sm">
+              <div key={s.id} className="flex items-start gap-3 border-b border-[var(--border)]">
                 <span className="inline-block w-5 h-5 border-2 border-[var(--ink)] rounded-[2px] shrink-0 mt-0.5" />
                 <div>
                   <p className="font-bold">

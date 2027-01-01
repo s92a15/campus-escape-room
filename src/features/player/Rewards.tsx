@@ -1,4 +1,4 @@
-import { Reading, ZhuyinButton } from '../../components/ui/Reading';
+import { Reading, ReadingName, ZhuyinButton } from '../../components/ui/Reading';
 import { Fragment, useEffect, useRef } from 'react';
 import { Award, CheckCircle2, Clock, Trophy } from 'lucide-react';
 import { BadgeEmblem } from '../../components/ui/BadgeEmblem';
@@ -75,7 +75,7 @@ export function Report({ state, seconds, leave, settlement }: {
     <WindRose wax />
     <div className="report-summary">
       <h1><Reading>{ended ? '遊戲已結束' : '恭喜完成挑戰！'}</Reading></h1>
-      <p><Reading>{state.room.title} ·</Reading> {state.player.teamName || state.player.displayName}</p>
+      <p><Reading>{state.room.title} ·</Reading> <ReadingName>{state.player.teamName || state.player.displayName}</ReadingName></p>
       <div className="report-stamp"><Trophy size={21}/><Reading>{state.isCompleted ? result : '探險結束'}</Reading></div>
       <strong className="final-score"><Reading>{pending ? '暫計分數' : ended ? '最終分數' : '完賽分數'}：{state.totalScore} 分</Reading></strong>
       {settlement?.connection === 'closed' && <p><Reading>部分紀錄未計分。徽章留在本機，排名以主持台為準。</Reading></p>}
