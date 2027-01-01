@@ -34,6 +34,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.resetAllMocks();
 });
 
@@ -61,6 +62,43 @@ async function setup() {
 }
 
 describe('player room sync', () => {
+  it('bounds a sustained room-wide burst for 50 clients and still delivers the last change', async () => {
+    const { onState, stop } = await setup();
+    stop();
+    const state = onState.mock.lastCall?.[0];
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    let score = 0;
+    const read = vi.fn(async () => ({ ...state, totalScore: score }));
+    const clients = Array.from({ length: 50 }, (_, index) => {
+      const channel = fakeChannel();
+      client.channel.mockReturnValueOnce(channel);
+      const remote = createSupabaseAdapter('', '');
+      const render = vi.fn();
+      const sync = startPlayerSync({
+        backend: { mode: remote.mode, getPlayerState: read, subscribeRoom: remote.subscribeRoom },
+        session: { roomId: state.room.id, sessionToken: `player-${index}` },
+        onState: render, onError: vi.fn(), onInvalid: vi.fn(),
+      });
+      return { ...sync, render, channel };
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).toHaveBeenCalledTimes(50);
+    read.mockClear();
+    for (let event = 1; event <= 50; event++) {
+      score = event;
+      for (const player of clients) player.channel.emit();
+      await vi.advanceTimersByTimeAsync(20);
+    }
+    expect(clients.every(player => player.render.mock.lastCall?.[0].totalScore > 0)).toBe(true);
+    await vi.advanceTimersByTimeAsync(400);
+    for (const player of clients) {
+      expect(player.render.mock.lastCall?.[0].totalScore).toBe(50);
+      player.stop();
+    }
+    expect(read).toHaveBeenCalledTimes(100);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('merges 50 notifications, resets idle polling, and gives a manual refresh priority', async () => {
     const { channel, read, refresh, stop } = await setup();
     await vi.advanceTimersByTimeAsync(29000);

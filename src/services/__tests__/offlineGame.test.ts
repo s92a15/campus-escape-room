@@ -24,7 +24,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function start() {
+async function createGame(mode: 'local' | 'supabase' = 'local') {
   const [blueprint] = await localAdapter.listBlueprints();
   const [first, second] = blueprint.stages;
   await localAdapter.saveBlueprint({ ...blueprint, orderMode: 'SEQUENTIAL', stages: [first, second], props: [], hasFinalStage: false });
@@ -33,18 +33,65 @@ async function start() {
   const session = await localAdapter.joinRoom({ roomCode: room.roomCode, displayName: '小樹' });
   await localAdapter.updateRoomStatus(room.id, 'PLAYING');
   const sent = vi.fn(localAdapter.syncPlayEvent);
-  const backend = { ...localAdapter, syncPlayEvent: sent, subscribeRoom: () => () => {} };
+  const backend = { ...localAdapter, mode, syncPlayEvent: sent, subscribeRoom: () => () => {}, getOfflineKit: vi.fn(localAdapter.getOfflineKit) };
   const render = vi.fn<(update: GameUpdate) => void>();
   const open = () => startOfflineGame(backend, session, render, vi.fn());
-  game = open();
   const latest = () => render.mock.lastCall?.[0];
+  return { room, first, second, session, render, open, sent, latest, backend };
+}
+
+async function start() {
+  const fixture = await createGame();
+  const { open, latest, first } = fixture;
+  game = open();
   await vi.waitFor(() => expect(latest()?.connection).toBe('synced'));
   network.onLine = false;
   window.dispatchEvent(new Event('offline'));
   await game.dispatch({ type: 'select', stageId: first.id });
   await game.dispatch({ type: 'arrive', stageId: first.id, proof: { selfConfirm: true } });
-  return { room, first, second, session, render, open, sent, latest, backend };
+  return fixture;
 }
+
+it('shows the first state and subsequent changes without waiting for the offline kit', async () => {
+  const { room, session, open, latest, backend } = await createGame('supabase');
+  let finish!: () => void;
+  const kit = await localAdapter.getOfflineKit(session);
+  backend.getOfflineKit.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve(kit); }));
+  game = open();
+  await vi.waitFor(() => expect(backend.getOfflineKit).toHaveBeenCalledOnce());
+  expect(latest()?.connection).toBe('preparing');
+  await localAdapter.updateRoomStatus(room.id, 'PAUSED');
+  await game.refresh();
+  expect(latest()?.state.room.status).toBe('PAUSED');
+  expect(backend.getOfflineKit).toHaveBeenCalledOnce();
+  finish();
+  await vi.waitFor(() => expect(latest()?.connection).toBe('synced'));
+  expect(restoreGame(session)?.state.room.status).toBe('PAUSED');
+});
+
+it('does not refetch the state to retry a failed kit or save a late kit after invalidation', async () => {
+  const { open, backend, latest, session } = await createGame('supabase');
+  const read = vi.spyOn(backend, 'getPlayerState');
+  backend.getOfflineKit.mockRejectedValueOnce(new Error('unavailable'));
+  game = open();
+  await vi.waitFor(() => expect(latest()?.connection).toBe('preparing'));
+  await game.refresh();
+  expect(backend.getOfflineKit).toHaveBeenCalledOnce();
+  expect(read).toHaveBeenCalledTimes(2);
+  game.stop();
+  let finish!: () => void;
+  const kit = await localAdapter.getOfflineKit(session);
+  backend.getOfflineKit.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve(kit); }));
+  game = open();
+  await vi.waitFor(() => expect(backend.getOfflineKit).toHaveBeenCalledTimes(2));
+  const signal = backend.getOfflineKit.mock.lastCall?.[1];
+  read.mockResolvedValueOnce(null);
+  await game.refresh();
+  expect(signal?.aborted).toBe(true);
+  finish();
+  await Promise.resolve();
+  expect(restoreGame(session)).toBeNull();
+});
 
 it('restores the puzzle on offline reload, keeps time and unlocks the next stage before uploading in order', async () => {
   const { first, second, room, session, sent, open, latest, render } = await start();

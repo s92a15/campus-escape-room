@@ -78,8 +78,12 @@ export function startOfflineGame(backend: BackendAdapter, session: PlayerSession
   let limited = false;
   let awaitingScoreRead = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let kitRequest: AbortController | undefined;
+  let retryKitAfter = 0;
+  let lastConnection: Connection = 'sending';
   const publish = (connection: Connection) => {
     if (stopped || !data) return;
+    lastConnection = connection;
     const { state, offset } = data;
     const preparing = !data.kit && !['ENDED', 'ARCHIVED'].includes(state.room.status);
     update({ state, offset, connection: limited ? 'limited' : data.closed ? 'closed' : preparing ? 'preparing' : connection });
@@ -92,6 +96,25 @@ export function startOfflineGame(backend: BackendAdapter, session: PlayerSession
       localStorage.setItem(`expedition:code:${session.roomId}`, next.state.room.roomCode);
       limited = false;
     } catch { limited = true; }
+  }
+  async function prepareKit() {
+    if (!data || data.kit || kitRequest || stopped || Date.now() < retryKitAfter) return;
+    if (['ENDED', 'ARCHIVED'].includes(data.state.room.status)) return;
+    const controller = new AbortController();
+    kitRequest = controller;
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const kit = await backend.getOfflineKit(session, controller.signal);
+      if (controller.signal.aborted || data.kit || ['ENDED', 'ARCHIVED'].includes(data.state.room.status)) return;
+      save({ ...data, kit });
+      cacheMedia(kit, data.state);
+      if (backend.mode === 'supabase') publish(lastConnection);
+    } catch {
+      retryKitAfter = Date.now() + 15000;
+    } finally {
+      clearTimeout(timeout);
+      kitRequest = undefined;
+    }
   }
   const offline = () => publish('offline');
   function readOtherTab(event: StorageEvent) {
@@ -126,14 +149,9 @@ export function startOfflineGame(backend: BackendAdapter, session: PlayerSession
         const remote = await backend.getPlayerState(roomId, token, signal);
         signal?.throwIfAborted();
         if (!remote || remote.player.id !== session.playerId) return null;
-        const next = reconcile(data, remote, sentAt, closed);
-        save(next);
-        if (!next.kit && !['ENDED', 'ARCHIVED'].includes(remote.room.status)) {
-          const kit = await backend.getOfflineKit(session, signal);
-          signal?.throwIfAborted();
-          save({ ...next, kit });
-          cacheMedia(kit, remote);
-        }
+        save(reconcile(data, remote, sentAt, closed));
+        const preparing = prepareKit();
+        if (backend.mode === 'local') await preparing;
         return remote;
       },
     },
@@ -148,6 +166,7 @@ export function startOfflineGame(backend: BackendAdapter, session: PlayerSession
       } else publish(navigator.onLine === false ? 'offline' : 'synced');
     },
     onInvalid() {
+      kitRequest?.abort();
       if (!data?.events.length) localStorage.removeItem(cacheKey(session));
       invalid();
     },
@@ -193,6 +212,7 @@ export function startOfflineGame(backend: BackendAdapter, session: PlayerSession
   };
   return { dispatch, refresh: sync.refresh, stop() {
     stopped = true;
+    kitRequest?.abort();
     clearTimeout(retry);
     window.removeEventListener('offline', offline);
     window.removeEventListener('storage', readOtherTab);

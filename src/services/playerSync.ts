@@ -20,13 +20,20 @@ export function startPlayerSync({ backend, session, onState, onInvalid, onError 
   let request: AbortController | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let notification: ReturnType<typeof setTimeout> | undefined;
+  let notificationLimit: ReturnType<typeof setTimeout> | undefined;
   let poll: ReturnType<typeof setTimeout> | undefined;
   let retryMs = 1000;
 
+  function clearNotifications() {
+    clearTimeout(notification);
+    clearTimeout(notificationLimit);
+    notification = undefined;
+    notificationLimit = undefined;
+  }
+
   function refresh(): Promise<void> | undefined {
     if (stopped) return;
-    clearTimeout(notification);
-    notification = undefined;
+    clearNotifications();
     clearTimeout(poll);
     if (request) {
       queued ??= queuedRefresh();
@@ -39,8 +46,7 @@ export function startPlayerSync({ backend, session, onState, onInvalid, onError 
     const failed = () => {
       if (stopped || request !== controller) return;
       request = undefined;
-      clearTimeout(notification);
-      notification = undefined;
+      clearNotifications();
       queued?.finish();
       queued = undefined;
       retry = setTimeout(refresh, retryMs);
@@ -92,14 +98,18 @@ export function startPlayerSync({ backend, session, onState, onInvalid, onError 
     request?.abort();
   }
 
+  function flushNotifications() {
+    clearNotifications();
+    refreshIfVisible();
+  }
+
   function changed() {
-    if (stopped || retry || queued || notification) return;
+    if (stopped || retry || queued) return;
     if (backend.mode === 'local') return void refresh();
     if (document.visibilityState !== 'visible') return;
-    notification = setTimeout(() => {
-      notification = undefined;
-      refreshIfVisible();
-    }, 150 + Math.random() * 250);
+    notificationLimit ??= setTimeout(flushNotifications, 600 + Math.random() * 200);
+    clearTimeout(notification);
+    notification = setTimeout(flushNotifications, 150 + Math.random() * 250);
   }
 
   const unsubscribe = backend.subscribeRoom(session.roomId, changed, 'player', onError);
@@ -116,7 +126,7 @@ export function startPlayerSync({ backend, session, onState, onInvalid, onError 
     queued = undefined;
     request?.abort();
     clearTimeout(retry);
-    clearTimeout(notification);
+    clearNotifications();
     clearTimeout(poll);
     window.removeEventListener('focus', refresh);
     window.removeEventListener('online', refresh);
