@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Link2, Plus, Printer, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, BookOpen, Flag, Link2, Map, Plus, Printer, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
 import { backend } from '../../services/backend';
 import { errorMessage, showError, useAction } from '../../lib/useAction';
 import { applyTheme, THEME_LIST, THEMES } from '../../themes/themes';
@@ -17,6 +17,7 @@ import type {
   ThemeId,
 } from '../../types/domain';
 import { SwitchControl } from '../../components/ui/SwitchControl';
+import '../../styles/host.css';
 
 const AiCopilotPanel = lazy(() => import('../ai-assistant/AiCopilotPanel').then(module => ({ default: module.AiCopilotPanel })));
 
@@ -44,6 +45,15 @@ export function BlueprintEditorPage() {
   const [assistLoading, setAssistLoading] = useState(false);
   const [qaReport, setQaReport] = useState<AiQaReport | null>(null);
   const [qaLoading, setQaLoading] = useState(false);
+  const stageForm = useRef<HTMLElement>(null);
+  const assistant = useRef<HTMLDivElement>(null);
+  const stageIndex = useRef<HTMLElement>(null);
+
+  const reveal = (section: HTMLElement | null) => {
+    if (!section) return;
+    section.focus({ preventScroll: true });
+    section.scrollIntoView({ block: 'start' });
+  };
 
   useEffect(() => {
     if (!blueprintId) return;
@@ -93,6 +103,7 @@ export function BlueprintEditorPage() {
 
   const triggerFieldAssist = async (field: AiFieldAssistRequest['field']) => {
     setAiTab('assist');
+    reveal(assistant.current);
     setAssistField(field);
     setAssistLoading(true);
     setAssistResult(null);
@@ -102,6 +113,7 @@ export function BlueprintEditorPage() {
 
   const handleRunQa = async () => {
     setAiTab('qa');
+    reveal(assistant.current);
     setQaLoading(true);
     setQaReport(null);
     await backend.runBlueprintQa(bp).then(setQaReport).catch(showError).finally(() => setQaLoading(false));
@@ -138,73 +150,73 @@ export function BlueprintEditorPage() {
     };
     setBp({ ...bp, stages: [...bp.stages, newStage] });
     setSelectedStageId(newStage.id);
+    reveal(stageForm.current);
   };
 
   return (
-    <div className="min-h-dvh flex flex-col">
-      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]">
-        {error && <p role="alert" className="p-3 text-[var(--danger)]">儲存失敗：{error}</p>}
-        <div className="px-4 h-16 flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2 min-w-0">
-            <button type="button" className="btn-outline min-h-[38px] px-2.5" onClick={() => navigate('/host/dashboard')}>
-              <ArrowLeft size={16} />
+    <div className="workshop min-h-dvh">
+      <header className="field-bar workshop-bar">
+        <div className="workshop-caption">
+          <h1 className="font-display font-bold text-xl">劇本工坊</h1>
+          <span className="truncate">{bp.title}</span>
+        </div>
+        <div className="workshop-tools">
+            <button type="button" className="btn-outline" onClick={() => navigate('/host/dashboard')}>
+              <ArrowLeft size={16} />返回
             </button>
+            <button type="button" className="btn-outline" onClick={handleRunQa} aria-label="AI 品質審查">
+              <ShieldCheck size={16} />AI 審查
+            </button>
+            <button type="button" className="btn-outline" onClick={() => navigate(`/host/print/${bp.id}`)} aria-label="A4 列印包">
+              <Printer size={16} />列印
+            </button>
+            <button type="button" className="btn-primary" disabled={saving} onClick={handleSave} aria-label="儲存劇本">
+              <Save size={16} />{saving ? '儲存中' : '儲存'}
+            </button>
+        </div>
+        {lastSaved?.id === bp.id && <span role="status" className="text-xs font-medium">{lastSaved === bp ? '已儲存' : '尚有未儲存的變更'}</span>}
+        {error && <p role="alert" className="text-[var(--danger)]">儲存失敗：{error}</p>}
+      </header>
+
+      <div className="workbench">
+        <aside className="stage-index surface-panel" ref={stageIndex} tabIndex={-1} aria-label="劇本與關卡">
+          <h2 className="field-heading"><BookOpen />劇本設定</h2>
+          <label className="grid gap-1 text-sm font-semibold">劇本標題
             <input
               type="text"
-              aria-label="劇本標題"
-              className="font-display font-bold text-base sm:text-lg bg-transparent border-b border-transparent focus:border-[var(--primary)] px-1 min-w-[140px]"
+              className="field-input font-bold"
               value={bp.title}
               onChange={(e) => setBp({ ...bp, title: e.target.value })}
             />
-            {lastSaved?.id === bp.id && <span role="status" className="text-xs font-medium">{lastSaved === bp ? '已儲存' : '尚有未儲存的變更'}</span>}
-          </div>
-
-          <div className="hidden xl:flex items-center gap-1 p-1 rounded-[var(--radius-sm)] bg-[var(--surface-muted)] border border-[var(--border)]">
+          </label>
+          <fieldset className="min-w-0">
+            <legend className="text-sm font-semibold mb-2">主題皮膚</legend>
+            <div className="grid grid-cols-2 gap-2">
             {THEME_LIST.map((t) => (
               <button
                 key={t.id}
                 type="button"
+                aria-pressed={bp.themeId === t.id}
                 onClick={() => handleThemeChange(t.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] cursor-pointer ${
+                className={`px-1 py-1.5 text-sm font-medium border rounded-[var(--radius-sm)] cursor-pointer ${
                   bp.themeId === t.id
-                    ? 'bg-[var(--primary)] text-[var(--primary-ink)] font-bold'
-                    : 'text-[var(--ink-muted)]'
+                    ? 'bg-[var(--primary)] text-[var(--primary-ink)] border-[var(--primary)] font-bold'
+                    : 'text-[var(--ink-muted)] border-[var(--border)]'
                 }`}
               >
                 {t.name}
               </button>
             ))}
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button type="button" className="btn-outline text-sm min-h-[38px]" onClick={handleRunQa}>
-              <ShieldCheck size={15} />
-              <span className="hidden sm:inline">AI 品質審查</span>
-            </button>
-            <button type="button" className="btn-outline text-sm min-h-[38px]" onClick={() => navigate(`/host/print/${bp.id}`)}>
-              <Printer size={15} />
-              <span className="hidden sm:inline">A4 列印包</span>
-            </button>
-            <button type="button" className="btn-primary text-sm min-h-[38px]" disabled={saving} onClick={handleSave}>
-              <Save size={15} />
-              {saving ? '儲存中' : '儲存劇本'}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)_360px]">
-        {/* 左欄：關卡清單 */}
-        <aside className="border-r border-[var(--border)] bg-[var(--surface)] p-3 flex flex-col gap-2">
-          <div className="flex items-center justify-between px-1 mb-1">
-            <h2 className="text-sm font-bold">關卡清單（共 {bp.stages.length} 關）</h2>
-          </div>
-          <div className="flex flex-col gap-1.5">
+            </div>
+          </fieldset>
+          <h2 className="field-heading border-t border-dashed border-[var(--border-strong)] pt-4"><Map />關卡清單 · {bp.stages.length} 關</h2>
+          <div className="stage-directory">
             {bp.stages.map((s, idx) => (
               <button
                 key={s.id}
                 type="button"
-                onClick={() => setSelectedStageId(s.id)}
+                aria-current={s.id === activeStage?.id ? 'step' : undefined}
+                onClick={() => { setSelectedStageId(s.id); reveal(stageForm.current); }}
                 className={`px-3 py-2.5 rounded-[var(--radius-sm)] text-left text-sm border cursor-pointer ${
                   s.id === activeStage?.id
                     ? 'bg-[var(--warning-bg)] border-[var(--primary)] font-bold'
@@ -214,7 +226,7 @@ export function BlueprintEditorPage() {
                 <span className="text-xs text-[var(--ink-muted)] block">
                   {s.isFinalStage ? '最終壓軸關' : `第 ${idx + 1} 關`}
                 </span>
-                <span className="truncate block">{s.title}</span>
+                <span className="block">{s.title}</span>
               </button>
             ))}
           </div>
@@ -223,30 +235,22 @@ export function BlueprintEditorPage() {
             新增關卡
           </button>
 
-          <div className="xl:hidden mt-4 pt-4 border-t border-[var(--border)]">
-            <label className="text-xs text-[var(--ink-muted)] block mb-1.5">主題皮膚</label>
-            <select
-              className="field-input text-sm"
-              value={bp.themeId}
-              onChange={(e) => handleThemeChange(e.target.value as ThemeId)}
-            >
-              {THEME_LIST.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </div>
         </aside>
 
         {/* 中欄：關卡表單編輯 */}
-        <main className="p-5 sm:p-6 overflow-y-auto flex flex-col gap-6">
+        <main className="stage-editor surface-panel flex flex-col gap-5" ref={stageForm} tabIndex={-1}>
+          <h2 className="field-heading"><Flag />關卡編輯</h2>
+          <div className="workshop-jumps paired-actions">
+            <button type="button" className="btn-outline" onClick={() => reveal(stageIndex.current)}><Map size={16} />關卡清單</button>
+            {activeStage && <button type="button" className="btn-outline" onClick={() => reveal(assistant.current)}><Sparkles size={16} />AI 助手</button>}
+          </div>
           {activeStage && (
             <>
               <div className="flex items-start justify-between gap-3 pb-4 border-b border-[var(--border)]">
                 <div className="flex-1 min-w-0">
-                  <label className="text-xs text-[var(--ink-muted)]">目前編輯關卡名稱</label>
+                  <label htmlFor="stage-title" className="text-sm font-semibold">目前編輯關卡名稱</label>
                   <input
+                    id="stage-title"
                     type="text"
                     className="field-input font-bold text-lg mt-1"
                     value={activeStage.title}
@@ -264,7 +268,7 @@ export function BlueprintEditorPage() {
                       setSelectedStageId(next[0]?.id ?? '');
                     }}
                   >
-                    <Trash2 size={16} />
+                    <Trash2 size={16} />刪除本關
                   </button>
                 )}
               </div>
@@ -402,7 +406,7 @@ export function BlueprintEditorPage() {
                       <input
                         type="file"
                         accept="image/*,audio/*,application/pdf"
-                        className="hidden"
+                        className="sr-only"
                         onChange={async (e) => {
                           const file = e.target.files?.[0];
                           if (!file) return;
@@ -447,7 +451,7 @@ export function BlueprintEditorPage() {
                           })
                         }
                       >
-                        <Trash2 size={14} />
+                        <Trash2 size={14} />移除
                       </button>
                     </div>
                   ))}
@@ -550,7 +554,7 @@ export function BlueprintEditorPage() {
                               })
                             }
                           >
-                            <Trash2 size={14} />
+                            <Trash2 size={14} />刪除
                           </button>
                         </div>
                       );
@@ -595,7 +599,7 @@ export function BlueprintEditorPage() {
                           })
                         }
                       >
-                        ×
+                        移除
                       </button>
                     </span>
                   ))}
@@ -791,6 +795,8 @@ export function BlueprintEditorPage() {
 
         {/* 右欄：AI 助手與道具 Prompt 工坊 */}
         {activeStage && (
+          <div className="assistant-dock surface-panel" ref={assistant} tabIndex={-1}>
+          <button type="button" className="btn-outline workshop-jumps" onClick={() => reveal(stageForm.current)}><ArrowLeft size={16} />返回關卡編輯</button>
           <Suspense fallback={<aside role="status" className="p-5">載入 AI 助手中…</aside>}>
           <AiCopilotPanel
             blueprint={bp}
@@ -821,6 +827,7 @@ export function BlueprintEditorPage() {
             onRunQa={handleRunQa}
           />
           </Suspense>
+          </div>
         )}
       </div>
     </div>

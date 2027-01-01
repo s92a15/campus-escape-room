@@ -79,11 +79,13 @@ export function AiCopilotPanel({
   };
 
   return (
-    <aside className="flex flex-col h-full border-l border-[var(--border)] bg-[var(--surface)]">
-      <div className="grid grid-cols-3 border-b border-[var(--border)]">
+    <aside className="copilot">
+      <h2 className="field-heading"><Wand2 />AI 助手</h2>
+      <p className="text-sm text-[var(--ink-muted)] mt-1">{stage.title}</p>
+      <div className="copilot-tabs" role="group" aria-label="AI 工具">
         {[
           { id: 'assist' as const, label: '欄位助手', icon: Sparkles },
-          { id: 'props' as const, label: '道具 Prompt', icon: Wand2 },
+          { id: 'props' as const, label: '道具工坊', icon: Wand2 },
           { id: 'qa' as const, label: '品質審查', icon: ShieldCheck },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -92,6 +94,7 @@ export function AiCopilotPanel({
             <button
               key={tab.id}
               type="button"
+              aria-pressed={active}
               onClick={() => onTabChange(tab.id)}
               className={`min-h-[48px] px-2 flex items-center justify-center gap-1.5 text-sm font-medium border-b-2 cursor-pointer ${
                 active
@@ -100,17 +103,17 @@ export function AiCopilotPanel({
               }`}
             >
               <Icon size={15} />
-              <span className="truncate">{tab.label}</span>
+              <span>{tab.label}</span>
             </button>
           );
         })}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+      <div className="copilot-body">
         {activeTab === 'assist' && (
           <div className="flex flex-col gap-3">
             <p className="text-sm text-[var(--ink-muted)]">
-              點擊中央任何欄位旁的「AI 輔助」按鈕，系統會自動帶入全劇本背景與風格，產生候選草稿供預覽套用（不會直接覆蓋原文）。
+              選擇關卡欄位旁的「AI 輔助」，就能在這裡預覽符合劇本風格的草稿。選擇套用後才會更新原文。
             </p>
             {assistLoading && <p className="text-sm font-medium text-[var(--primary)]">AI 生成草稿中...</p>}
             {assistResult && (
@@ -177,7 +180,7 @@ export function AiCopilotPanel({
               stageProps.map((prop) => {
                 const { promptEn } = buildPropImagePrompt(prop, blueprint, promptFormat);
                 return (
-                  <div key={prop.id} className="surface-panel p-3.5 flex flex-col gap-3">
+                  <div key={prop.id} className="prop-sheet flex flex-col gap-3">
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <p className="font-bold text-sm">{prop.title}</p>
@@ -221,7 +224,7 @@ export function AiCopilotPanel({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 flex-wrap">
+                    <div className="grid grid-cols-4 gap-1.5">
                       {(['3:4', '4:3', '1:1', '16:9'] as AspectRatioOption[]).map((ar) => (
                         <button
                           key={ar}
@@ -239,9 +242,9 @@ export function AiCopilotPanel({
                     </div>
 
                     <div className="flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
+                      <div className="prompt-format text-xs text-[var(--ink-muted)]">
                         <span>英文生圖提示詞</span>
-                        <div className="flex gap-2">
+                        <div className="paired-actions">
                           <button
                             type="button"
                             className={`cursor-pointer ${promptFormat === 'natural' ? 'font-bold text-[var(--primary)]' : ''}`}
@@ -280,7 +283,7 @@ export function AiCopilotPanel({
                       <input
                         type="file"
                         accept="image/*"
-                        className="hidden"
+                        className="sr-only"
                         onChange={(e) => {
                           const f = e.target.files?.[0];
                           if (f) handleUploadPropImage(prop.id, f).catch(showError);

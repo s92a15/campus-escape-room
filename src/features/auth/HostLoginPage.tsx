@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Compass, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ShieldCheck } from 'lucide-react';
+import { WindRose } from '../../components/ui/Adventure';
+import '../../styles/host.css';
 import { backend, isDemoMode } from '../../services/backend';
 import { applyTheme } from '../../themes/themes';
 
@@ -75,27 +77,24 @@ export function HostLoginPage() {
   };
 
   return (
-    <div className="min-h-dvh flex flex-col items-center justify-center px-4 py-10">
-      <div className="w-full max-w-[460px] flex flex-col gap-5">
+    <div className="atlas-page host-login flex flex-col items-center justify-center px-4 py-7">
+      <main className="w-full max-w-[460px] flex flex-col gap-5">
         <button type="button" className="self-start btn-outline text-sm" onClick={() => navigate('/')}>
           <ArrowLeft size={16} />
           返回玩家入場頁
         </button>
 
-        <div className="surface-panel p-6 flex flex-col gap-5">
-          <div className="flex items-center gap-3">
-            <span className="inline-flex items-center justify-center w-11 h-11 rounded-full border-2 border-[var(--primary)] text-[var(--primary)] shrink-0">
-              <Compass size={22} />
-            </span>
-            <div>
-              <h1 className="text-xl font-bold">主持人管理後台</h1>
-              <p className="text-sm text-[var(--ink-muted)]">設計劇本、AI 輔助出題與即時控場</p>
-            </div>
-          </div>
+        <div className="join-sheet">
+          <WindRose wax />
+          <header className="text-center">
+            <h1 className="ornament-title">主持人後台</h1>
+            <p className="text-sm text-[var(--ink-muted)] mt-1">設計劇本、AI 輔助出題與即時控場</p>
+          </header>
 
           <div className="grid grid-cols-2 gap-1 p-1 rounded-[var(--radius-sm)] bg-[var(--surface-muted)] border border-[var(--border)]">
             <button
               type="button"
+              aria-pressed={mode === 'login'}
               onClick={() => {
                 setMode('login');
                 setError(null);
@@ -109,6 +108,7 @@ export function HostLoginPage() {
             </button>
             <button
               type="button"
+              aria-pressed={mode === 'signup'}
               onClick={() => {
                 setMode('signup');
                 setError(null);
@@ -205,7 +205,7 @@ export function HostLoginPage() {
             </p>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

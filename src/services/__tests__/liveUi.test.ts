@@ -3,7 +3,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { QrScannerModal } from '../../components/ui/QrScannerModal';
+import { RoomCountdown } from '../../components/ui/RoomCountdown';
 import { HostConsolePage } from '../../features/host-console/HostConsolePage';
+import { PlayerGame } from '../../features/player/PlayPage';
 import { ProjectorPage } from '../../features/projector/ProjectorPage';
 import { SEED_ROOM_CODE, SEED_ROOM_ID } from '../../data/seedBlueprint';
 import { backend } from '../backend';
@@ -74,6 +76,60 @@ afterEach(() => {
 async function advance(ms: number) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
+
+it.each(['ENDED', 'ARCHIVED'] as const)('stops the %s clock across refreshes even without endedAt', async status => {
+  const { room } = await backend.getHostConsoleState(SEED_ROOM_ID);
+  const render = () => act(async () => root.render(createElement(RoomCountdown, { room: { ...room, status, endedAt: null } })));
+  await render();
+  expect(container.text).toBe('42:00');
+  await advance(10000);
+  await render();
+  expect(container.text).toBe('42:00');
+});
+
+it.each([0, 3600000])('shows final player results instead of the map or timeout after ending (+%i ms)', async delay => {
+  const { players } = await backend.getHostConsoleState(SEED_ROOM_ID);
+  const session = { roomId: SEED_ROOM_ID, playerId: players[0].id, sessionToken: players[0].sessionToken };
+  await advance(delay);
+  await backend.updateRoomStatus(SEED_ROOM_ID, 'ENDED');
+  const state = await backend.getPlayerState(session.roomId, session.sessionToken);
+  if (!state) throw new Error('Expected player results');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
+    state, session, nowMs: Date.now() + 3600000, refresh: vi.fn(), syncWarning: null,
+  }))));
+  expect(container.text).toContain('遊戲已結束');
+  expect(container.text).toContain(`最終分數：${state.totalScore} 分`);
+  expect(container.text).toContain(state.stages[0].badgeConfig.label);
+  expect(container.text).toContain('最終排行榜');
+  expect(container.text).toContain(state.leaderboard[1].name);
+  expect(container.text).toContain(delay ? '00:00' : '42:00');
+  expect(container.text).not.toMatch(/選關地圖|提交答案|開啟提示|確認抵達|主持人加時/);
+});
+
+it('keeps export but removes live controls from the ended console', async () => {
+  await backend.getHostConsoleState(SEED_ROOM_ID);
+  await backend.updateRoomStatus(SEED_ROOM_ID, 'ENDED');
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_ID}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomId', element: createElement(HostConsolePage) })))));
+  await advance(5000);
+  expect(container.text).toContain('已結束');
+  expect(container.text).toContain('42:00');
+  expect(container.text).toContain('匯出 CSV');
+  expect(container.text).not.toMatch(/統一開始|暫停全場|繼續遊戲|加時 5 分|發送廣播|即時救援|立即廣播/);
+});
+
+it('replaces the join prompt and live board with frozen final standings on the projector', async () => {
+  const { leaderboard } = await backend.getHostConsoleState(SEED_ROOM_ID);
+  await backend.updateRoomStatus(SEED_ROOM_ID, 'ENDED');
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_CODE}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomCode', element: createElement(ProjectorPage) })))));
+  await advance(6500);
+  expect(container.text).toContain('已結束');
+  expect(container.text).toContain('最終排行榜');
+  expect(container.text).toContain(leaderboard[0].name);
+  expect(container.text).toContain('42:00');
+  expect(container.text).not.toContain('掃描加入遊戲');
+});
 
 it('keeps one camera through ten timer renders, uses the newest callback and stops on close', async () => {
   const received = vi.fn();

@@ -20,10 +20,12 @@ import { backend } from '../../services/backend';
 import { startHostSync } from '../../services/hostSync';
 import { useHostProgress } from './useHostProgress';
 import { ProgressMatrix } from './ProgressMatrix';
+import '../../styles/host.css';
 import { errorMessage, useAction } from '../../lib/useAction';
 import { applyTheme } from '../../themes/themes';
 import { downloadTextFile, exportLeaderboardCsv } from '../../lib/gameLogic';
-import { RoomCountdown } from '../../components/ui/RoomCountdown';
+import { isEnded, RoomCountdown } from '../../components/ui/RoomCountdown';
+import { Standings } from '../../components/ui/Standings';
 import type { HostConsoleState } from '../../types/domain';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 
@@ -71,6 +73,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
   }
 
   const { room, teams, broadcasts, leaderboard } = state;
+  const ended = isEnded(room);
   const stages = room.blueprintSnapshot.stages;
 
   const selectedEntry = leaderboard.find((e) => e.participantId === selectedParticipantId) ?? leaderboard[0];
@@ -86,16 +89,16 @@ function RoomConsole({ roomId }: { roomId: string }) {
   };
 
   return (
-    <div className="min-h-dvh flex flex-col">
+    <div className="command-desk min-h-dvh flex flex-col">
       {/* 頂部指令列 */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]">
+      <header className="field-bar">
         {loadError && <p role="alert" className="p-3 text-[var(--danger)]">同步失敗：{loadError}</p>}
-        <div className="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-[1600px] mx-auto px-4 py-3 flex flex-col gap-3">
+          <div className="desk-title">
             <button type="button" className="btn-outline min-h-[38px] px-2.5" onClick={() => navigate('/host/dashboard')}>
-              <ArrowLeft size={16} />
+              <ArrowLeft size={16} />返回
             </button>
-            <h1 className="font-bold text-lg truncate">{room.blueprintSnapshot.title}</h1>
+            <h1 className="font-bold text-lg">{room.blueprintSnapshot.title} {ended && <strong>已結束</strong>}</h1>
             <span className="px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-muted)] border border-[var(--border)] font-mono-code font-bold text-sm">
               {room.roomCode}
             </span>
@@ -105,7 +108,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="desk-actions">
             {room.status === 'WAITING' && (
               <>
                 {room.playMode === 'TEAM' && room.teamRule === 'HOST_RANDOM' && (
@@ -165,7 +168,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                 繼續遊戲
               </button>
             )}
-            <button
+            {!ended && <><button
               type="button"
               className="btn-outline text-sm min-h-[38px]"
               disabled={pending}
@@ -180,7 +183,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
             <button type="button" className="btn-outline text-sm min-h-[38px]" onClick={() => setBroadcastOpen(true)}>
               <Megaphone size={15} />
               發送廣播
-            </button>
+            </button></>}
             <button
               type="button"
               className="btn-outline text-sm min-h-[38px]"
@@ -189,7 +192,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
               <MonitorPlay size={15} />
               投影大螢幕看板
             </button>
-            {room.status !== 'ENDED' && (
+            {!ended && (
               <button
                 type="button"
                 className="btn-outline text-sm min-h-[38px] text-[var(--danger)]"
@@ -215,11 +218,11 @@ function RoomConsole({ roomId }: { roomId: string }) {
 
       <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 py-5 flex flex-col gap-5">
         {/* 單排 KPI 摘要條 */}
-        <section className="surface-panel grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border)]">
+        <section className="desk-stats grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="p-4">
-            <p className="text-xs text-[var(--ink-muted)]">已加入人數</p>
+            <p>已加入人數{room.playMode === 'TEAM' && ` · ${teams.length} 隊`}</p>
             <p className="text-2xl font-bold mt-1 tabular-nums">
-              {activePlayers.length} 人{room.playMode === 'TEAM' && `（共 ${teams.length} 隊）`}
+              {activePlayers.length} 人
             </p>
           </div>
           <div className="p-4">
@@ -227,13 +230,13 @@ function RoomConsole({ roomId }: { roomId: string }) {
             <p className="text-2xl font-bold mt-1 text-[var(--success)] tabular-nums">{doneCount}</p>
           </div>
           <div className="p-4">
-            <p className="text-xs text-[var(--ink-muted)]">卡關預警（逾 {room.blueprintSnapshot.antiCheatConfig.stuckAlertMinutes} 分）</p>
-            <p className="text-2xl font-bold mt-1 text-[var(--danger)] tabular-nums">{stuckCount}</p>
+            <p>{ended ? '未完賽' : `卡關預警 · 逾 ${room.blueprintSnapshot.antiCheatConfig.stuckAlertMinutes} 分`}</p>
+            <p className="text-2xl font-bold mt-1 text-[var(--danger)] tabular-nums">{ended ? leaderboard.length - doneCount : stuckCount}</p>
           </div>
           <div className="p-4">
-            <p className="text-xs text-[var(--ink-muted)]">目前領先</p>
-            <p className="text-xl font-bold mt-1 truncate tabular-nums">
-              {leaderboard[0] ? `${leaderboard[0].name} · ${leaderboard[0].totalScore} 分` : '尚無紀錄'}
+            <p className="truncate">{ended ? '冠軍' : '領先'} · {leaderboard[0]?.name ?? '尚無紀錄'}</p>
+            <p className="text-2xl font-bold mt-1 tabular-nums">
+              {leaderboard[0] ? `${leaderboard[0].totalScore} 分` : '—'}
             </p>
           </div>
         </section>
@@ -242,7 +245,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
         <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-5 items-start">
           <ProgressMatrix state={state} progress={progress} selectedId={selectedEntry?.participantId} onSelect={setSelectedParticipantId} />
 
-          <aside className="surface-panel p-5 flex flex-col gap-4">
+          {ended ? <aside className="surface-panel p-4"><Standings entries={leaderboard} final/></aside> : <aside className="rescue surface-panel p-5 flex flex-col gap-4">
             {selectedEntry ? (
               <>
                 <div>
@@ -253,7 +256,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                         key={m.id}
                         className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-muted)] border border-[var(--border)]"
                       >
-                        {m.displayName}
+                        <strong>{m.displayName}</strong>
                         <button
                           type="button"
                           title={`產生 ${m.displayName} 重連碼`}
@@ -264,7 +267,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                             setRecoveryInfo({ name: m.displayName, code });
                           })}
                         >
-                          <KeyRound size={13} />
+                          <KeyRound size={14} />重連碼
                         </button>
                         <button
                           type="button"
@@ -278,7 +281,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                             }
                           })}
                         >
-                          <UserX size={13} />
+                          <UserX size={14} />移除
                         </button>
                       </span>
                     ))}
@@ -291,7 +294,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                     const pr = byParticipant.get(selectedEntry.participantId)?.get(s.id);
                     return (
                       <div key={s.id} className="flex items-center justify-between gap-2 text-sm py-1.5 border-b border-[var(--border)]">
-                        <span className="truncate">{s.title}</span>
+                        <span>{s.title}</span>
                         <div className="flex gap-1 shrink-0">
                           {pr?.status !== 'SOLVING' && pr?.status !== 'CLEARED' && (
                             <button
@@ -304,7 +307,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                                 await refresh();
                               })}
                             >
-                              <QrCode size={14} />
+                              <QrCode size={14} />抵達
                             </button>
                           )}
                           {pr?.status !== 'CLEARED' && (
@@ -318,7 +321,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                                 await refresh();
                               })}
                             >
-                              <Award size={14} />
+                              <Award size={14} />補章
                             </button>
                           )}
                         </div>
@@ -364,11 +367,11 @@ function RoomConsole({ roomId }: { roomId: string }) {
                 </div>
               ))}
             </div>
-          </aside>
+          </aside>}
         </section>
       </main>
 
-      <ModalDialog open={broadcastOpen} onClose={() => setBroadcastOpen(false)} title="發送全場廣播公告">
+      {!ended && <><ModalDialog open={broadcastOpen} onClose={() => setBroadcastOpen(false)} title="發送全場廣播公告">
         <div className="flex flex-col gap-4">
           <textarea
             rows={3}
@@ -402,14 +405,14 @@ function RoomConsole({ roomId }: { roomId: string }) {
         {recoveryInfo && (
           <div className="flex flex-col items-center gap-4 text-center py-2">
             <p className="text-sm text-[var(--ink-muted)]">
-              請讓 <strong>{recoveryInfo.name}</strong> 在首頁點「輸入 6 碼重連碼接續進度」並輸入以下代碼（15 分鐘內有效，使用一次後舊裝置自動失效）：
+              請讓 <strong>{recoveryInfo.name}</strong> 在首頁點「使用重連碼接續進度」並輸入以下代碼（15 分鐘內有效，使用一次後舊裝置自動失效）：
             </p>
             <p className="text-4xl font-bold font-mono-code tracking-widest px-6 py-4 rounded-[var(--radius-md)] bg-[var(--surface-muted)] border border-[var(--border-strong)]">
               {recoveryInfo.code}
             </p>
           </div>
         )}
-      </ModalDialog>
+      </ModalDialog></>}
     </div>
   );
 }

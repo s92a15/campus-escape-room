@@ -1,5 +1,6 @@
 import { memo, useState } from 'react';
 import { formatDurationMs } from '../../lib/gameLogic';
+import { isEnded } from '../../components/ui/RoomCountdown';
 import type { HostConsoleState } from '../../types/domain';
 import type { useHostProgress } from './useHostProgress';
 
@@ -13,14 +14,15 @@ interface ProgressMatrixProps {
 export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, selectedId, onSelect }: ProgressMatrixProps) {
   const [filter, setFilter] = useState<'all' | 'stuck' | 'done'>('all');
   const { leaderboard } = state;
+  const ended = isEnded(state.room);
   const stages = state.room.blueprintSnapshot.stages;
   const { byParticipant, stuckParticipants, stuckStages, stuckCount, doneCount } = progress;
 
   return (
     <div className="flex flex-col gap-3 min-w-0">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <h2 className="font-bold text-lg">各隊即時進度矩陣</h2>
-        <div className="flex gap-1.5">
+        <h2 className="font-bold text-lg">{ended ? '最終關卡紀錄' : '各隊即時進度矩陣'}</h2>
+        {!ended && <div className="progress-filters flex gap-1.5">
           {[
             { id: 'all' as const, label: '全部' },
             { id: 'stuck' as const, label: `卡關預警 (${stuckCount})` },
@@ -39,10 +41,12 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
               {f.label}
             </button>
           ))}
-        </div>
+        </div>}
       </div>
 
-      <div className="matrix-table-wrapper" tabIndex={0} role="region" aria-label="即時進度矩陣">
+      {!leaderboard.length || (!ended && (filter === 'done' && !doneCount || filter === 'stuck' && !stuckCount)) ? (
+        <p className="empty-note">{leaderboard.length ? '目前沒有符合篩選條件的隊伍。' : '等待探險隊加入，進度將顯示在這裡。'}</p>
+      ) : <div className="progress-matrix matrix-table-wrapper" tabIndex={0} role="region" aria-label="關卡進度矩陣">
         <table className="matrix-table">
           <thead>
             <tr>
@@ -56,8 +60,8 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
           </thead>
           <tbody>
             {leaderboard.map((entry, rank) => {
-              if (filter === 'done' && !entry.isCompleted) return null;
-              if (filter === 'stuck' && !stuckParticipants.has(entry.participantId)) return null;
+              if (!ended && filter === 'done' && !entry.isCompleted) return null;
+              if (!ended && filter === 'stuck' && !stuckParticipants.has(entry.participantId)) return null;
               const selected = entry.participantId === selectedId;
               return (
                 <tr
@@ -65,7 +69,7 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
                   className={`cursor-pointer ${selected ? 'is-selected' : ''}`}
                   onClick={() => onSelect(entry.participantId)}
                 >
-                  <th>#{rank + 1} {entry.name}</th>
+                  <th data-place={rank + 1}><button type="button" aria-pressed={selected}><b className="rank-medal">{rank + 1}</b>{entry.name}</button></th>
                   <td data-label="積分" className="font-mono-code font-bold">{entry.totalScore}</td>
                   <td data-label="有效耗時" className="font-mono-code">{formatDurationMs(entry.effectiveElapsedMs)}</td>
                   {stages.map((s, idx) => {
@@ -99,7 +103,7 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
             })}
           </tbody>
         </table>
-      </div>
+      </div>}
     </div>
   );
 });

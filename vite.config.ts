@@ -13,6 +13,7 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('/lucide-react/')) return 'icons';
+          if (id.endsWith('/vendor/three.js')) return 'three';
         },
       },
     },

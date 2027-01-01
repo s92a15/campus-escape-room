@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   BookOpen,
-  Compass,
+  CalendarDays,
   Copy,
   Download,
   LogOut,
@@ -23,6 +23,8 @@ import { downloadTextFile, generateArrivalToken, generateId } from '../../lib/ga
 import type { AiProviderKind, GameBlueprint, HostAccount, HostAiSettings, PlayMode, RoomSession, TeamRule } from '../../types/domain';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { SwitchControl } from '../../components/ui/SwitchControl';
+import { WindRose } from '../../components/ui/Adventure';
+import '../../styles/host.css';
 
 export function HostDashboardPage() {
   const navigate = useNavigate();
@@ -200,24 +202,22 @@ export function HostDashboardPage() {
   };
 
   return (
-    <div className="min-h-dvh flex flex-col">
-      <header className="border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+    <div className="host-library min-h-dvh flex flex-col">
+      <header className="field-bar">
+        <div className="library-bar max-w-[1400px] mx-auto px-4 sm:px-6">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="inline-flex items-center justify-center w-9 h-9 rounded-full border-2 border-[var(--primary)] text-[var(--primary)] shrink-0">
-              <Compass size={19} />
-            </span>
-            <span className="font-display font-bold text-lg truncate">謎境校園 · 主持人後台</span>
+            <WindRose />
+            <span className="font-display font-bold text-lg">謎境校園 · 主持人後台</span>
             {isDemoMode && (
-              <span className="hidden md:inline-flex text-xs px-2 py-0.5 rounded-[var(--radius-sm)] bg-[var(--surface-muted)] text-[var(--ink-muted)] border border-[var(--border)]">
+              <span className="text-xs text-[var(--ink-muted)]">
                 本機示範模式
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="paired-actions">
             <button type="button" className="btn-outline text-sm" onClick={() => setAiOpen(true)}>
               <Settings size={16} />
-              <span className="hidden sm:inline">AI 與金鑰設定</span>
+              AI 與金鑰設定
             </button>
             <button
               type="button"
@@ -229,7 +229,7 @@ export function HostDashboardPage() {
               })}
             >
               <LogOut size={16} />
-              <span className="hidden sm:inline">登出</span>
+              登出
             </button>
           </div>
         </div>
@@ -238,12 +238,12 @@ export function HostDashboardPage() {
       <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-8 flex flex-col gap-10">
         {/* 劇本庫 */}
         <section className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="library-intro">
             <div>
-              <h1 className="text-2xl font-bold">劇本庫（設計期）</h1>
-              <p className="text-sm text-[var(--ink-muted)]">事先建立並測試多場劇本；活動當天點「建立房間」即會凍結快照。</p>
+              <h1 className="field-heading"><BookOpen />劇本庫</h1>
+              <p className="text-sm text-[var(--ink-muted)] mt-2">建立房間後，該場次會保留當下的劇本版本。</p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="library-tools">
               <button type="button" className="btn-outline text-sm" disabled={seeding || pending} onClick={() => run(handleImportDemoBlueprint)}>
                 <BookOpen size={16} />
                 {seeding ? '匯入中...' : '匯入範例劇本'}
@@ -254,7 +254,7 @@ export function HostDashboardPage() {
                 <input
                   type="file"
                   accept="application/json"
-                  className="hidden"
+                  className="sr-only"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     e.target.value = '';
@@ -269,29 +269,30 @@ export function HostDashboardPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {!blueprints.length && hostAccount && <p className="empty-note">劇本庫還是空的。新增劇本，或匯入範例開始編輯。</p>}
+          <div className="journal-shelf">
             {blueprints.map((bp) => {
               const theme = THEMES[bp.themeId];
               return (
-                <article key={bp.id} className="surface-panel p-5 flex flex-col gap-4">
+                <article key={bp.id} className="journal surface-panel p-5 flex flex-col gap-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h2 className="font-bold text-lg truncate">{bp.title}</h2>
+                      <h2 className="font-bold text-xl">{bp.title}</h2>
                       <p className="text-xs text-[var(--ink-muted)] mt-0.5">
                         主題：{theme.name} · 共 {bp.stages.length} 關 · 限時 {Math.round(bp.timeLimitSec / 60)} 分鐘
                       </p>
                     </div>
                     <span
-                      className="w-7 h-7 rounded-[var(--radius-sm)] border border-[var(--border)] shrink-0"
+                      className="journal-bookmark"
                       style={{ backgroundColor: theme.previewPrimary }}
                       title={theme.name}
                     />
                   </div>
                   <p className="text-sm text-[var(--ink-muted)] line-clamp-2 flex-1">{bp.description}</p>
-                  <div className="flex flex-wrap gap-2 pt-2 border-t border-[var(--border)]">
+                  <div className="journal-tools">
                     <button
                       type="button"
-                      className="btn-primary text-sm flex-1 min-w-[110px]"
+                      className="btn-primary text-sm"
                       onClick={() => {
                         setCreateRoomBp(bp);
                         setTimeLimitMin(Math.round(bp.timeLimitSec / 60));
@@ -305,7 +306,7 @@ export function HostDashboardPage() {
                       編輯
                     </button>
                     <button type="button" className="btn-outline text-sm" aria-label="列印道具包" onClick={() => navigate(`/host/print/${bp.id}`)}>
-                      <Printer size={15} />
+                      <Printer size={15} />列印
                     </button>
                     <button
                       type="button"
@@ -317,7 +318,7 @@ export function HostDashboardPage() {
                         await loadAll();
                       })}
                     >
-                      <Copy size={15} />
+                      <Copy size={15} />複製
                     </button>
                     <button
                       type="button"
@@ -325,7 +326,7 @@ export function HostDashboardPage() {
                       aria-label="匯出 JSON"
                       onClick={() => downloadTextFile(`${bp.title}.json`, JSON.stringify(bp, null, 2), 'application/json')}
                     >
-                      <Download size={15} />
+                      <Download size={15} />匯出
                     </button>
                     <button
                       type="button"
@@ -339,7 +340,7 @@ export function HostDashboardPage() {
                         }
                       })}
                     >
-                      <Trash2 size={15} />
+                      <Trash2 size={15} />刪除
                     </button>
                   </div>
                 </article>
@@ -350,7 +351,8 @@ export function HostDashboardPage() {
 
         {/* 進行中與歷史房間 */}
         <section className="flex flex-col gap-4">
-          <h2 className="text-xl font-bold">活動場次（進行中與歷史）</h2>
+          <h2 className="field-heading"><CalendarDays />活動場次</h2>
+          {!rooms.length ? <p className="empty-note">還沒有場次。在劇本上選「建立房間」即可開始。</p> :
           <div className="matrix-table-wrapper" tabIndex={0} role="region" aria-label="活動場次清單">
             <table className="matrix-table">
               <thead>
@@ -380,7 +382,7 @@ export function HostDashboardPage() {
                       </span>
                     </td>
                     <td data-label="操作">
-                      <div className="flex gap-2">
+                      <div className="paired-actions">
                         <button type="button" className="btn-primary text-sm min-h-[38px]" onClick={() => navigate(`/host/room/${rm.id}`)}>
                           進入控場台
                         </button>
@@ -398,7 +400,7 @@ export function HostDashboardPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </div>}
         </section>
       </main>
 

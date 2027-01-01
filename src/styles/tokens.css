@@ -2,18 +2,18 @@
 
 :root,
 [data-theme='campus'] {
-  --bg: #faf7f0;
-  --surface: #ffffff;
-  --surface-muted: #efe9dc;
-  --border: #ddd4c3;
-  --border-strong: #c5b9a2;
-  --ink: #172b2e;
-  --ink-muted: #4e6366;
-  --primary: #d96b27;
-  --primary-hover: #be591d;
-  --primary-ink: #ffffff;
-  --secondary: #2e6f5e;
-  --secondary-hover: #24594b;
+  --bg: #f1dbad;
+  --surface: #fff3d5;
+  --surface-muted: #f2dfb6;
+  --border: #caab72;
+  --border-strong: #95642e;
+  --ink: #382717;
+  --ink-muted: #705335;
+  --primary: #aa3925;
+  --primary-hover: #922d1c;
+  --primary-ink: #fff9df;
+  --secondary: #235b46;
+  --secondary-hover: #174531;
   --secondary-ink: #ffffff;
   --danger: #c0392b;
   --danger-bg: #fbeae8;
@@ -22,17 +22,31 @@
   --warning: #9e5c0c;
   --warning-bg: #fdf1df;
   --info-bg: #e8f0ee;
-  --font-display: 'Plus Jakarta Sans', 'Noto Sans TC', sans-serif;
-  --font-body: 'Noto Sans TC', 'Plus Jakarta Sans', sans-serif;
-  --font-mono: 'JetBrains Mono', 'IBM Plex Mono', monospace;
+  --font-display: 'Songti TC', 'Noto Serif CJK TC', 'Noto Serif TC', 'PMingLiU', serif;
+  --font-body: system-ui, 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-full: 9999px;
   --badge-frame: stamp-seal;
   --focus-ring: #d96b27;
   --backdrop: color-mix(in srgb, #172b2e 55%, transparent);
-  --surface-raised: #fdfbf6;
+  --surface-raised: #fff9e9;
   --grid-pattern: none;
+}
+
+:root {
+  --paper: url('../art/paper.svg');
+  --atlas: url('../art/atlas.svg');
+  --gold: #dfac54;
+  --silver: #c4cacb;
+  --bronze: #d8956c;
+  --engraving: #452911;
+  --glint: #fff8c8;
+  --spring: cubic-bezier(.18,1.46,.34,1);
+  --expo: cubic-bezier(.16,1,.3,1);
+  --cast: #532a1140;
+  --ink-line: color-mix(in srgb, var(--ink) 72%, var(--border-strong));
 }
 
 [data-theme='manor'] {

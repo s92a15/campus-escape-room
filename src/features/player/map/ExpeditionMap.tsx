@@ -1,0 +1,128 @@
+import { useEffect, useRef, useState } from 'react';
+import { Award, BookOpen, Castle, ChevronLeft, ChevronRight, Flag, Lock, MapPin, Navigation } from 'lucide-react';
+import { BadgeEmblem } from '../../../components/ui/BadgeEmblem';
+import { WindRose } from '../../../components/ui/Adventure';
+import { effectsTier } from '../effects';
+import type { PlayerSafeStageView, PlayerSessionState } from '../../../types/domain';
+import { Island } from './Island';
+import { markers, perIsland, shore, type Marker } from './cartography';
+import type { IslandScene } from './scene';
+
+const symbols = { LOCKED: Lock, AVAILABLE: Flag, SOLVING: BookOpen, NAVIGATING: Navigation, CLEARED: Award };
+
+interface MapProps {
+  state: PlayerSessionState;
+  teamBusy: boolean;
+  pending: boolean;
+  unlocked: string[];
+  onSelect: (stage: PlayerSafeStageView, transition: Promise<void>) => void;
+}
+
+export function ExpeditionMap({ state, pending, teamBusy, unlocked, onSelect }: MapProps) {
+  const all = markers(state.stages, teamBusy);
+  const [page, setPage] = useState(0);
+  const pages = Math.ceil(all.length / perIsland);
+  const nodes = all.slice(page * perIsland, (page + 1) * perIsland);
+  const scene = useRef<IslandScene | null>(null);
+  const select = ({ stage, status }: Marker) => {
+    if (pending || status === 'LOCKED' || state.room.status === 'PAUSED') return;
+    onSelect(stage, scene.current?.approach(stage.id) ?? Promise.resolve());
+  };
+  if (!all.length) return <p className="empty-note">地圖上還沒有關卡，請洽主持人。</p>;
+  return <>
+    <MapViewport key={JSON.stringify(nodes.map(node => [node.stage.id, node.status]))} nodes={nodes} scene={scene} pending={pending} paused={state.room.status === 'PAUSED'} unlocked={unlocked} select={select}/>
+    {pages > 1 && <div className="flex justify-center items-center gap-3">
+      <button type="button" className="btn-outline" disabled={!page} onClick={() => setPage(page - 1)}><ChevronLeft size={16}/>上一區</button>
+      <span>{page + 1} / {pages}</span>
+      <button type="button" className="btn-outline" disabled={page + 1 === pages} onClick={() => setPage(page + 1)}>下一區<ChevronRight size={16}/></button>
+    </div>}
+    <div className="stage-choices">
+      {all.map(node => {
+        const { stage, status, label } = node;
+        const Icon = symbols[status];
+        return <button type="button" className="surface-panel stage-choice" key={stage.id} data-stage={status}
+          disabled={pending || status === 'LOCKED'} onClick={() => select(node)}>
+          {status === 'CLEARED' ? <BadgeEmblem badge={stage.badgeConfig} themeId={state.room.themeId} unlocked size="sm"/> :
+            <span className="route-sign"><Icon size={22}/></span>}
+          <span className="stage-description">
+            <strong>{stage.isFinalStage ? '最終壓軸關' : `第 ${stage.orderIndex + 1} 關`} · {stage.title}</strong>
+            <span><b>{label}</b><span>基礎 {stage.baseScore} 分</span>
+              {status === 'CLEARED' && <b>得分 {stage.earnedScore} 分</b>}
+              {stage.isRecommendedStart && status !== 'LOCKED' && <b className="text-[var(--primary)]">推薦起點</b>}
+            </span>
+          </span>
+          {status !== 'LOCKED' && <ChevronRight size={19}/>}
+        </button>;
+      })}
+    </div>
+  </>;
+}
+
+function MapViewport({ nodes, scene, select, pending, paused, unlocked }: {
+  nodes: Marker[]; scene: React.RefObject<IslandScene | null>; select: (node: Marker) => void;
+  pending: boolean; paused: boolean; unlocked: string[];
+}) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  const initial = useRef({ nodes, unlocked });
+  const [reduced, setReduced] = useState(() => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches));
+  useEffect(() => {
+    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    if (!motion) return;
+    const update = () => setReduced(motion.matches);
+    motion.addEventListener('change', update);
+    return () => motion.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    const frame = viewport.current;
+    if (!frame || paused || reduced || !window.WebGL2RenderingContext || !window.ResizeObserver) return;
+    const tier = effectsTier(navigator);
+    if (tier === 'paper') return;
+    const canvas = frame.querySelector('canvas');
+    const illustration = frame.querySelector<SVGSVGElement>('.island-art');
+    if (!canvas || !illustration) return;
+    const low = tier === 'light';
+    let context: WebGL2RenderingContext | null;
+    try {
+      context = canvas.getContext('webgl2', { alpha: true, antialias: !low });
+    } catch { return; }
+    if (!context) return;
+    let cancelled = false;
+    const stop = () => {
+      if (cancelled) return;
+      cancelled = true;
+      canvas.removeEventListener('webglcontextlost', fallback);
+      scene.current?.dispose();
+      scene.current = null;
+      frame.querySelectorAll<HTMLElement>('.map-pin').forEach(pin => { pin.style.removeProperty('--project-x'); pin.style.removeProperty('--project-y'); });
+    };
+    const fallback = () => {
+      if (cancelled) return;
+      stop();
+      setReady(false);
+    };
+    canvas.addEventListener('webglcontextlost', fallback);
+    void import('./scene').then(({ createIsland }) => {
+      if (cancelled) return;
+      scene.current = createIsland({ frame, canvas, context, illustration, shore, low, ...initial.current, fallback, show: () => setReady(true) });
+    }).catch(fallback);
+    return () => { stop(); setReady(false); };
+  }, [scene, paused, reduced]);
+
+  return <div className="island" data-ready={ready} ref={viewport} role="group" aria-label="探險選關地圖">
+    <Island nodes={nodes}/>
+    {!paused && !reduced && <canvas aria-hidden="true"/>}
+    <WindRose/>
+    {nodes.map(node => {
+      const { stage, point, label, status } = node;
+      const Icon = symbols[status];
+      const Landmark = stage.isFinalStage ? Castle : status === 'NAVIGATING' ? MapPin : Icon;
+      return <button key={stage.id} type="button" data-stage={status} data-opened={unlocked.includes(stage.id)} className="map-pin"
+        style={{ left: `var(--project-x, ${point[0] / 6.4}%)`, top: `var(--project-y, ${point[1] / 4.4}%)` }}
+        disabled={pending || status === 'LOCKED'} onClick={() => select(node)} aria-label={`${stage.title} · ${label}`}>
+        <Landmark className="flat-landmark" size={stage.isFinalStage ? 43 : 34}/>
+        <span><Icon size={15}/>{stage.isFinalStage ? '終' : stage.orderIndex + 1}</span>
+      </button>;
+    })}
+  </div>;
+}

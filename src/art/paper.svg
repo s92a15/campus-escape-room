@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="280">
+  <filter id="grain" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency=".56" numOctaves="3" stitchTiles="stitch" result="dust"/>
+    <feTurbulence type="fractalNoise" baseFrequency=".026 .016" numOctaves="5" stitchTiles="stitch"/>
+    <feBlend in2="dust" mode="multiply"/>
+    <feColorMatrix values="0 0 0 0 .37 0 0 0 0 .19 0 0 0 0 .045 -1.2 -1.1 -.5 0 .9"/>
+  </filter>
+  <path filter="url(#grain)" opacity=".29" d="M0 0h280v280H0z"/>
+</svg>

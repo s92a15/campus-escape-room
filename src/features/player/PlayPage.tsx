@@ -6,7 +6,7 @@ import {
   Clock,
   Compass,
   Lightbulb,
-  Lock,
+  Flag,
   LogOut,
   Map,
   Megaphone,
@@ -14,14 +14,18 @@ import {
   QrCode,
   ShieldAlert,
   Sparkles,
-  Trophy,
   X,
   ZoomIn,
 } from 'lucide-react';
 import { backend } from '../../services/backend';
 import { startPlayerSync } from '../../services/playerSync';
 import { errorMessage, useAction } from '../../lib/useAction';
-import { computeRemainingSeconds, formatDurationMs } from '../../lib/gameLogic';
+import { formatDurationMs } from '../../lib/gameLogic';
+import { isEnded, useRoomSeconds } from '../../components/ui/RoomCountdown';
+import { chime, SoundButton, WindRose } from '../../components/ui/Adventure';
+import { Report, StarPool } from './Rewards';
+import { ExpeditionMap } from './map/ExpeditionMap';
+import './player.css';
 import { applyTheme } from '../../themes/themes';
 import type { PlayerSafeStageView, PlayerSessionState } from '../../types/domain';
 import { clearPlayerSession, loadPlayerSession } from './JoinPage';
@@ -116,7 +120,23 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
     void refresh();
   });
 
-  const remainingSec = computeRemainingSeconds(state.room, nowMs);
+  const remainingSec = useRoomSeconds(state.room, nowMs);
+  const ended = isEnded(state.room);
+  const previous = useRef(state);
+  const [unlocked, setUnlocked] = useState<string[]>([]);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = state;
+    if (ended || state.room.status !== 'PLAYING') return;
+    const opened = state.stages.filter(stage => stage.status === 'AVAILABLE' && before.stages.some(old => old.id === stage.id && old.status === 'LOCKED'));
+    if (opened.length) setUnlocked(opened.map(stage => stage.id));
+    if (state.isCompleted && !before.isCompleted) chime('finish');
+    else if (state.clearedCount > before.clearedCount) chime('correct');
+    else if (opened.length) chime('unlock');
+    if (state.clearedCount > before.clearedCount) window.scrollTo?.(0, 0);
+  }, [state, ended]);
+  useEffect(() => { window.scrollTo?.(0, 0); }, [activeTab, ended]);
   const timedOut = !state.isCompleted && Boolean(state.room.startedAt) && remainingSec === 0;
   useEffect(() => {
     if (timedOut || state.room.status !== 'PLAYING') {
@@ -154,9 +174,11 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
   const cooldownRemainingSec =
     activeStage?.cooldownUntil ? Math.max(0, Math.ceil((new Date(activeStage.cooldownUntil).getTime() - nowMs) / 1000)) : 0;
 
-  const handleSelectStage = (stage: PlayerSafeStageView) => run(async () => {
+  const handleSelectStage = (stage: PlayerSafeStageView, transition: Promise<void>) => run(async () => {
     if (stage.status === 'LOCKED') return;
     if (stage.status !== 'CLEARED') await backend.selectStage(session.roomId, session.sessionToken, stage.id);
+    await transition;
+    setUnlocked([]);
     setSelectedStageId(stage.id);
     setAnswerText('');
     setSelectedChoices([]);
@@ -177,6 +199,8 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
     if (!activeStage || cooldownRemainingSec > 0) return;
     const payload = activeStage.questionType === 'PASSWORD' ? answerText : selectedChoices;
     const res = await backend.submitAnswer(session.roomId, session.sessionToken, activeStage.id, payload);
+    setAttempt(value => value + 1);
+    if (!res.correct) chime('wrong');
     setFeedback({ kind: res.correct ? 'ok' : 'err', text: res.message });
     if (res.correct) {
       setAnswerText('');
@@ -188,14 +212,22 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
   const handleUnlockHint = () => run(async () => {
     if (!hintConfirm || !activeStage) return;
     const res = await backend.unlockHint(session.roomId, session.sessionToken, activeStage.id, hintConfirm.id, hintConfirm.kind);
+    if (res.ok) chime('unlock');
     setFeedback({ kind: res.ok ? 'ok' : 'err', text: res.message });
     setHintConfirm(null);
     await refresh();
   });
 
+  if (ended) {
+    return <main className="atlas-page results-page">
+      {syncWarning}
+      <Report state={state} seconds={remainingSec} leave={() => { clearPlayerSession(); navigate('/'); }} />
+    </main>;
+  }
+
   if (timedOut) {
     return (
-      <main className="min-h-dvh flex items-center justify-center p-6">
+      <main className="atlas-page flex items-center justify-center p-6">
         <section className="surface-panel max-w-md p-6 flex flex-col gap-4 text-center" role="status">
           {syncWarning}
           {broadcast}
@@ -204,9 +236,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
           <p className="whitespace-pre-wrap">{state.room.outroTimeoutContent}</p>
           <p>總積分：{state.totalScore} 分｜徽章 {state.clearedCount} / {state.totalRequired}</p>
           {myRank > 0 && <p>目前排名：第 {myRank} 名</p>}
-          {state.room.status !== 'ENDED' && state.room.status !== 'ARCHIVED' && (
-            <p className="text-sm text-[var(--ink-muted)]">若主持人加時，將自動回到遊戲。</p>
-          )}
+          <p className="text-sm text-[var(--ink-muted)]">若主持人加時，將自動回到遊戲。</p>
           <button type="button" className="btn-outline" onClick={() => { clearPlayerSession(); navigate('/'); }}>離開房間</button>
         </section>
       </main>
@@ -215,25 +245,26 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
 
   if (state.room.status === 'WAITING') {
     return (
-      <div className="min-h-dvh flex flex-col items-center justify-center px-4 py-10">
-        <div className="surface-panel max-w-[460px] w-full p-6 flex flex-col gap-5 text-center">
+      <div className="atlas-page flex flex-col items-center justify-center px-4 py-10">
+        <div className="lobby surface-panel max-w-[460px] w-full p-6 flex flex-col gap-5 text-center">
           {syncWarning}
           {broadcast}
-          <div className="mx-auto w-14 h-14 rounded-full border-2 border-[var(--primary)] text-[var(--primary)] flex items-center justify-center">
-            <Compass size={28} />
-          </div>
+          <WindRose/>
           <div>
             <h1 className="text-2xl font-bold">{state.room.title}</h1>
             <p className="text-sm text-[var(--ink-muted)] mt-1">
               房間代碼 <span className="font-mono-code font-bold text-[var(--ink)]">{state.room.roomCode}</span>
             </p>
           </div>
-          <div className="surface-muted p-4 text-sm">
+          <div className="squad-flag">
+            <Flag size={24}/>
             <p className="font-semibold">
               {state.player.teamName ? `${state.player.teamName}｜${state.player.displayName}` : state.player.displayName}
             </p>
-            <p className="text-[var(--ink-muted)] mt-1">等待主持人統一開始遊戲，開始後畫面將自動進入冒險。</p>
+            {state.player.teamMembers.length > 0 && <p>{state.player.teamMembers.join('、')}</p>}
           </div>
+          <p className="text-[var(--ink-muted)]">探險隊集結中，主持人開始遊戲後將自動出發。</p>
+          <SoundButton />
           <button
             type="button"
             className="btn-outline"
@@ -250,10 +281,11 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
   }
 
   return (
-    <div className="min-h-dvh flex flex-col pb-24">
-      <header className="sticky top-0 z-30 bg-[var(--surface)] border-b border-[var(--border)]">
+    <div className="player-shell min-h-dvh flex flex-col pb-24">
+      <StarPool count={state.clearedCount}/>
+      <header className="player-hud sticky top-0 z-30">
         {state.room.status !== 'PAUSED' && syncWarning}
-        <div className="max-w-2xl mx-auto px-3 py-2.5 flex items-center justify-between gap-2">
+        <div className="hud-row">
           <div className="flex items-center gap-1.5 min-w-0">
             <Clock size={16} className="text-[var(--primary)] shrink-0" />
             <span className="font-mono-code font-bold text-base">
@@ -267,9 +299,10 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
           <div className="flex items-center gap-1.5 text-sm font-semibold tabular-nums">
             <Award size={16} className="text-[var(--primary)]" />
             <span>
-              徽章 {state.clearedCount} / {state.totalRequired}
+              <span className="hidden sm:inline">徽章 </span>{state.clearedCount}/{state.totalRequired}
             </span>
           </div>
+          <SoundButton compact />
           <button
             type="button"
             aria-label="離開房間"
@@ -282,8 +315,8 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
             <LogOut size={17} />
           </button>
         </div>
-        {state.room.status !== 'PAUSED' && broadcast}
       </header>
+      {state.room.status !== 'PAUSED' && broadcast}
 
       {state.room.status === 'PAUSED' && (
         <div className="fixed inset-0 z-50 bg-[var(--backdrop)] flex items-center justify-center p-6">
@@ -297,25 +330,14 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
         </div>
       )}
 
-      <main className="flex-1 max-w-2xl w-full mx-auto px-4 py-5 flex flex-col gap-5">
+      <main className="player-content flex-1 w-full mx-auto px-4 py-5 flex flex-col gap-5">
         {activeTab !== 'stage' && feedback?.kind === 'err' && (
           <p role="alert" className="p-3 text-sm text-[var(--danger)] bg-[var(--danger-bg)]">{feedback.text}</p>
         )}
-        {state.isCompleted && (
-          <div className="surface-panel p-5 border-2 border-[var(--success)] bg-[var(--success-bg)] flex flex-col gap-2">
-            <div className="flex items-center gap-2 text-[var(--success)] font-bold text-lg">
-              <Trophy size={22} />
-              恭喜全員通關！
-            </div>
-            <p className="text-sm">{state.room.outroSuccessContent}</p>
-            <p className="text-sm font-semibold tabular-nums">
-              總積分：{state.totalScore} 分｜已集滿 {state.clearedCount} / {state.totalRequired} 枚徽章
-            </p>
-          </div>
-        )}
+        {state.isCompleted && <Report state={state} seconds={remainingSec}/>}
 
         {activeTab === 'map' && (
-          <section className="flex flex-col gap-4">
+          <section className="map-section flex flex-col gap-4">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h1 className="text-xl font-bold">{state.room.title}</h1>
@@ -328,71 +350,12 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
             {teamStage && <p role="status" className="text-sm text-[var(--ink-muted)]">
               本場不可分頭挑戰，請與隊友一起完成「{teamStage.title}」。
             </p>}
-            <div className="grid grid-cols-1 gap-3">
-              {state.stages.map((stage) => {
-                const teamBlocked = Boolean(teamStage) && stage.status === 'AVAILABLE';
-                const locked = stage.status === 'LOCKED' || teamBlocked;
-                const statusLabel =
-                  stage.status === 'CLEARED'
-                    ? '已獲得徽章'
-                    : stage.status === 'SOLVING'
-                    ? '解題中'
-                    : stage.status === 'NAVIGATING'
-                    ? '前往中'
-                    : stage.status === 'LOCKED'
-                    ? '未解鎖'
-                    : teamBlocked
-                    ? '請先完成隊伍目前的關卡'
-                    : '可前往挑戰';
-                const badgeClass =
-                  stage.status === 'CLEARED'
-                    ? 'bg-[var(--success-bg)] text-[var(--success)]'
-                    : stage.status === 'SOLVING'
-                    ? 'bg-[var(--warning-bg)] text-[var(--warning)]'
-                    : 'bg-[var(--surface-muted)] text-[var(--ink-muted)]';
-
-                return (
-                  <button
-                    key={stage.id}
-                    type="button"
-                    disabled={pending || locked}
-                    onClick={() => handleSelectStage(stage)}
-                    className={`surface-panel p-4 flex items-center gap-4 text-left w-full ${
-                      locked ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer hover:border-[var(--primary)]'
-                    }`}
-                  >
-                    <BadgeEmblem badge={stage.badgeConfig} themeId={state.room.themeId} unlocked={stage.status === 'CLEARED'} size="md" />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-base">
-                          {stage.isFinalStage ? '最終壓軸關' : `第 ${stage.orderIndex + 1} 關`} · {stage.title}
-                        </span>
-                        {stage.isRecommendedStart && !locked && (
-                          <span className="text-xs px-2 py-0.5 rounded-[var(--radius-sm)] bg-[var(--primary)] text-[var(--primary-ink)]">
-                            推薦起點
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-1.5 flex items-center gap-2 flex-wrap text-xs">
-                        <span className={`px-2 py-0.5 rounded-[var(--radius-sm)] font-medium ${badgeClass}`}>
-                          {statusLabel}
-                        </span>
-                        <span className="text-[var(--ink-muted)] tabular-nums">基礎 {stage.baseScore} 分</span>
-                        {stage.status === 'CLEARED' && (
-                          <span className="text-[var(--success)] font-semibold tabular-nums">{stage.earnedScore} 分</span>
-                        )}
-                      </div>
-                    </div>
-                    {locked && <Lock size={18} className="text-[var(--ink-muted)] shrink-0" />}
-                  </button>
-                );
-              })}
-            </div>
+            <ExpeditionMap state={state} teamBusy={Boolean(teamStage)} pending={pending} unlocked={unlocked} onSelect={handleSelectStage}/>
           </section>
         )}
 
         {activeTab === 'stage' && activeStage && (
-          <section className="flex flex-col gap-5">
+          <section className="stage-page flex flex-col gap-5">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h1 className="text-xl font-bold">
@@ -415,7 +378,9 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
 
             {feedback && (
               <div
+                key={attempt}
                 role="status"
+                data-feedback={feedback.kind}
                 className={`px-4 py-3 rounded-[var(--radius-sm)] text-sm font-medium ${
                   feedback.kind === 'ok'
                     ? 'bg-[var(--success-bg)] text-[var(--success)]'
@@ -428,12 +393,12 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
 
             {/* 前往階段 */}
             {activeStage.status === 'NAVIGATING' && (
-              <div className="surface-panel p-5 flex flex-col gap-4">
+              <div className="puzzle-note surface-panel p-5 flex flex-col gap-4">
                 <h2 className="font-bold text-base">前往目的地謎語</h2>
                 <p className="text-base leading-relaxed whitespace-pre-wrap">{activeStage.routeRiddle}</p>
 
                 {activeStage.routeHints.map((rh) => (
-                  <div key={rh.id} className="surface-muted p-3 text-sm">
+                  <div key={rh.id} className="hint-strip surface-muted p-3 text-sm">
                     {rh.unlocked ? (
                       <p>{rh.content}</p>
                     ) : (
@@ -497,7 +462,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
             {/* 解題與已通關階段 */}
             {(activeStage.status === 'SOLVING' || activeStage.status === 'CLEARED') && (
               <>
-                <div className="flex flex-col gap-4 pb-4 border-b border-[var(--border)]">
+                <div className="puzzle-note surface-panel p-5 flex flex-col gap-4">
                   <h2 className="font-bold text-base">現場線索與題目</h2>
                   <p className="text-base leading-relaxed whitespace-pre-wrap">{activeStage.questionContent}</p>
 
@@ -547,7 +512,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
                         ? Math.max(0, Math.ceil((new Date(activeStage.arrivedAt).getTime() + hint.unlockDelaySec * 1000 - nowMs) / 1000))
                         : 0;
                     return (
-                      <div key={hint.id} className="surface-panel p-3.5">
+                      <div key={hint.id} className="hint-strip p-3.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-sm">
                             {hint.title}（{hint.penaltyPoints > 0 ? `-${hint.penaltyPoints} 分` : '免費'}）
@@ -578,7 +543,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
 
                 {/* 已通關慶祝或作答區 */}
                 {activeStage.status === 'CLEARED' ? (
-                  <div className="surface-panel p-5 bg-[var(--success-bg)] border-[var(--success)] flex flex-col gap-3">
+                  <div className="reward-note surface-panel p-5 flex flex-col gap-3">
                     <div className="flex items-center gap-3">
                       <BadgeEmblem badge={activeStage.badgeConfig} themeId={state.room.themeId} unlocked size="md" />
                       <div>
@@ -701,7 +666,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
         )}
       </main>
 
-      <nav className="fixed bottom-0 inset-x-0 z-30 bg-[var(--surface)] border-t border-[var(--border)]">
+      <nav className="player-nav fixed bottom-0 inset-x-0 z-30 bg-[var(--surface)] border-t border-[var(--border)]">
         <div className="max-w-2xl mx-auto grid grid-cols-3">
           {[
             { id: 'map' as const, label: '選關地圖', icon: Map },
@@ -714,6 +679,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(item.id)}
                 className={`min-h-[58px] flex flex-col items-center justify-center gap-0.5 text-xs font-medium cursor-pointer ${
                   active ? 'bg-[var(--warning-bg)] text-[var(--primary)] font-bold' : 'text-[var(--ink-muted)]'

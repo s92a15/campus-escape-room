@@ -1,0 +1,38 @@
+import type { PlayerSafeStageView, StageStatus } from '../../../types/domain';
+
+export type Point = [number, number];
+export const shore: Point[] = [
+  [30,245],[56,210],[40,178],[66,145],[105,136],[128,90],[178,91],[214,54],[263,69],[306,54],[342,72],
+  [419,40],[458,65],[509,65],[535,92],[586,121],[582,163],[612,197],[599,244],[619,280],[588,318],
+  [561,313],[537,351],[484,342],[436,378],[372,365],[318,393],[281,374],[213,387],[194,359],[130,364],
+  [107,344],[61,335],[66,300],[31,279],
+];
+const locations: Point[][] = [
+  [], [[320,235]], [[178,265],[459,180]], [[124,274],[304,151],[503,264]],
+  [[125,274],[232,148],[395,286],[509,165]],
+  [[108,282],[183,136],[300,288],[402,137],[516,265]],
+  [[118,267],[177,137],[312,151],[313,310],[510,273],[487,143]],
+];
+export const perIsland = locations.length - 1;
+export const legends: Record<StageStatus, string> = {
+  LOCKED: '未解鎖', AVAILABLE: '可前往挑戰', CLEARED: '已獲得徽章', SOLVING: '解題中', NAVIGATING: '前往中',
+};
+
+export function markers(stages: PlayerSafeStageView[], teamBusy: boolean) {
+  return stages.map((stage, index) => {
+    const blocked = teamBusy && stage.status === 'AVAILABLE';
+    const status: StageStatus = blocked ? 'LOCKED' : stage.status;
+    return { stage, status, label: blocked ? '請先完成隊伍目前的關卡' : legends[status],
+      point: locations[Math.min(perIsland, stages.length - Math.floor(index / perIsland) * perIsland)][index % perIsland] };
+  });
+}
+export type Marker = ReturnType<typeof markers>[number];
+
+export function trail(nodes: Marker[]) {
+  return nodes.map(({ point: [left, top] }, index) => {
+    if (!index) return `M${left} ${top}`;
+    const [priorLeft, priorTop] = nodes[index - 1].point;
+    const middle = (priorTop + top) / 2;
+    return `C${priorLeft + 72} ${middle + 65} ${left - 72} ${middle - 65} ${left} ${top}`;
+  }).join(' ');
+}

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Compass, KeyRound, QrCode, Users } from 'lucide-react';
+import { ArrowRight, KeyRound, QrCode, Users, Shield, UserRound, IdCard, Ticket, WandSparkles } from 'lucide-react';
+import { SoundButton, WindRose } from '../../components/ui/Adventure';
+import campus from '../../art/campus.svg';
 import { isDemoMode } from '../../services/backendConfig';
 import { isRoomCode, prepareJoin, roomCodeError, scannedRoomCode, type RoomInfo } from '../../lib/joinForm';
 import { SEED_ROOM_CODE } from '../../data/demoRoom';
@@ -103,35 +105,23 @@ export function JoinPage() {
   const saved = loadPlayerSession();
 
   return (
-    <div className="min-h-dvh flex flex-col">
-      <header className="border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="inline-flex items-center justify-center w-9 h-9 rounded-full border-2 border-[var(--primary)] text-[var(--primary)] shrink-0">
-              <Compass size={20} />
-            </span>
-            <span className="font-display font-bold text-lg truncate">謎境校園</span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {isDemoMode && (
-              <span className="hidden sm:inline-flex items-center px-2.5 py-1 text-xs rounded-[var(--radius-sm)] bg-[var(--surface-muted)] text-[var(--ink-muted)] border border-[var(--border)]">
-                本機即時示範模式
-              </span>
-            )}
-            <button type="button" className="btn-outline text-sm" onClick={() => navigate('/host')}>
-              主持人登入
-            </button>
-          </div>
-        </div>
+    <div className="expedition-join">
+      <header className="join-tools">
+        <SoundButton />
+        <button type="button" className="btn-outline" onClick={() => navigate('/host')}><Shield size={18}/>主持人登入</button>
       </header>
-
-      <main className="flex-1 flex flex-col items-center justify-center px-4 py-8">
-        <div className="w-full max-w-[440px] flex flex-col gap-6">
-          <div className="flex flex-col gap-2">
-            <h1 className="text-3xl font-bold tracking-tight">加入解謎冒險</h1>
-            <p className="text-[var(--ink-muted)]">輸入房碼或掃描現場海報，立即與隊友出發。</p>
+      <main className="join-world">
+        <div className="campus-art">
+          <div className="game-logo">
+            <h1 aria-label="謎境校園">{'謎境校園'.split('').map(letter => <span key={letter}>{letter}</span>)}</h1>
+            <div className="ribbon"><span>校園實境解謎冒險</span></div>
           </div>
-
+          <img src={campus} alt="" fetchPriority="high" />
+          <WindRose />
+        </div>
+        <div className="join-sheet">
+          <WindRose wax />
+          <h2 className="ornament-title">加入冒險</h2>
           {saved && (
             <div className="surface-muted px-4 py-3 flex items-center justify-between gap-3 border border-[var(--border)]">
               <span className="text-sm font-medium">偵測到進行中的遊戲進度</span>
@@ -143,21 +133,22 @@ export function JoinPage() {
             </div>
           )}
 
-          <fieldset disabled={busy} className="surface-panel p-5 sm:p-6 flex flex-col gap-5 min-w-0">
-            <button type="button" className="btn-primary w-full text-base" onClick={() => setScannerOpen(true)}>
-              <QrCode size={20} />
-              掃描房間 QR Code 加入
+          <fieldset disabled={busy} className="join-form">
+            <button type="button" className="btn-secondary scan-button" onClick={() => setScannerOpen(true)}>
+              <QrCode size={23} />掃描 QR Code 加入
             </button>
-
-            <div className="flex items-center gap-3 text-xs text-[var(--ink-muted)]">
-              <span className="flex-1 border-t border-[var(--border)]" />
-              <span>或輸入房間代碼</span>
-              <span className="flex-1 border-t border-[var(--border)]" />
+            <div className="join-divider">或手動輸入</div>
+            <div className="code-heading">
+              <label htmlFor="room-code-input"><Ticket size={18}/>房間代碼 <small>6 碼</small></label>
+              {isDemoMode && roomCode !== SEED_ROOM_CODE && (
+                <button type="button" title={`帶入示範房間 ${SEED_ROOM_CODE}（百年校史館之謎）`} onClick={() => setRoomCode(SEED_ROOM_CODE)}>
+                  <WandSparkles size={15}/>填入示範房碼
+                </button>
+              )}
             </div>
-
             <CharacterSlotInput
               id="room-code-input"
-              label="輸入 6 碼房間代碼"
+              label="房間代碼"
               value={roomCode}
               onChange={setRoomCode}
               preserveOverflow
@@ -165,28 +156,18 @@ export function JoinPage() {
               uppercase
             />
 
-            {isDemoMode && roomCode !== SEED_ROOM_CODE && (
-              <button
-                type="button"
-                className="text-sm text-[var(--primary)] font-medium underline underline-offset-4 self-center cursor-pointer"
-                onClick={() => setRoomCode(SEED_ROOM_CODE)}
-              >
-                帶入範例示範房間 {SEED_ROOM_CODE}（百年校史館之謎）
-              </button>
-            )}
-
             {roomInfo && (
               <div className="surface-muted px-3.5 py-2.5 flex items-center justify-between gap-2 text-sm border border-[var(--border)]">
-                <span className="font-semibold truncate">{roomInfo.title}</span>
+                <span className="font-semibold">{roomInfo.title}</span>
                 <span className="text-xs px-2 py-0.5 rounded-[var(--radius-sm)] bg-[var(--surface)] text-[var(--ink-muted)] shrink-0">
-                  {roomInfo.status === 'WAITING' ? '候場中' : roomInfo.status === 'PLAYING' ? '進行中' : roomInfo.status}
+                  {roomInfo.status === 'WAITING' ? '候場中' : roomInfo.status === 'PLAYING' ? '進行中' : roomInfo.status === 'PAUSED' ? '已暫停' : '已結束'}
                 </span>
               </div>
             )}
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="player-name" className="text-sm font-medium text-[var(--ink-muted)]">
-                你的冒險暱稱（必填，最多 20 字）
+                <UserRound size={17}/>冒險暱稱 <small>必填，最多 20 字</small>
               </label>
               <input
                 id="player-name"
@@ -201,7 +182,7 @@ export function JoinPage() {
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="player-meta" className="text-sm font-medium text-[var(--ink-muted)]">
-                班級座號{roomInfo?.requireClassSeat ? '（必填）' : '（選填）'}
+                <IdCard size={18}/>班級座號 <small>{roomInfo?.requireClassSeat ? '必填' : '選填'}</small>
               </label>
               <input
                 id="player-meta"
@@ -262,15 +243,16 @@ export function JoinPage() {
                 重新查詢房間
               </button>
             ) : (
-              <button type="button" className="btn-secondary w-full text-base" disabled={busy || checking} onClick={handleJoin}>
+              <button type="button" className="btn-primary enter-button" disabled={busy || checking} onClick={handleJoin}>
                 {checking ? '確認房間中…' : busy ? '加入中...' : '進入大廳'}
+                <ArrowRight size={21}/>
               </button>
             )}
           </fieldset>
 
           <button
             type="button"
-            className="text-sm text-[var(--ink-muted)] underline underline-offset-4 self-center inline-flex items-center gap-1.5 cursor-pointer"
+            className="recover-button"
             disabled={busy}
             onClick={() => {
               setRecoverRoomCode(roomCode);
@@ -279,7 +261,7 @@ export function JoinPage() {
             }}
           >
             <KeyRound size={15} />
-            意外斷線？輸入 6 碼重連碼接續進度
+            斷線了？使用重連碼接續進度
           </button>
         </div>
       </main>

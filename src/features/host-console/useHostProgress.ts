@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { isEnded } from '../../components/ui/RoomCountdown';
 import type { HostConsoleState, StageProgress } from '../../types/domain';
 
 export function useHostProgress(state: HostConsoleState | null) {
@@ -16,7 +17,7 @@ export function useHostProgress(state: HostConsoleState | null) {
       stages.set(stageId, progress);
       byParticipant.set(participantId, stages);
       const start = arrivedAt ?? startedNavigatingAt;
-      if (!start || status === 'CLEARED') continue;
+      if (!start || status === 'CLEARED' || (state && isEnded(state.room))) continue;
       const deadline = Date.parse(start) + threshold;
       if (deadline <= now) {
         stuckParticipants.add(participantId);

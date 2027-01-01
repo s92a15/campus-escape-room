@@ -41,6 +41,19 @@ async function fixture(params: Partial<CreateRoomParams> = {}, orderMode: GameBl
 }
 
 describe('game rules', () => {
+  it('rejects answers, arrival and hints after the host ends a live challenge', async () => {
+    const { room, join, play, arrive, answer, stages, host } = await fixture();
+    const { sessionToken } = await join('A');
+    await play();
+    expect((await arrive(sessionToken)).ok).toBe(true);
+    await game.updateRoomStatus(room.id, 'ENDED');
+    const before = await host();
+    expect(await answer(sessionToken)).toMatchObject({ correct: false, message: expect.stringContaining('已結束') });
+    expect((await arrive(sessionToken)).ok).toBe(false);
+    expect((await game.unlockHint(room.id, sessionToken, stages[0].id, 'hint', 'puzzle')).ok).toBe(false);
+    expect((await host()).progress).toEqual(before.progress);
+  });
+
   it('requires class and seat before creating a player or team when the host requests them', async () => {
     const { join, host, room } = await fixture({ requireClassSeat: true, playMode: 'TEAM', teamRule: 'PLAYER_CREATE' });
     await expect(join('A', undefined, 'Group')).rejects.toThrow(/班級座號/);

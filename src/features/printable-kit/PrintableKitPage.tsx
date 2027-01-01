@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Printer } from 'lucide-react';
+import { ArrowLeft, ClipboardCheck, Printer } from 'lucide-react';
 import { backend } from '../../services/backend';
 import { applyTheme } from '../../themes/themes';
 import type { GameBlueprint } from '../../types/domain';
 import { QrCodeCanvas } from '../../components/ui/QrCodeCanvas';
+import { WindRose } from '../../components/ui/Adventure';
+import '../../styles/host.css';
 
 export function PrintableKitPage() {
   const { blueprintId } = useParams();
@@ -30,15 +32,13 @@ export function PrintableKitPage() {
   const printableProps = bp.props.filter((p) => p.usageType === 'PRINTABLE_POSTER');
 
   return (
-    <div className="min-h-dvh bg-[var(--bg)]">
-      <header className="no-print sticky top-0 z-20 border-b border-[var(--border)] bg-[var(--surface)] px-4 h-16 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+    <div className="print-kit min-h-dvh">
+      <header className="no-print field-bar kit-bar">
+          <strong className="font-display">A4 現場道具列印包：{bp.title}</strong>
           <button type="button" className="btn-outline text-sm" onClick={() => navigate(`/host/studio/${bp.id}`)}>
             <ArrowLeft size={16} />
             返回編輯器
           </button>
-          <span className="font-bold truncate">A4 現場道具列印包：{bp.title}</span>
-        </div>
         <button type="button" className="btn-primary text-sm" onClick={() => window.print()}>
           <Printer size={16} />
           列印 / 存成 PDF
@@ -49,7 +49,8 @@ export function PrintableKitPage() {
         {/* 第 1 頁：各關卡到達驗證 QR */}
         {bp.stages.map((stage, idx) => (
           <section key={stage.id} className="print-sheet flex flex-col items-center justify-between text-center gap-6">
-            <div>
+            <div className="station-heading">
+              <WindRose />
               <p className="text-sm font-medium text-[var(--ink-muted)]">{bp.title}</p>
               <h1 className="text-3xl font-bold mt-2">
                 {stage.isFinalStage ? '最終壓軸關' : `第 ${idx + 1} 關`} · {stage.title}
@@ -58,14 +59,14 @@ export function PrintableKitPage() {
 
             {stage.arrivalMode === 'QR_CODE' ? (
               <div className="flex flex-col items-center gap-4">
-                <div className="p-5 bg-white border-2 border-[var(--border-strong)] rounded-[var(--radius-md)]">
+                <div className="station-qr bg-white border-2 border-[var(--border-strong)] rounded-[var(--radius-md)]">
                   <QrCodeCanvas value={stage.arrivalToken} size={260} />
                 </div>
                 <p className="text-lg font-bold">抵達現場後，請開啟遊戲掃描此 QR Code 解鎖題目</p>
                 <p className="text-sm font-mono-code text-[var(--ink-muted)]">驗證代碼：{stage.arrivalToken}</p>
               </div>
             ) : stage.arrivalMode === 'LOCATION_CODE' ? (
-              <div className="p-10 border-2 border-[var(--border-strong)] rounded-[var(--radius-md)] bg-[var(--surface-muted)]">
+              <div className="station-code border-2 border-[var(--border-strong)] rounded-[var(--radius-md)] bg-[var(--surface-muted)]">
                 <p className="text-lg mb-3">現場地點暗號</p>
                 <p className="text-5xl font-bold font-mono-code tracking-widest">{stage.arrivalCode}</p>
               </div>
@@ -112,7 +113,7 @@ export function PrintableKitPage() {
         {/* 最後 1 頁：場地張貼檢核表 */}
         <section className="print-sheet flex flex-col gap-5">
           <div>
-            <h1 className="text-2xl font-bold">場地張貼檢核表（Setup Checklist）</h1>
+            <h1 className="field-heading"><ClipboardCheck />場地張貼檢核表</h1>
             <p className="text-sm text-[var(--ink-muted)] mt-1">
               劇本：{bp.title} · 遊戲網址：{baseUrl}
             </p>

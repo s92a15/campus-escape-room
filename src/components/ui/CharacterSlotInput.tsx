@@ -93,7 +93,7 @@ export function CharacterSlotInput({
         </label>
       )}
       <div
-        className="relative flex flex-wrap items-center justify-center gap-2 w-full"
+        className="code-slots relative flex flex-wrap items-center justify-center gap-2 w-full"
         onClick={() => inputRef.current?.focus()}
       >
         <input

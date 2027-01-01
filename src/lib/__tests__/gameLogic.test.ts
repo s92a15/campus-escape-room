@@ -4,6 +4,7 @@ import {
   checkAnswer,
   computeAnswerSlotCount,
   computeEffectiveElapsedMs,
+  computeRemainingSeconds,
   computeStageScore,
   exportLeaderboardCsv,
   generateCode,
@@ -19,6 +20,13 @@ const defaultMatch: MatchOptions = {
   normalizeFullWidth: true,
   ignorePunctuation: true,
 };
+
+it('freezes the remaining time at the recorded end, excluding pauses even when viewed later', () => {
+  const room = { startedAt: new Date(0).toISOString(), endedAt: new Date(35000).toISOString(),
+    pausedAt: null, totalPausedMs: 10000, timeLimitSec: 60 };
+  expect(computeRemainingSeconds(room, 35000)).toBe(35);
+  expect(computeRemainingSeconds(room, 90000)).toBe(35);
+});
 
 describe('normalizeAnswer & checkAnswer', () => {
   it('normalizes case, whitespace, fullwidth chars, and punctuation', () => {

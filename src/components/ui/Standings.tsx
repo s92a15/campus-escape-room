@@ -1,0 +1,30 @@
+import { Award, Trophy } from 'lucide-react';
+import type { LeaderboardEntry } from '../../types/domain';
+import './standings.css';
+
+export function Standings({ entries, self, podium = false, final = false }: {
+  entries: LeaderboardEntry[]; self?: string; podium?: boolean; final?: boolean;
+}) {
+  return <section className="standings">
+    <h2><Trophy size={24}/>{final ? '最終排行榜' : '即時戰況排行榜'}</h2>
+    {!entries.length && <p className="empty-note">尚無排名，等待探險隊加入。</p>}
+    {podium && entries.length > 0 && <div className="podium" role="list" aria-label="前三名頒獎台">
+      {entries.slice(0, 3).map((entry, index) => <div key={entry.participantId} className="plinth" role="listitem" data-place={index + 1}>
+        <strong>{entry.name}</strong>
+        <span>{entry.totalScore} 分</span>
+        <small>徽章 {entry.clearedCount}/{entry.totalRequired}</small>
+        <div><b className="rank-medal"><span className="sr-only">第</span>{index + 1}<span className="sr-only">名</span></b></div>
+      </div>)}
+    </div>}
+    <ol start={podium ? 4 : 1}>
+      {entries.slice(podium ? 3 : 0).map((entry, index) => {
+        const rank = index + (podium ? 4 : 1);
+        return <li key={entry.participantId} data-place={rank} aria-current={entry.participantId === self}>
+          <b className="rank-medal">{rank}</b><strong>{entry.name}</strong>
+          <small><Award size={16} aria-label="徽章"/>{entry.clearedCount}/{entry.totalRequired}</small>
+          <b>{entry.totalScore} 分</b>
+        </li>;
+      })}
+    </ol>
+  </section>;
+}

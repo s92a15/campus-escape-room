@@ -38,7 +38,7 @@ export function BadgeEmblem({ badge, themeId, unlocked, size = 'md' }: BadgeEmbl
 
   return (
     <div
-      className="inline-flex items-center justify-center shrink-0"
+      className={`emblem inline-flex items-center justify-center shrink-0 ${unlocked ? 'earned' : ''}`}
       style={{
         width: dim,
         height: dim,
