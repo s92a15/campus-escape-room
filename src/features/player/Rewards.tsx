@@ -72,11 +72,15 @@ export function Report({ state, seconds, leave, settlement }: {
   const elapsed = entry?.isCompleted || (ended && state.room.endedAt) ? entry?.effectiveElapsedMs : undefined;
   const everyone = state.leaderboard.length > 0 && state.leaderboard.every(item => item.isCompleted);
   const result = everyone && state.leaderboard.length > 1 ? '全員通關' : state.room.playMode === 'TEAM' ? '全隊通關' : '你已通關';
+  const participantName = state.player.teamName || state.player.displayName;
   return <section className="report-scroll surface-panel">
     <WindRose wax />
     <div className="report-summary">
       <h1><Reading>{ended ? '遊戲已結束' : '恭喜完成挑戰！'}</Reading></h1>
-      <p><Reading>{state.room.title} ·</Reading> <ReadingName>{state.player.teamName || state.player.displayName}</ReadingName></p>
+      <p className="report-identity">
+        <Reading>{state.room.title}</Reading>
+        <strong title={participantName}><ReadingName>{participantName}</ReadingName></strong>
+      </p>
       <div className="report-stamp"><Trophy size={21}/><Reading>{state.isCompleted ? result : '探險結束'}</Reading></div>
       <strong className="final-score"><Reading>{pending ? '暫計分數' : ended ? '最終分數' : '完賽分數'}：{state.totalScore} 分</Reading></strong>
       {settlement?.connection === 'closed' && <p><Reading>部分紀錄未計分。徽章留在本機，排名以主持台為準。</Reading></p>}

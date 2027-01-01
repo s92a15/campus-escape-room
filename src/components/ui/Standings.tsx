@@ -11,7 +11,7 @@ export function Standings({ entries, self, podium = false, final = false }: {
     {!entries.length && <p className="empty-note"><Reading>{final ? '本場沒有參賽紀錄。' : '尚無排名，等待玩家加入。'}</Reading></p>}
     {podium && entries.length > 0 && <div className="podium" role="list" aria-label="前三名頒獎台">
       {entries.slice(0, 3).map((entry, index) => <div key={entry.participantId} className="plinth" role="listitem" data-place={index + 1}>
-        <strong><ReadingName>{entry.name}</ReadingName></strong>
+        <strong title={entry.name}><ReadingName>{entry.name}</ReadingName></strong>
         <span><Reading>{entry.totalScore} 分</Reading></span>
         <small><Reading>徽章 {entry.clearedCount}/{entry.totalRequired}</Reading></small>
         <div><b className="rank-medal"><span className="sr-only">第</span>{index + 1}<span className="sr-only">名</span></b></div>
@@ -21,7 +21,7 @@ export function Standings({ entries, self, podium = false, final = false }: {
       {entries.slice(podium ? 3 : 0).map((entry, index) => {
         const rank = index + (podium ? 4 : 1);
         return <li key={entry.participantId} data-place={rank} aria-current={entry.participantId === self}>
-          <b className="rank-medal">{rank}</b><strong><ReadingName>{entry.name}</ReadingName></strong>
+          <b className="rank-medal">{rank}</b><strong title={entry.name}><ReadingName>{entry.name}</ReadingName></strong>
           <small><Award size={16} aria-label="徽章"/>{entry.clearedCount}/{entry.totalRequired}</small>
           <b><Reading>{entry.totalScore} 分</Reading></b>
         </li>;

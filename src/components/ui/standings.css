@@ -1,4 +1,10 @@
 .standings { text-align: left; font-variant-numeric: tabular-nums; min-width: 0; }
+.standings strong, .report-identity strong {
+  display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+:is(.standings, .report-identity) strong > .reading {
+  display: block; overflow: hidden; text-overflow: ellipsis; line-height: 1.6;
+}
 .standings h2 {
   display: flex;
   align-items: center;
@@ -79,7 +85,7 @@
 .qr-sign canvas { max-width: 100%; height: auto !important; }
 .projection .standings { font-size: clamp(1rem, 1.5vw, 1.75rem); }
 .projection .standings h2 { font-size: 1.5em; }
-.final-board { width: min(100%, 1220px); margin-inline: auto; }
+.final-board { width: min(100%, 1220px); margin-inline: auto; align-items: safe center; }
 .podium {
   display: flex;
   justify-content: center;
@@ -89,7 +95,7 @@
   margin-bottom: 1em;
   border-bottom: 4px double var(--border-strong);
 }
-.plinth { width: 33.333%; min-width: 0; display: grid; gap: .18em; text-align: center; }
+.plinth { width: 33.333%; min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); gap: .18em; text-align: center; }
 .plinth strong { font: 900 1.2em/1.35 var(--font-display); }
 .plinth span { font-weight: 800; }
 .plinth small { color: var(--ink-muted); }

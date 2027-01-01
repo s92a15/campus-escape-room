@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Link2, Map, Plus, Printer, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, Check, Link2, Map, Plus, Printer, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
 import { backend } from '../../services/backend';
 import { errorMessage, showError, useAction } from '../../lib/useAction';
 import { applyTheme, themeArt, THEME_LIST, THEMES } from '../../themes/themes';
@@ -116,6 +116,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
   const choiceAnswers = activeStage?.acceptedAnswers.filter(answer => activeStage.choices.includes(answer)) ?? [];
   const slotInfo = activeStage ? computeAnswerSlotCount(activeStage.acceptedAnswers, activeStage.answerSlotCountOverride) : null;
   const issues = publishIssues(bp);
+  const incomplete = new Set<Section>(issues.filter(issue => !issue.stage || issue.stage.id === activeStage?.id).map(issue => issue.section));
 
   useEffect(() => { applyTheme(bp.themeId); }, [bp.themeId]);
   useEffect(() => {
@@ -298,8 +299,20 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
         </aside>
         <main className="stage-editor surface-panel">
           <nav className="editor-tabs" aria-label="編輯項目">
-            {sections.map(item => <button type="button" key={item} aria-pressed={section === item}
-              disabled={!activeStage && item !== '劇本'} onClick={() => setSection(item)}>{item}</button>)}
+            {sections.map((item, index) => {
+              const assistant = item === 'AI 助手';
+              const disabled = !activeStage && item !== '劇本';
+              const ready = !assistant && !disabled && !incomplete.has(item);
+              return <button type="button" key={item} aria-pressed={section === item} disabled={disabled}
+                aria-description={assistant || disabled ? undefined : `步驟 ${index + 1}，${ready ? '已符合發布條件' : '待補齊'}`}
+                onClick={() => setSection(item)}>
+                {assistant ? <Sparkles size={18} aria-hidden="true"/> :
+                  <span aria-hidden="true" className="step-number" data-step={index + 1}>
+                    {ready && <Check size={12} strokeWidth={3}/>}
+                  </span>}
+                {item}
+              </button>;
+            })}
           </nav>
           <section className="editor-fields" aria-label={section} key={`${activeStage?.id}:${section}`}>
           {section === '劇本' && <>

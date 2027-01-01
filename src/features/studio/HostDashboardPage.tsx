@@ -7,6 +7,7 @@ import {
   CalendarDays,
   Copy,
   Download,
+  Ellipsis,
   LogOut,
   MonitorPlay,
   Play,
@@ -23,8 +24,8 @@ import { errorMessage, useAction } from '../../lib/useAction';
 import { importBlueprintJson, prepareNewBlueprint } from '../../services/importBlueprint';
 import { applyTheme, THEMES } from '../../themes/themes';
 import { createSeedBlueprint } from '../../data/seedBlueprint';
-import { downloadTextFile } from '../../lib/gameLogic';
-import { blankBlueprint, blueprintDescription, draftKey, publishIssues } from '../../lib/blueprint';
+import { downloadTextFile, presetTeamError } from '../../lib/gameLogic';
+import { blankBlueprint, blueprintDescription, publishIssues } from '../../lib/blueprint';
 import type { GameBlueprint, HostAccount, HostAiSettings, PlayMode, RoomSession, TeamRule } from '../../types/domain';
 import { HostSession } from '../auth/HostSession';
 import { ModelSettings } from './ModelSettings';
@@ -42,6 +43,11 @@ interface Library {
   rooms: RoomSession[];
 }
 
+type LocalDraft = NonNullable<ReturnType<typeof readDraft>>;
+type DeleteTarget =
+  | { kind: 'draft'; copy: LocalDraft }
+  | { kind: 'blueprint'; saved: GameBlueprint; copy: LocalDraft | null };
+
 let lastLibrary: Library | null = null;
 
 const archiveKey = (blueprint: GameBlueprint) => `studio:archived:${blueprint.ownerId}:${blueprint.id}`;
@@ -58,14 +64,18 @@ function libraryCard(saved: GameBlueprint) {
   const preview = record && !sameContent(record.draft, saved) ? record.draft : saved;
   const draft = preview !== saved || publishIssues(saved).length > 0;
   const stale = draft && staleDraft(preview !== saved && record ? record.backedUpAt : Date.parse(saved.updatedAt));
-  return { saved, preview, archived, draft, stale };
+  return { saved, preview, archived, draft, stale, copy: record ?? null };
 }
 
 function libraryTitle(blueprint: GameBlueprint) {
   return blueprint.title.trim() || `未命名劇本 · ${blueprint.id.slice(-4).toUpperCase()}`;
 }
 
-function DraftNotice({ ownerId, drafts }: { ownerId: string; drafts: ReturnType<typeof extraDrafts> }) {
+function DraftNotice({ ownerId, drafts, onDelete }: {
+  ownerId: string;
+  drafts: ReturnType<typeof extraDrafts>;
+  onDelete: (copy: LocalDraft) => void;
+}) {
   const navigate = useNavigate();
   const key = `studio:dismissed-drafts:${ownerId}`;
   const version = JSON.stringify(drafts.map(item => [item.key, item.backedUpAt]).sort());
@@ -78,10 +88,11 @@ function DraftNotice({ ownerId, drafts }: { ownerId: string; drafts: ReturnType<
       setDismissed(version);
       try { localStorage.setItem(key, version); } catch {}
     }}><X size={18}/></button>
-    {drafts.map(({ key, draft, branch, backedUpAt }) => <div className="flex flex-wrap items-center gap-2" key={key}>
-      <strong>{libraryTitle(draft)} · 共 {draft.stages.length} 關</strong>
-      {staleDraft(backedUpAt) && <span>{staleNotice}</span>}
-      <button className="entry-link" onClick={() => navigate(`/host/studio/${draft.id}${branch ? `?draft=${encodeURIComponent(branch)}` : ''}`)}>還原本機草稿</button>
+    {drafts.map(copy => <div className="flex flex-wrap items-center gap-2" key={copy.key}>
+      <strong>{libraryTitle(copy.draft)} · 共 {copy.draft.stages.length} 關</strong>
+      {staleDraft(copy.backedUpAt) && <span>{staleNotice}</span>}
+      <button className="entry-link" onClick={() => navigate(`/host/studio/${copy.draft.id}${copy.branch ? `?draft=${encodeURIComponent(copy.branch)}` : ''}`)}>還原本機草稿</button>
+      <button className="entry-link draft-delete" onClick={() => onDelete(copy)}><Trash2 size={15}/>刪除本機草稿</button>
     </div>)}
   </aside>;
 }
@@ -108,6 +119,9 @@ function Dashboard() {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('active');
   const [sort, setSort] = useState('updatedAt');
+  const [deletion, setDeletion] = useState<DeleteTarget | null>(null);
+  const [deleteError, setDeleteError] = useState('');
+  const { pending: deleting, run: remove } = useAction(failure => setDeleteError(errorMessage(failure)));
   const [publishError, setPublishError] = useState('');
   const { pending: publishing, run: publish } = useAction(failure => setPublishError(errorMessage(failure)));
   const [seeding, setSeeding] = useState(false);
@@ -115,6 +129,9 @@ function Dashboard() {
   const [playMode, setPlayMode] = useState<PlayMode>('TEAM');
   const [teamRule, setTeamRule] = useState<TeamRule>('PRESET_SELECT');
   const [presetTeamsText, setPresetTeamsText] = useState('微風小隊\n星辰小隊\n松林探險隊\n鐘樓守護者');
+  const presetNames = presetTeamsText.split(/[\r\n\u0085\u2028\u2029]+/).map(name => name.trim()).filter(Boolean);
+  const hasPresetTeams = playMode === 'TEAM' && teamRule === 'PRESET_SELECT';
+  const teamError = hasPresetTeams ? presetTeamError(presetNames) : '';
   const [allowSplitTeam, setAllowSplitTeam] = useState(true);
   const [allowLateJoin, setAllowLateJoin] = useState(true);
   const [timeLimitMin, setTimeLimitMin] = useState(60);
@@ -189,7 +206,7 @@ function Dashboard() {
     </div>
   ) : loading && <p role="status">{library ? '正在更新劇本與活動場次…' : '正在載入劇本庫與活動場次…'}</p>;
 
-  if (!library || (loading && !library.blueprints.length && !library.rooms.length)) {
+  if (loading || !library) {
     return <main className="library-loading" aria-busy={loading}>{notice}
       {loading && <div className="journal-shelf" aria-hidden="true"><div/><div/><div/></div>}
     </main>;
@@ -206,6 +223,31 @@ function Dashboard() {
       const date = sort === 'createdAt' ? 'createdAt' : 'updatedAt';
       return Date.parse(second.saved[date]) - Date.parse(first.saved[date]);
     });
+
+  const requestDeletion = (target: DeleteTarget) => {
+    document.activeElement?.closest('.journal-menu')?.querySelector('summary')?.focus();
+    setDeleteError('');
+    setDeletion(target);
+  };
+
+  const deleteSelected = async (target: DeleteTarget) => {
+    setDeleteError('');
+    const { copy } = target;
+    if (target.kind === 'draft') {
+      if (localStorage.getItem(target.copy.key) !== target.copy.raw) {
+        setLibrary({ ...library });
+        throw new Error('本機草稿已更新，請取消後重新確認。');
+      }
+      localStorage.removeItem(target.copy.key);
+      setLibrary({ ...library });
+    } else {
+      await backend.deleteBlueprint(target.saved.id);
+      if (copy && localStorage.getItem(copy.key) === copy.raw) localStorage.removeItem(copy.key);
+      localStorage.removeItem(archiveKey(target.saved));
+      reload();
+    }
+    setDeletion(null);
+  };
 
   const handleImportDemoBlueprint = async () => {
     setSeeding(true);
@@ -240,7 +282,7 @@ function Dashboard() {
       blueprintId: createRoomBp.id,
       playMode,
       teamRule,
-      presetTeamNames: teamRule === 'PRESET_SELECT' ? presetTeamsText.split('\n').map((s) => s.trim()).filter(Boolean) : undefined,
+      presetTeamNames: hasPresetTeams ? presetNames : undefined,
       allowSplitTeam,
       allowLateJoin,
       timeLimitSec: timeLimitMin * 60,
@@ -285,7 +327,7 @@ function Dashboard() {
       </header>
 
       {notice && <div className="px-4 pt-4 text-center text-sm">{notice}</div>}
-      <main inert={loading} aria-busy={loading} className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-5 flex flex-col gap-4">
+      <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-5 flex flex-col gap-4">
         <nav aria-label="主持人工作區" className="auth-modes library-modes">
           <button type="button" aria-pressed={!showRooms} onClick={() => setParams({}, { replace: true })}><BookOpen size={18}/>劇本庫</button>
           <button type="button" aria-pressed={showRooms} onClick={() => setParams({ view: 'rooms' }, { replace: true })}><CalendarDays size={18}/>活動場次（{rooms.length}）</button>
@@ -321,7 +363,7 @@ function Dashboard() {
             </div>
           </div>
 
-          {recoverable.length > 0 && <DraftNotice key={ownerId} ownerId={ownerId} drafts={recoverable}/>}
+          {recoverable.length > 0 && <DraftNotice key={ownerId} ownerId={ownerId} drafts={recoverable} onDelete={copy => requestDeletion({ kind: 'draft', copy })}/>}
           {blueprints.length > 0 && <div className="library-filters">
             <input type="search" className="field-input" aria-label="搜尋劇本" placeholder="搜尋標題或簡介" value={query} onChange={event => setQuery(event.target.value)} />
             <select className="field-input" aria-label="劇本篩選" value={filter} onChange={event => setFilter(event.target.value)}>
@@ -336,10 +378,12 @@ function Dashboard() {
               <option value="title">依標題</option>
             </select>
           </div>}
-          {!loading && !loadError && !blueprints.length && !recoverable.length && <p className="empty-note">劇本庫還是空的。</p>}
-          {!loading && !loadError && blueprints.length > 0 && !visible.length && <p role="status">找不到符合的劇本。<button className="btn-outline" onClick={() => { setQuery(''); setFilter('active'); }}>重設篩選</button></p>}
+          {!loadError && !blueprints.length && !recoverable.length && <p className="empty-note">劇本庫還是空的。</p>}
+          {!loadError && blueprints.length > 0 && !visible.length && (filter === 'active' && !search && cards.every(card => card.archived)
+            ? <p role="status">所有劇本都已在本機封存。<button className="btn-outline" onClick={() => setFilter('archived')}>查看已封存劇本</button></p>
+            : <p role="status">找不到符合的劇本。<button className="btn-outline" onClick={() => { setQuery(''); setFilter('active'); }}>重設篩選</button></p>)}
           <div className="journal-shelf">
-            {visible.map(({ saved, preview: bp, archived, draft, stale }) => {
+            {visible.map(({ saved, preview: bp, archived, draft, stale, copy }) => {
               const theme = THEMES[bp.themeId];
               const localDraft = bp !== saved;
               const description = blueprintDescription(bp);
@@ -394,7 +438,7 @@ function Dashboard() {
                     }} onBlur={event => {
                       if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
                     }}>
-                    <summary className="btn-outline">更多操作</summary>
+                    <summary className="btn-outline" title="更多操作"><Ellipsis size={20} aria-hidden="true"/><span className="sr-only">更多操作</span></summary>
                     <div>
                     {(!draft || archived) && <button type="button" className="btn-outline" onClick={edit}>
                       <BookOpen size={15}/>{localDraft ? '還原本機草稿' : '編輯'}
@@ -422,23 +466,20 @@ function Dashboard() {
                     >
                       <Download size={15} />{localDraft ? '匯出草稿' : '匯出'}
                     </button>
-                    {!archived && <button type="button" className="btn-outline" title="在這台裝置封存" onClick={toggleArchive}><Archive size={15}/>封存</button>}
+                    {!archived && <button type="button" className="btn-outline" onClick={toggleArchive}><Archive size={15}/>封存</button>}
+                    {localDraft && copy && <button type="button" className="btn-outline draft-delete" disabled={pending} onClick={() => requestDeletion({ kind: 'draft', copy })}>
+                      <Trash2 size={15}/>刪除本機草稿
+                    </button>}
                     <button
                       type="button"
-                      className="btn-outline text-sm text-[var(--danger)]"
+                      className="btn-outline draft-delete"
                       aria-label="刪除劇本"
                       disabled={pending}
-                      onClick={() => run(async () => {
-                        if (confirm(`刪除「${libraryTitle(saved)}」與本機草稿？無法復原。`)) {
-                          await backend.deleteBlueprint(bp.id);
-                          localStorage.removeItem(draftKey(bp));
-                          localStorage.removeItem(archiveKey(saved));
-                          reload();
-                        }
-                      })}
+                      onClick={() => requestDeletion({ kind: 'blueprint', saved, copy })}
                     >
-                      <Trash2 size={15} />刪除
+                      <Trash2 size={15} />刪除劇本
                     </button>
+                    {!archived && <p className="col-span-2 text-sm text-[var(--ink-muted)]">封存只在此瀏覽器隱藏劇本，可從「已封存（本機）」取消封存。</p>}
                     </div>
                     </details>
                   </div>
@@ -448,7 +489,7 @@ function Dashboard() {
           </div>
         </section> : <section className="flex flex-col gap-4">
           <h1 className="field-heading">房間與戰績</h1>
-          {!rooms.length ? !loading && !loadError && <div className="empty-note grid gap-3">還沒有場次。
+          {!rooms.length ? !loadError && <div className="empty-note grid gap-3">還沒有場次。
             <button className="btn-primary" onClick={() => setParams({}, { replace: true })}>選劇本開房</button>
           </div> :
           <div className="matrix-table-wrapper" tabIndex={0} role="region" aria-label="活動場次清單">
@@ -502,6 +543,20 @@ function Dashboard() {
         </section>}
       </main>
 
+      <ModalDialog open={!!deletion} busy={deleting} onClose={() => setDeletion(null)} title={deletion?.kind === 'draft' ? '刪除本機草稿？' : '刪除劇本？'}>
+        {deletion && <div className="grid gap-4">
+          {deletion.kind === 'draft'
+            ? <p>只會刪除此瀏覽器中的草稿「{libraryTitle(deletion.copy.draft)}」，不影響已儲存的劇本或其他草稿。</p>
+            : <p>將刪除劇本「{libraryTitle(deletion.saved)}」{deletion.copy && <>及本機草稿「{libraryTitle(deletion.copy.draft)}」</>}。已建立的場次不受影響。</p>}
+          <strong>刪除後無法復原。</strong>
+          {deleteError && <p role="alert" className="studio-alert">{deleteError}</p>}
+          <div className="paired-actions">
+            <button type="button" className="btn-outline" disabled={deleting} onClick={() => setDeletion(null)}>取消</button>
+            <button type="button" className="btn-danger" disabled={deleting} onClick={() => remove(() => deleteSelected(deletion))}>{deleting ? '刪除中…' : '確認刪除'}</button>
+          </div>
+        </div>}
+      </ModalDialog>
+
       {/* 建立房間彈窗 */}
       <ModalDialog open={Boolean(createRoomBp)} busy={publishing} onClose={() => setCreateRoomBp(null)} title={`發布並建立房間：${createRoomBp?.title ?? ''}`}>
         <fieldset className="min-w-0 flex flex-col gap-4" disabled={publishing}>
@@ -541,11 +596,17 @@ function Dashboard() {
                   <label htmlFor="team-list" className="text-sm font-medium text-[var(--ink-muted)]">隊名（每行一隊）</label>
                   <textarea
                     id="team-list"
-                    rows={3}
+                    rows={2}
+                    aria-describedby="team-preview"
+                    aria-invalid={!!teamError}
                     className="field-input"
                     value={presetTeamsText}
                     onChange={(e) => setPresetTeamsText(e.target.value)}
                   />
+                  <div id="team-preview" data-warning={!!teamError || presetNames.length === 1}>
+                    <span role="status">{presetNames.length} 隊{teamError ? ` · ${teamError}` : presetNames.length === 1 && ' · 多隊請換行'}</span>
+                    <ul aria-label="預設隊伍">{presetNames.map((name, index) => <li key={index}>{name}</li>)}</ul>
+                  </div>
                 </div>
               )}
               <SwitchControl checked={allowSplitTeam} onChange={setAllowSplitTeam} label="允許隊員分頭闖關" />
@@ -576,7 +637,7 @@ function Dashboard() {
             <button type="button" className="btn-outline" disabled={publishing} onClick={() => setCreateRoomBp(null)}>
               取消
             </button>
-            <button type="button" className="btn-primary" disabled={publishing} onClick={() => publish(handleCreateRoom)}>
+            <button type="button" className="btn-primary" disabled={publishing || !!teamError} onClick={() => publish(handleCreateRoom)}>
               {publishing ? '建立中…' : '發布並建立房間'}
             </button>
           </div>

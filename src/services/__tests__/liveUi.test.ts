@@ -160,6 +160,29 @@ it('hides fullscreen when unavailable and keeps it off on rejection', async () =
   expect(container.text).not.toContain('無法切換全螢幕');
 });
 
+it('does not offer document fullscreen for video-only, partial or policy-blocked APIs', async () => {
+  Object.assign(document, { webkitFullscreenEnabled: true, webkitExitFullscreen: vi.fn() });
+  Object.assign(document.documentElement, { webkitEnterFullscreen: vi.fn() });
+  await act(async () => root.render(createElement(FullscreenButton)));
+  expect(container.children).toHaveLength(0);
+  Object.assign(document, { fullscreenEnabled: true, exitFullscreen: vi.fn() });
+  Object.assign(document.documentElement, { requestFullscreen: true });
+  await act(async () => root.render(createElement(FullscreenButton, { key: 'partial' })));
+  expect(container.children).toHaveLength(0);
+  Object.assign(document.documentElement, { requestFullscreen: vi.fn() });
+  Object.assign(document, { featurePolicy: { allowsFeature: () => false } });
+  await act(async () => root.render(createElement(FullscreenButton, { key: 'blocked' })));
+  expect(container.children).toHaveLength(0);
+});
+
+it('retires a fullscreen control when the browser advertises but cannot enter document fullscreen', async () => {
+  Object.assign(document, { fullscreenEnabled: true, exitFullscreen: vi.fn() });
+  Object.assign(document.documentElement, { requestFullscreen: vi.fn().mockRejectedValue(new DOMException('unsupported', 'NotSupportedError')) });
+  await act(async () => root.render(createElement(FullscreenButton)));
+  await press('全螢幕');
+  expect(container.children).toHaveLength(0);
+});
+
 it.each(['standard', 'webkit'])('tracks %s fullscreen on the document, including browser-initiated exit', async api => {
   const standard = api === 'standard';
   const change = (element: Element | null) => {
@@ -1221,6 +1244,87 @@ it('keeps empty scripts editable and filters them separately from publishable sc
   expect(container.find(element => element.id === 'time-limit-min')?.value).toBe(String(sample.timeLimitSec / 60));
 });
 
+it('previews the same line-separated names that are sent to the room', async () => {
+  await backend.signInHostWithEmail('', '');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+  await press('發布並建立房間');
+  const names = (text: string) => fire('input', element => element.id === 'team-list', text);
+  const preview = () => container.find(element => element.id === 'team-preview')?.text;
+  await names(' 晨光小隊 ');
+  expect(preview()).toMatch(/1 隊.*換行.*晨光小隊/);
+  await names('山隊\n 山隊 ');
+  expect(preview()).toContain('不可重複');
+  await names(' \n\n ');
+  expect(preview()).toContain('0 隊');
+  await names(' 晨光 小隊 \r\n\n 藍隊\u2028星星\r樹屋\u2029小熊 ');
+  expect(preview()).toMatch(/5 隊.*晨光 小隊.*藍隊.*星星.*樹屋.*小熊/);
+  const create = vi.spyOn(backend, 'createRoom');
+  const actions = container.find(element => element.attributes.get('class')?.includes('publish-actions') ?? false);
+  const publish = actions?.find(element => element.tagName === 'BUTTON' && element.text === '發布並建立房間');
+  await fire('click', element => element === publish);
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ presetTeamNames: ['晨光 小隊', '藍隊', '星星', '樹屋', '小熊'] }));
+});
+
+it('confirms library deletion in the app and keeps drafts until the saved script is deleted', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [saved] = await backend.listBlueprints();
+  const key = draftKey(saved);
+  const draft = { ...saved, title: '尚未儲存的新名稱' };
+  const raw = JSON.stringify(draft);
+  localStorage.setItem(key, raw);
+  localStorage.setItem(`${key}:branch`, JSON.stringify({ ...draft, title: '另一個分頁' }));
+  const remove = vi.spyOn(backend, 'deleteBlueprint').mockRejectedValueOnce(new Error('連線中斷'));
+  const nativeConfirm = vi.fn(() => false);
+  vi.stubGlobal('confirm', nativeConfirm);
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+  await fire('click', labelled('刪除劇本'));
+  expect(nativeConfirm).not.toHaveBeenCalled();
+  const dialog = container.find(element => element.tagName === 'DIALOG' && element.text.includes('確認刪除'));
+  expect(dialog?.text).toContain(saved.title);
+  expect(dialog?.text).toContain(draft.title);
+  expect(dialog?.text).toContain('無法復原');
+  await exactButton('取消');
+  expect(remove).not.toHaveBeenCalled();
+  await fire('click', labelled('刪除劇本'));
+  await exactButton('確認刪除');
+  expect(container.text).toContain('連線中斷');
+  expect(localStorage.getItem(key)).toBe(raw);
+  await exactButton('確認刪除');
+  expect(await backend.getBlueprint(saved.id)).toBeNull();
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(localStorage.getItem(`${key}:branch`)).toContain('另一個分頁');
+});
+
+it('deletes only the selected local draft and protects a newer edit from another tab', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [saved] = await backend.listBlueprints();
+  const key = draftKey(saved);
+  const branch = `${key}:branch`;
+  localStorage.setItem(key, JSON.stringify({ ...saved, title: '未完成的修訂' }));
+  localStorage.setItem(branch, JSON.stringify({ ...saved, title: '分頁備份' }));
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+  const actions = disclosure('更多操作');
+  const deleteDraft = actions?.find(element => element.tagName === 'BUTTON' && element.text === '刪除本機草稿');
+  expect(deleteDraft).toBeDefined();
+  await fire('click', element => element === deleteDraft);
+  await exactButton('確認刪除');
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(container.text).not.toContain('未完成的修訂');
+  expect(container.text).toContain(saved.title);
+  expect(localStorage.getItem(branch)).toContain('分頁備份');
+  await exactButton('刪除本機草稿');
+  localStorage.setItem(branch, JSON.stringify({ ...saved, title: '更新的備份' }));
+  await exactButton('確認刪除');
+  expect(container.text).toContain('草稿已更新');
+  expect(localStorage.getItem(branch)).toContain('更新的備份');
+  await exactButton('取消');
+  await exactButton('刪除本機草稿');
+  await exactButton('確認刪除');
+  expect(localStorage.getItem(branch)).toBeNull();
+  expect(container.text).not.toContain('還原本機草稿');
+  expect(await backend.getBlueprint(saved.id)).toEqual(saved);
+});
+
 it('filters and restores archived scripts without altering their saved content', async () => {
   const host = await backend.signInHostWithEmail('archives@example.test', '');
   const draft = await backend.saveBlueprint({ ...blankBlueprint(host.id), title: '測試待封存' }, 'insert');
@@ -1228,6 +1332,7 @@ it('filters and restores archived scripts without altering their saved content',
   await dashboard();
   await fire('change', labelled('劇本篩選'), 'draft');
   expect(container.find(element => element.attributes.get('class') === 'journal-shelf')?.text).not.toContain('發布並建立房間');
+  expect(disclosure('更多操作')?.text).toMatch(/此瀏覽器.*已封存（本機）/);
   await exactButton('封存');
   expect(container.text).not.toContain(draft.title);
   await act(async () => root.render(null));
@@ -1390,19 +1495,29 @@ it('waits for the library and rooms without empty messages or an AI settings req
   expect(settings).not.toHaveBeenCalled();
 });
 
-it('shows only the approved host’s last library during a refresh and never reports a failed read as empty', async () => {
+it('keeps the skeleton until saved scripts and rooms arrive, falling back only for the approved host on failure', async () => {
   const host = await backend.signInHostWithEmail('', '');
   const [blueprint] = await backend.listBlueprints();
   const open = (key: string) => act(async () => root.render(createElement(MemoryRouter, { key }, createElement(HostDashboardPage))));
   await open('first');
   expect(container.text).toContain(blueprint.title);
+  await backend.saveBlueprint({ ...blankBlueprint(host.id), title: '剛儲存的新劇本' }, 'insert');
+  let finish!: () => void;
+  vi.spyOn(backend, 'listBlueprints').mockReturnValueOnce(new Promise(resolve => {
+    finish = () => resolve(backend.listBlueprints());
+  }));
+  await open('after save');
+  expect(container.text).toContain('正在更新');
+  expect(container.text).not.toContain(blueprint.title);
+  await act(async () => finish());
+  expect(container.text).toContain('剛儲存的新劇本');
   let fail!: () => void;
   const rooms = vi.spyOn(backend, 'listRooms').mockReturnValueOnce(new Promise((_resolve, reject) => {
     fail = () => reject(new Error('無法連線'));
   }));
   await open('return');
   expect(container.text).toContain('正在更新');
-  expect(container.text).toContain(blueprint.title);
+  expect(container.text).not.toContain(blueprint.title);
   await act(async () => fail());
   expect(container.text).toContain('無法連線');
   expect(container.text).toContain(blueprint.title);

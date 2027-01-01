@@ -16,7 +16,7 @@ export function readDraft(identity: Identity, key = draftKey(identity)) {
   }
   const backedUpAt = 'backedUpAt' in stored && typeof stored.backedUpAt === 'number'
     ? stored.backedUpAt : Date.parse(draft.updatedAt);
-  return { raw, draft, base, backedUpAt };
+  return { key, raw, draft, base, backedUpAt };
 }
 
 export function extraDrafts(ownerId: string, library: GameBlueprint[]) {
@@ -30,7 +30,7 @@ export function extraDrafts(ownerId: string, library: GameBlueprint[]) {
       const [id, branch] = key.slice(prefix.length).split(':');
       try {
         const record = readDraft({ ownerId, id }, key);
-        if (record) drafts.push({ key, branch, draft: record.draft, backedUpAt: record.backedUpAt });
+        if (record) drafts.push({ ...record, branch });
       } catch { continue; }
     }
   } catch { return []; }

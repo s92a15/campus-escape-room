@@ -385,11 +385,17 @@ export function isStageUnlockedForParticipant(
   return normalStages.every(previous => previous.orderIndex >= stage.orderIndex || clearedStageIds.has(previous.id));
 }
 
+export function presetTeamError(names: string[]) {
+  if (!names.length) return '請至少設定一支預設隊伍。';
+  if (new Set(names).size !== names.length) return '隊伍名稱不可重複。';
+  return '';
+}
+
 export function presetTeamNames(params: CreateRoomParams): string[] {
   if (params.playMode !== 'TEAM' || params.teamRule !== 'PRESET_SELECT') return [];
   const names = (params.presetTeamNames ?? []).map(name => name.trim()).filter(Boolean);
-  if (!names.length) throw new Error('請至少設定一支預設隊伍。');
-  if (new Set(names).size !== names.length) throw new Error('隊伍名稱不可重複。');
+  const error = presetTeamError(names);
+  if (error) throw new Error(error);
   return names;
 }
 

@@ -52,6 +52,12 @@ try {
         const visible = selector => [...scope.querySelectorAll(selector)].filter(element => rect(element).width > 0);
         if (document.querySelector('ruby,rt')) failures.push('external annotation');
         if (document.documentElement.scrollWidth > innerWidth) failures.push('page overflow');
+        for (const name of visible('.report-identity strong, .standings strong')) {
+          const label = name.querySelector('.reading') ?? name;
+          const style = getComputedStyle(label);
+          if (label.clientHeight > parseFloat(style.lineHeight) + 1) failures.push('wrapped team name');
+          if (label.scrollWidth > label.clientWidth && (style.textOverflow !== 'ellipsis' || name.title !== label.textContent)) failures.push('lost team name');
+        }
         if (['default', 'join', 'return'].includes(screen)) {
           if (document.documentElement.scrollHeight > innerHeight) failures.push(`join page scroll ${document.documentElement.scrollHeight - innerHeight}px`);
           const title = scope.querySelector('.ornament-title');
@@ -166,6 +172,7 @@ try {
         stages[2].locationNote = '穿過圖書館二樓的長廊，在音樂教室旁尋找 QR Code。';
       }
       if (next === 'complete') {
+        for (const team of data.teams) team.name += '圖書館與音樂教室的超級校園探險隊'.repeat(2);
         const cleared = data.progress.find(item => item.status === 'CLEARED');
         if (!cleared) throw Error('No cleared stage to complete the adventure');
         data.progress = stages.map(stage => ({ ...cleared, id: stage.id, stageId: stage.id }));
@@ -318,6 +325,7 @@ try {
   await check('timeout', 'main section[role=status] .reading', ['.timeout-page h1', '.timeout-page .btn-outline']);
   await room('complete');
   await check('success', '.report-summary .whitespace-pre-wrap .reading', ['.final-score', '.report-summary .btn-secondary']);
+  assert.match(await page.locator('.report-identity strong').textContent(), /超級校園探險隊/);
   await room('ENDED');
   await press('.report-details summary');
   await check('report', '.report-details[open] .score-lines .reading');

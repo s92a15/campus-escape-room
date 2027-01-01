@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ClipboardCheck, Printer } from 'lucide-react';
+import { ArrowLeft, Award, ClipboardCheck, MapPin, Printer } from 'lucide-react';
 import { backend } from '../../services/backend';
 import { applyTheme, themeArt } from '../../themes/themes';
 import type { GameBlueprint } from '../../types/domain';
@@ -51,7 +51,7 @@ export function PrintableKitPage() {
         <p className="no-print mb-4">A4 直式 · 原始比例 · 保留 QR 白邊</p>
         {/* 第 1 頁：各關卡到達驗證 QR */}
         {bp.stages.map((stage, idx) => stage.arrivalMode !== 'SELF_CONFIRM' && (
-          <section key={stage.id} className="print-sheet flex flex-col items-center justify-between text-center gap-6">
+          <section key={stage.id} className="print-sheet station-sheet flex flex-col items-center justify-between text-center gap-6">
             <div className="station-heading">
               {bp.themeId === 'campus' ? <WindRose /> : <img className="station-art" src={themeArt[bp.themeId]} alt=""/>}
               <p className="text-sm font-medium text-[var(--ink-muted)]">{bp.title}</p>
@@ -63,7 +63,7 @@ export function PrintableKitPage() {
             {stage.arrivalMode === 'QR_CODE' ? (
               <div className="flex flex-col items-center gap-4">
                 <div className="station-qr bg-white border-2 border-[var(--border-strong)] rounded-[var(--radius-md)]">
-                  <QrCodeCanvas value={stage.arrivalToken} size={260} />
+                  <QrCodeCanvas value={stage.arrivalToken} size={520} />
                 </div>
                 <p className="text-lg font-bold">用遊戲掃碼看題目</p>
                 <p className="text-sm font-mono-code text-[var(--ink-muted)]">驗證代碼：{stage.arrivalToken}</p>
@@ -75,10 +75,10 @@ export function PrintableKitPage() {
               </div>
             )}
 
-            <div className="w-full pt-4 border-t border-[var(--border)] text-sm text-left flex justify-between gap-4">
-              <span>張貼位置備註：{stage.locationNote || '未填寫'}</span>
-              <span>徽章：{stage.badgeConfig.label}</span>
-            </div>
+            <footer className="w-full pt-4 border-t border-[var(--border)] text-left">
+              <span><MapPin size={18} aria-hidden="true"/>張貼位置備註：{stage.locationNote || '未填寫'}</span>
+              <span><Award size={18} aria-hidden="true"/>徽章：{stage.badgeConfig.label}</span>
+            </footer>
           </section>
         ))}
 

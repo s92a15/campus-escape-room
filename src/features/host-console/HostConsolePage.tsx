@@ -4,7 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Award,
-  ChevronDown,
+  Ellipsis,
   Clock,
   Download,
   Megaphone,
@@ -265,13 +265,13 @@ function RoomConsole({ roomId }: { roomId: string }) {
               <button type="button" className="btn-secondary text-sm" onClick={() => setQrOpen(true)}>
                 <QrCode size={18}/>加入 QR／接續
               </button>
-              <button type="button" className="btn-outline text-sm" onClick={() => setBroadcastOpen(true)}>
-                <Megaphone size={15} />發送廣播
+              <button type="button" className="desk-icon" title="發送廣播" onClick={() => setBroadcastOpen(true)}>
+                <Megaphone size={20} aria-hidden="true"/><span className="sr-only">發送廣播</span>
               </button>
             </>}
-            {!ended && <button type="button" className="btn-outline text-sm" aria-expanded={moreOpen}
+            {!ended && <button type="button" className="desk-icon" title="更多" aria-expanded={moreOpen}
               aria-controls={moreOpen ? 'desk-more' : undefined} onClick={() => setMoreOpen(open => !open)}>
-              更多<ChevronDown size={16}/>
+              <Ellipsis size={22} aria-hidden="true"/><span className="sr-only">更多</span>
             </button>}
             {(moreOpen || ended) && <div className="desk-more" id="desk-more">
               {!ended && <button type="button" className="btn-outline text-sm" disabled={pending}

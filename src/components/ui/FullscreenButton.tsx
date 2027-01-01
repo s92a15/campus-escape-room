@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Maximize, Minimize } from 'lucide-react';
 import { Reading } from './Reading';
 
-type SafariDocument = Document & {
+type FullscreenDocument = Document & {
+  featurePolicy?: { allowsFeature: (feature: string) => boolean };
   webkitFullscreenEnabled?: boolean;
   webkitFullscreenElement?: Element | null;
   webkitExitFullscreen?: () => void;
@@ -10,16 +11,17 @@ type SafariDocument = Document & {
 
 function fullscreenControls() {
   if (typeof document === 'undefined') return;
-  const page: SafariDocument = document;
+  const page: FullscreenDocument = document;
+  if (page.featurePolicy?.allowsFeature('fullscreen') === false) return;
   const root: HTMLElement & { webkitRequestFullscreen?: () => void } = page.documentElement;
-  if (page.fullscreenEnabled && root?.requestFullscreen && page.exitFullscreen) {
+  if (page.fullscreenEnabled && typeof root?.requestFullscreen === 'function' && typeof page.exitFullscreen === 'function') {
     return {
       active: () => Boolean(page.fullscreenElement),
       enter: () => root.requestFullscreen(), exit: () => page.exitFullscreen(),
       change: 'fullscreenchange', error: 'fullscreenerror',
     };
   }
-  if (page.webkitFullscreenEnabled && root?.webkitRequestFullscreen && page.webkitExitFullscreen) {
+  if (page.webkitFullscreenEnabled && typeof root?.webkitRequestFullscreen === 'function' && typeof page.webkitExitFullscreen === 'function') {
     return {
       active: () => Boolean(page.webkitFullscreenElement),
       enter: root.webkitRequestFullscreen.bind(root), exit: page.webkitExitFullscreen.bind(page),
@@ -29,7 +31,7 @@ function fullscreenControls() {
 }
 
 export function FullscreenButton({ compact = false }: { compact?: boolean }) {
-  const [controls] = useState(fullscreenControls);
+  const [controls, setControls] = useState(fullscreenControls);
   const [active, setActive] = useState(() => controls?.active() ?? false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -55,8 +57,12 @@ export function FullscreenButton({ compact = false }: { compact?: boolean }) {
   return <>
     <button type="button" className="fullscreen-button btn-outline" aria-label={label} title={label} aria-pressed={active}
       onClick={async () => {
-        try { await (controls.active() ? controls.exit() : controls.enter()); }
-        catch { setFailed(true); }
+        const exiting = controls.active();
+        try { await (exiting ? controls.exit() : controls.enter()); }
+        catch (error) {
+          if (!exiting && error instanceof Error && ['NotSupportedError', 'TypeError'].includes(error.name)) setControls(undefined);
+          else setFailed(true);
+        }
       }}>
       <Icon size={19} aria-hidden="true"/>{!compact && <span><Reading>{label}</Reading></span>}
     </button>

@@ -48,6 +48,7 @@ try {
         if (document.querySelector('.workshop,.command-desk,.player-shell,.projection') && document.documentElement.scrollHeight > innerHeight + 1) errors.push('vertical page scroll');
         const actions = scope.querySelector('.publish-actions,.settings-actions');
         if (actions && actions.getBoundingClientRect().top < actions.previousElementSibling.getBoundingClientRect().bottom) errors.push('dialog actions cover settings');
+        if (scope !== document && scope.querySelector('.publish-actions') && scope.lastElementChild.scrollHeight > scope.lastElementChild.clientHeight + 1) errors.push('publish requires scrolling');
         const clock = scope.querySelector('.desk-clock');
         if (clock && innerWidth < 740) {
           const bar = clock.getBoundingClientRect();
@@ -68,6 +69,19 @@ try {
         if (rescue && innerWidth >= 1024) {
           if (rescue.getBoundingClientRect().top > scope.querySelector('.desk-stats').getBoundingClientRect().top + 1) errors.push('rescue below stats');
           if (parseFloat(getComputedStyle(scope.querySelector('.desk-code')).fontSize) < 28) errors.push('small room code');
+          const invite = scope.querySelector('.desk-invite canvas');
+          if (invite.clientHeight > scope.querySelector('.progress-matrix').clientHeight + 1) errors.push('QR taller than matrix');
+          if (invite.clientHeight !== invite.clientWidth) errors.push('distorted QR');
+        }
+        const steps = scope.querySelector('.editor-tabs');
+        if (steps) {
+          const numbers = [...steps.querySelectorAll('.step-number')].map(number => number.dataset.step);
+          if (numbers.join('') !== '1234567' || steps.querySelectorAll('[aria-pressed=true]').length !== 1) errors.push('unclear step sequence');
+        }
+        for (const card of scope.querySelectorAll('.station-sheet')) {
+          const [heading, body, footer] = [...card.children].map(child => child.getBoundingClientRect());
+          if (body.top - heading.bottom > 44 || footer.top - body.bottom > 44) errors.push('excess station whitespace');
+          if (card.scrollWidth > card.clientWidth + 1) errors.push('wide station sheet');
         }
         const qr = scope.querySelector('dialog[open] .desk-qr canvas,.qr-sign canvas');
         if (qr && innerWidth >= 1024 && Math.min(qr.clientWidth, qr.clientHeight) <= 240) errors.push('small QR');
@@ -108,10 +122,23 @@ try {
   await check('provider', ['input[type=password]', 'select', '.settings-actions .btn-primary']);
   await click('關閉視窗');
   await click('發布並建立房間');
-  await check('publish', ['.publish-actions .btn-primary', '#team-rule', '#team-list', '#time-limit-min']);
+  await check('publish', ['.publish-actions .btn-primary', '#team-rule', '#team-list', '#team-preview', '#time-limit-min']);
+  await enter('#team-list', '第一隊\n 第二隊\n\n第三隊');
+  assert.deepEqual(await page.locator('#team-preview li').allTextContents(), ['第一隊', '第二隊', '第三隊']);
+  await enter('#team-list', '第一隊\n第一隊');
+  assert.ok(await page.locator('.publish-actions .btn-primary').isDisabled());
   await click('取消');
   await activate(page.locator('.journal-menu summary').first());
   await check('library actions', ['.journal-menu[open] summary', '.journal-menu [aria-label="刪除劇本"]']);
+  const deleteScript = page.locator('.journal-menu[open] [aria-label="刪除劇本"]');
+  await deleteScript.focus();
+  await activate(deleteScript);
+  await check('delete script', ['dialog[open] .btn-outline', 'dialog[open] .btn-danger']);
+  assert.match(await page.innerText('dialog[open]'), /刪除劇本.*無法復原/s);
+  await click('取消');
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
+  assert.ok(await page.locator('.journal-menu summary:focus').count(), 'focus should return to the actions menu');
+  await activate(page.locator('.journal-menu summary').first());
   await click('編輯');
   const tools = ['[aria-label="儲存劇本"]', '.editor-tabs button:last-child', '.skin-proof', '.preview-content', '.stage-index button'];
   for (const [tab, field] of [['劇本', '.editor-fields input'], ['關卡', '#stage-title'], ['抵達', '#route-riddle'], ['題目', '#question-content'], ['答案', '[aria-label="題型"]'], ['提示', '[aria-label="提示 1 內容"]'], ['過關', '.editor-fields textarea'], ['AI 助手', '.copilot-tabs button']]) {
@@ -202,6 +229,32 @@ try {
   await check('more', [...clock, '.desk-more button:last-child']);
   await click('投影大螢幕看板');
   await check('projector', ['.clock-plaque', '.qr-sign canvas', '.standings h2']);
+  await page.goBack();
+  await click('結束');
+  await click('確認結束遊戲');
+  await check('ended', ['.standings h2', '.standings li', '.desk-stats', '.progress-matrix tbody th', '.desk-more button:last-child']);
+  assert.equal(await page.locator('.desk-invite,.desk-clock,.rescue').count(), 0);
+  await page.goto('https://game.test/#/host/dashboard');
+  await click('發布並建立房間');
+  await enter('#team-list', '天文探險隊');
+  await activate(page.locator('.publish-actions .btn-primary'));
+  await ready('.desk-invite canvas');
+  const singleTeamDesk = page.url();
+  const invite = await page.locator('.desk-invite canvas').getAttribute('aria-label');
+  await page.goto(invite.replace('QR Code: ', ''));
+  await enter('#player-name', '星星');
+  await activate(page.locator('.enter-button'));
+  await activate(page.locator('.team-options button'));
+  await activate(page.locator('.enter-button'));
+  await ready('.lobby');
+  await page.goto(singleTeamDesk);
+  await ready('.progress-matrix');
+  assert.equal(await page.locator('.progress-matrix tbody tr').count(), 1);
+  for (const [width, height] of sizes.filter(([width]) => width >= 1024)) {
+    await page.setViewportSize({ width, height });
+    await ready('.desk-invite canvas');
+    assert.ok(await page.locator('.desk-invite canvas').evaluate(qr => qr.clientHeight <= document.querySelector('.progress-matrix').clientHeight), `single-team QR at ${width}`);
+  }
   await page.goto('https://game.test/#/host/dashboard');
   await click('新增劇本');
   await ready('#script-title');
