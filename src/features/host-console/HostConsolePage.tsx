@@ -39,6 +39,7 @@ export function HostConsolePage() {
 }
 
 type ClockTarget = 'PLAYING' | 'PAUSED' | 'ENDED';
+type Confirmation = { action: string; message: string; execute: () => Promise<void> };
 const splitDeskWidth = 740;
 const clockControls = {
   WAITING: { target: 'PLAYING', label: '統一開始遊戲', busy: '開始中…', Icon: Play },
@@ -92,6 +93,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
   const [broadcastText, setBroadcastText] = useState('');
   const [qrOpen, setQrOpen] = useState(false);
   const [clockAction, setClockAction] = useState<ClockTarget | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [lastRescue, setLastRescue] = useState<{ label: string; undo: () => Promise<void> } | null>(null);
   const { pending, run } = useAction();
   const [loadError, setLoadError] = useState('');
@@ -154,38 +156,52 @@ function RoomConsole({ roomId }: { roomId: string }) {
     downloadTextFile(`${room.blueprintSnapshot.title}_${room.roomCode}_戰績.csv`, csv);
   };
 
-  const changeClock = (status: ClockTarget) => run(async () => {
-    if (status === 'ENDED' && !confirm('確定要結束本場遊戲並鎖定作答嗎？結束後無法重新開賽。')) return;
+  const changeClock = async (status: ClockTarget) => {
     setClockAction(status);
     try {
       await backend.updateRoomStatus(roomId, status);
       await refresh();
     } finally { setClockAction(null); }
-  });
+  };
 
-  const rescue = (entry: LeaderboardEntry, stage: StageBlueprint, clear: boolean) => run(async () => {
+  const rescue = (entry: LeaderboardEntry, stage: StageBlueprint, clear: boolean) => {
     const { participantId, name } = entry;
     const { earnedScore, penalty } = progressScore(stage, byParticipant.get(participantId)?.get(stage.id), false);
     const label = `「${name}」的「${stage.title}」${clear ? '判定過關' : '強制抵達'}`;
     const completion = entry.clearedCount + 1 === entry.totalRequired ? room.blueprintSnapshot.scoringConfig.completionBonus : 0;
-    const effect = clear ? `補發徽章，本關 ${earnedScore} 分（基礎 ${stage.baseScore}，提示扣 ${penalty}），不發首通獎勵。${completion ? `另計完賽獎勵 ${completion} 分。` : ''}`
-      : '略過抵達驗證，仍需答題，不加分、不發徽章。';
-    if (!confirm(`確認將${label}？\n${effect}\n有新進度前可復原。`)) return;
-    const id = await (clear ? backend.overrideForceClear : backend.overrideForceArrive)(roomId, participantId, stage.id);
-    if (id) setLastRescue({ label, undo: () => backend.undoOverride(roomId, id) });
-    setQrOpen(false);
-    selectParticipant(participantId);
-    await refresh();
-  });
+    const effect = clear ? `補發徽章 · ${earnedScore} 分（${stage.baseScore} − 提示 ${penalty}）· 不發首通獎勵。${completion ? `完賽另加 ${completion} 分。` : ''}`
+      : '只解鎖題目，不加分、不發徽章。';
+    setConfirmation({
+      action: clear ? '判定過關' : '核准解鎖',
+      message: `將${label}？\n${effect}\n有新進度前可復原。`,
+      execute: async () => {
+        const id = await (clear ? backend.overrideForceClear : backend.overrideForceArrive)(roomId, participantId, stage.id);
+        if (id) setLastRescue({ label, undo: () => backend.undoOverride(roomId, id) });
+        setQrOpen(false);
+        selectParticipant(participantId);
+        await refresh();
+      },
+    });
+  };
 
-  const adjust = (entry: LeaderboardEntry, delta: number) => run(async () => {
+  const adjust = (entry: LeaderboardEntry, delta: number) => {
     const context = activeStages(entry).map(stage => stage.title).join('、') || '無進行中關卡';
     const label = `「${entry.name}」${delta > 0 ? '加' : '扣'} 20 分`;
-    if (!confirm(`確認為${label}？\n目前：${context}。只調整全場總分，不改關卡分數或徽章，可復原。`)) return;
-    await backend.adjustParticipantScore(roomId, entry.participantId, delta, delta > 0 ? '現場任務獎勵' : '違規扣分');
-    setLastRescue({ label, undo: () => backend.adjustParticipantScore(roomId, entry.participantId, -delta, '復原手動調分') });
+    setConfirmation({
+      action: '調整分數',
+      message: `為${label}？\n${context} · 只調整全場總分，可復原。`,
+      execute: async () => {
+        await backend.adjustParticipantScore(roomId, entry.participantId, delta, delta > 0 ? '現場任務獎勵' : '違規扣分');
+        setLastRescue({ label, undo: () => backend.adjustParticipantScore(roomId, entry.participantId, -delta, '復原手動調分') });
+        await refresh();
+      },
+    });
+  };
+
+  const randomize = async () => {
+    await backend.randomizeTeams(roomId, Math.max(2, Math.ceil(activePlayers.length / 4)));
     await refresh();
-  });
+  };
 
   const notifications = <>
     <ResumeQueue roomId={roomId} />
@@ -199,18 +215,18 @@ function RoomConsole({ roomId }: { roomId: string }) {
   </>;
 
   return (
-    <div className="command-desk min-h-dvh flex flex-col">
+    <div className="command-desk flex flex-col">
       {/* 頂部指令列 */}
       <header className="field-bar">
         {loadError && <p role="alert" className="p-3 text-[var(--danger)]">同步失敗：{loadError}</p>}
         <div className="max-w-[1600px] mx-auto px-4 py-3 flex flex-col gap-3">
           <div className="desk-title">
-            <button type="button" className="btn-outline px-2.5" onClick={() => navigate('/host/dashboard')}>
+            <button type="button" className="btn-outline px-2.5" onClick={() => navigate('/host/dashboard?view=rooms')}>
               <ArrowLeft size={16} />返回
             </button>
             <h1 className="font-bold text-lg">{room.blueprintSnapshot.title} {ended && <strong>已結束</strong>}</h1>
             <span className="px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-muted)] border border-[var(--border)] font-mono-code font-bold text-sm">
-              房間代碼 {room.roomCode}
+              房碼 {room.roomCode}
             </span>
             <span className="inline-flex items-center gap-1.5 font-mono-code font-bold text-base text-[var(--primary)]">
               <Clock size={16} />
@@ -224,7 +240,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                 type="button"
                 className="btn-primary text-sm"
                 disabled={pending}
-                onClick={() => changeClock(control.target)}
+                onClick={() => run(() => changeClock(control.target))}
               >
                 <control.Icon size={15} />
                 {clockAction === control.target ? control.busy : control.label}
@@ -233,7 +249,11 @@ function RoomConsole({ roomId }: { roomId: string }) {
                 type="button"
                 className="btn-outline text-sm text-[var(--danger)]"
                 disabled={pending}
-                onClick={() => changeClock('ENDED')}
+                onClick={() => setConfirmation({
+                  action: '結束遊戲',
+                  message: `停止房間 ${room.roomCode} 作答？結束後無法重新開賽。`,
+                  execute: () => changeClock('ENDED'),
+                })}
               >
                 <Square size={14} />
                 {clockAction === 'ENDED' ? '結束中…' : '結束'}
@@ -268,12 +288,11 @@ function RoomConsole({ roomId }: { roomId: string }) {
             </div>}
           </div>
           {room.status === 'WAITING' && room.playMode === 'TEAM' && room.teamRule === 'HOST_RANDOM' && (
-            <button type="button" className="btn-outline text-sm" disabled={pending} onClick={() => run(async () => {
-              if (teams.length && !confirm('重置分組並重新隨機分隊？原隊伍、成員分配與隊伍加扣分會一併清除，無法復原。')) return;
-              const count = Math.max(2, Math.ceil(activePlayers.length / 4));
-              await backend.randomizeTeams(roomId, count);
-              await refresh();
-            })}>
+            <button type="button" className="btn-outline text-sm" disabled={pending} onClick={() => teams.length ? setConfirmation({
+              action: '重置分組',
+              message: '原分組與隊伍加扣分將清除，無法復原。',
+              execute: randomize,
+            }) : run(randomize)}>
               <Shuffle size={15} />{teams.length ? '重置分組' : '隨機分組'}
             </button>
           )}
@@ -281,7 +300,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
       </header>
 
       <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 py-5 flex flex-col gap-5">
-        {!ended && !qrOpen && notifications}
+        {!ended && !qrOpen && <div className="desk-requests">{notifications}</div>}
         <section className="desk-stats grid grid-cols-4">
           <div className="p-4">
             <p>已加入人數<span>{room.playMode === 'TEAM' ? ` · ${leaderboard.length} 隊` : ' · 個人賽'}</span></p>
@@ -305,7 +324,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
           </div>
         </section>
 
-        <section ref={progressPanel} tabIndex={-1} className="desk-workspace grid grid-cols-1 gap-5 items-start">
+        <section ref={progressPanel} tabIndex={-1} className="desk-workspace grid grid-cols-1 gap-5">
           <ProgressMatrix state={state} progress={progress} selectedId={selectedEntry?.participantId} onSelect={selectParticipant} />
 
           {ended ? <aside className="surface-panel p-4"><Standings entries={leaderboard} final/></aside> : <aside id="rescue-panel" ref={rescuePanel} tabIndex={-1} aria-label="即時救援" data-open={rescueOpen} className="rescue surface-panel p-5 flex flex-col gap-4">
@@ -319,7 +338,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
               <>
                 <div>
                   <p className="text-sm">總分 {selectedEntry.totalScore} 分，含主持人調分 {selectedEntry.scoreAdjustment} 分</p>
-                  <div className="flex flex-wrap gap-1.5 mt-2">
+                  <div className="rescue-members flex flex-wrap gap-1.5 mt-2">
                     {selectedMembers.map((m) => (
                       <span
                         key={m.id}
@@ -331,11 +350,13 @@ function RoomConsole({ roomId }: { roomId: string }) {
                           title={`移除 ${m.displayName}`}
                           className="text-[var(--danger)] cursor-pointer"
                           disabled={pending}
-                          onClick={() => run(async () => {
-                            if (confirm(`確定要移除「${m.displayName}」嗎？此操作無法復原。`)) {
+                          onClick={() => setConfirmation({
+                            action: '移除玩家',
+                            message: `移除「${m.displayName}」？此操作無法復原。`,
+                            execute: async () => {
                               await backend.kickPlayer(roomId, m.id);
                               await refresh();
-                            }
+                            },
                           })}
                         >
                           <UserX size={14} />移除
@@ -347,16 +368,17 @@ function RoomConsole({ roomId }: { roomId: string }) {
 
                 {lastRescue && <div className="surface-muted p-3 grid gap-2 text-sm" role="status">
                   已為{lastRescue.label}。
-                  <button type="button" className="btn-outline" disabled={pending} onClick={() => run(async () => {
-                    if (!confirm(`復原${lastRescue.label}？`)) return;
-                    await lastRescue.undo();
-                    setLastRescue(null);
-                    await refresh();
+                  <button type="button" className="btn-outline" disabled={pending} onClick={() => setConfirmation({
+                    action: '復原',
+                    message: `復原${lastRescue.label}？`,
+                    execute: async () => {
+                      await lastRescue.undo();
+                      setLastRescue(null);
+                      await refresh();
+                    },
                   })}>復原上次操作</button>
                 </div>}
-                <div className="flex flex-col gap-2 border-t border-[var(--border)] pt-3">
-                  <p className="text-xs font-semibold text-[var(--ink-muted)]">關卡救援操作</p>
-                  <p className="text-sm">抵達只解鎖題目。判定過關會補章，計入基礎分與提示扣分，不發首通獎勵。可復原上次救援，但有新進度後不能重置本關。</p>
+                <div className="rescue-stages flex flex-col border-t border-[var(--border)]">
                   {stages.map((s) => {
                     const pr = byParticipant.get(selectedEntry.participantId)?.get(s.id);
                     return (
@@ -371,7 +393,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                               disabled={pending}
                               onClick={() => rescue(selectedEntry, s, false)}
                             >
-                              <QrCode size={14} />抵達
+                              <QrCode size={14} />解鎖題目
                             </button>
                           )}
                           {pr?.status !== 'CLEARED' && (
@@ -414,21 +436,22 @@ function RoomConsole({ roomId }: { roomId: string }) {
               <p className="text-sm text-[var(--ink-muted)]">尚無玩家加入房間。</p>
             )}
 
-            <div className="border-t border-[var(--border)] pt-3 flex flex-col gap-2">
-              <p className="text-xs font-semibold text-[var(--ink-muted)]">即時廣播紀錄</p>
+            {broadcasts.length > 0 && <details className="border-t border-[var(--border)] text-sm">
+              <summary>最近廣播</summary>
               {broadcasts.slice(0, 3).map((b) => (
                 <div key={b.id} className="text-xs bg-[var(--surface-muted)] p-2.5 rounded-[var(--radius-sm)]">
                   <p>{b.content}</p>
                 </div>
               ))}
-            </div>
+            </details>}
           </aside>}
         </section>
       </main>
 
-      {!ended && <><ModalDialog open={broadcastOpen} onClose={() => setBroadcastOpen(false)} title="發送全場廣播公告">
+      {!ended && <><ModalDialog open={broadcastOpen} onClose={() => setBroadcastOpen(false)} title="全場廣播">
         <div className="flex flex-col gap-4">
           <textarea
+            aria-label="廣播內容"
             rows={3}
             className="field-input"
             placeholder="例如：最後 10 分鐘，請大家留意移動安全！"
@@ -442,7 +465,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
             <button
               type="button"
               className="btn-primary"
-              disabled={pending}
+              disabled={pending || !broadcastText.trim()}
               onClick={() => run(async () => {
                 await backend.sendBroadcast(roomId, broadcastText);
                 setBroadcastText('');
@@ -461,8 +484,20 @@ function RoomConsole({ roomId }: { roomId: string }) {
         <div className="grid justify-items-center text-center gap-3">
           <QrCodeCanvas value={roomJoinUrl(room.roomCode)} size={240} />
           <strong className="text-xl font-mono-code">房間代碼 {room.roomCode}</strong>
-          <p>原裝置掃碼會自動接續。換裝置請點選自己的名字，再由主持人核准。</p>
         </div>
+      </ModalDialog>
+
+      <ModalDialog open={!!confirmation} onClose={() => setConfirmation(null)} title={confirmation?.action ?? ''} busy={pending}>
+        {confirmation && <div className="grid gap-4">
+          <p className="whitespace-pre-line">{confirmation.message}</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className="btn-outline" disabled={pending} onClick={() => setConfirmation(null)}>取消</button>
+            <button type="button" className="btn-primary" disabled={pending} onClick={() => run(async () => {
+              await confirmation.execute();
+              setConfirmation(null);
+            })}>{pending ? '處理中…' : `確認${confirmation.action}`}</button>
+          </div>
+        </div>}
       </ModalDialog></>}
     </div>
   );

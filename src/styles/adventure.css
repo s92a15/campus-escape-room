@@ -92,13 +92,11 @@
   box-shadow: inset 0 0 11px #8d481652,0 3px 0 #d8a253,0 5px 1px #724b20,0 14px 23px #5e36183b,0 24px 64px #70411530;
 }
 .join-sheet::before, .report-scroll::before { content:''; position:absolute; inset:9px; border: 1.5px solid var(--border-strong); outline: 1px dashed var(--border); outline-offset: 3px; border-radius: 13px 5px 10px 6px; z-index: -1; }
-.wax { width: 76px; position: absolute; right: -15px; top: -21px; color: #ed9758; filter: drop-shadow(1px 3px 1px #541e0e75); transform: rotate(16deg); pointer-events: none; }
+.wax { width: 76px; position: absolute; right: 10px; top: -21px; color: #ed9758; filter: drop-shadow(1px 3px 1px #541e0e75); transform: rotate(16deg); pointer-events: none; }
 .ornament-title { display: flex; align-items: center; justify-content: center; gap: 15px; font-weight: 900; font-size: 32px; letter-spacing: .1em; }
 .ornament-title::before, .ornament-title::after { content: ''; width: 55px; height: 13px; flex-shrink: 1; background: var(--border-strong); clip-path: polygon(0 46%,64% 42%,72% 16%,80% 42%,89% 42%,95% 0,100% 50%,95% 100%,89% 58%,80% 58%,72% 84%,64% 58%,0 54%); }
 .ornament-title::after { transform: rotate(180deg); }
-.join-intro { text-align: center; font-size: 15px; line-height: 1.6; text-wrap: pretty; }
-.join-intro h2 { margin-bottom: 8px; }
-.join-intro p:last-child { font-weight: 650; }
+.team-options { max-height: max(18dvh, 11rem); overflow: auto; padding: 4px; }
 .join-form { min-width: 0; display: flex; flex-direction: column; gap: 13px; }
 .join-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .entry-link { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; font-size: 15px; color: var(--secondary); font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
@@ -109,24 +107,24 @@
 :is(.join-field,.app-dialog) .field-input::placeholder { color: color-mix(in srgb, var(--ink-muted) 85%, var(--surface-raised)); opacity: 1; font-weight: 400; }
 .join-field .field-input { font-size: 16px; font-weight: 550; }
 .join-sample { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; font-size: 15px; border-top: 1px dashed var(--border-strong); padding-top: 6px; }
-.join-help { width: min(100%, 780px); margin-inline: auto; padding: 8px 24px; display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; color: var(--ink); background: var(--paper),var(--surface); border-block: 1px solid var(--border-strong); }
-.join-help > button { flex-shrink: 0; }
-.join-help h3, .sample-script h4 { font: 700 16px/1.5 var(--font-body); margin-block: 12px 4px; }
-.join-help p { margin-bottom: 12px; font-size: 15px; }
-:is(.join-help,.sample-script) summary { min-height: 44px; padding-block: 9px; font-weight: 700; cursor: pointer; }
-:is(.join-help,.sample-script) summary:focus-visible { outline: 2px solid var(--secondary); outline-offset: 2px; }
+.sample-script h4 { font: 700 16px/1.5 var(--font-body); margin-block: 12px 4px; }
+.sample-script summary { min-height: 44px; padding-block: 9px; font-weight: 700; cursor: pointer; }
+.sample-script summary:focus-visible { outline: 2px solid var(--secondary); outline-offset: 2px; }
 .sample-script h3 { font-size: 23px; font-weight: 800; }
 .sample-script details { border-top: 1px dashed var(--border-strong); margin-top: 14px; }
 .sample-script summary { color: var(--secondary); font-size: 17px; }
 .sample-script ol { list-style: decimal inside; margin-top: 6px; }
 .join-form .scan-button, .join-form .enter-button { min-height: 53px; font-size: 17px; border-width: 2px; letter-spacing: .04em; gap: 10px; box-shadow: inset 0 0 0 3px #251a0c26, inset 0 0 0 4px #ffe7a680,0 3px 0 var(--ink-line),0 6px 8px #672a1226; text-shadow: 0 1px 2px #32190866; }
 .join-form .enter-button { width: 100%; font-size: 19px; letter-spacing: .1em; }
-.join-form label, .code-heading,  .join-divider, .code-heading button { display: flex; align-items: center; gap: 7px; }
+@media (min-width: 861px) {
+  .join-submit { position: sticky; z-index: 1; padding-block: 6px; background: var(--paper),var(--surface); }
+  .expedition-join[data-room='true'] .join-world { padding-block: 12px; }
+  .expedition-join[data-room='true'] .join-form { gap: 8px; }
+}
+.join-form label, .code-heading, .code-heading button { display: flex; align-items: center; gap: 7px; }
 .join-form label { font-size: 15px; font-weight: 700; color: var(--ink); }
 .join-form small { color: var(--ink-muted); font-size: 14px; font-weight: 500; }
 .join-form .field-input { height: 46px; border-radius: 6px; }
-.join-divider { font-size: 15px; color: var(--ink-muted); gap: 13px; margin-top: 3px; }
-.join-divider::before,.join-divider::after { content:''; border-top: 1px dashed var(--border-strong); flex:1; }
 .code-heading { justify-content: space-between; flex-wrap: wrap; gap: 0 4px; }
 .code-heading:has(button) { margin-block: -5px; }
 .code-heading button { font-size: 14px; font-weight: 700; color: var(--primary); gap: 4px; }
@@ -168,16 +166,17 @@ details.returning-players { display: block; padding: 4px 10px; }
   .join-sheet { padding: 23px clamp(18px,5.6vw,32px) 18px; gap: 11px; }
   .ornament-title { font-size: 26px; gap: 10px; }
   .ornament-title::before, .ornament-title::after { width: 38px; }
-  .wax { width: 60px; right: -9px; top: -18px; }
+  .wax { width: 54px; top: -18px; }
   .join-form { gap: 11px; }
-  .join-intro { font-size: 14px; }
-  .join-help { max-width: 475px; margin-top: 26px; flex-direction: column; align-items: center; padding-inline: 16px; gap: 0; }
+  .zhuyin-on .campus-art { height: clamp(132px, 17dvh, 180px); }
+  .zhuyin-on .join-sample { font-size: 14px; }
+  .expedition-join[data-room='true'] .campus-art { display: none; }
+  .expedition-join[data-room='true'] .join-world { margin-top: 14px; align-content: start; }
   .join-form .code-slots > div { min-height: 48px; }
   .join-form .scan-button,.join-form .enter-button { min-height: 50px; }
 }
 @media (min-width: 520px) and (max-width: 860px) {
   .join-tools .btn-outline { min-height: 48px; padding-inline: 15px; }
-  .join-help { flex-direction: row; align-items: start; gap: 12px; }
 }
 @media (max-width: 480px) {
   .campus-art { height: clamp(134px, 18dvh, 166px); }

@@ -1,3 +1,4 @@
+import { Reading, useReading } from './Reading';
 import { useRef, useState } from 'react';
 import type { AnswerInputMode } from '../../types/domain';
 
@@ -44,6 +45,7 @@ export function CharacterSlotInput({
   id,
 }: CharacterSlotInputProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const reading = useReading();
   const [focused, setFocused] = useState(false);
   const [isComposing, setIsComposing] = useState(false);
 
@@ -52,7 +54,7 @@ export function CharacterSlotInput({
       <div className="flex flex-col gap-1.5">
         {label && (
           <label htmlFor={id} className="text-sm font-medium text-[var(--ink-muted)]">
-            {label}
+            <Reading>{label}</Reading>
           </label>
         )}
         <input
@@ -61,7 +63,7 @@ export function CharacterSlotInput({
           type="text"
           className="field-input"
           value={value}
-          placeholder={placeholder}
+          placeholder={reading ? undefined : placeholder}
           disabled={disabled}
           onChange={(e) => onChange(uppercase ? e.target.value.toUpperCase() : e.target.value)}
           onKeyDown={(e) => {
@@ -102,7 +104,7 @@ export function CharacterSlotInput({
     <div className="flex flex-col items-center gap-2">
       {label && (
         <label htmlFor={id} className="text-sm font-medium text-[var(--ink-muted)]">
-          {label}（共 {slotCount} 字{allowOverflow ? '，可依寫法延伸' : ''}）
+          <Reading>{label}（{allowOverflow ? '約' : '共'} {slotCount} 字）</Reading>
         </label>
       )}
       <div
@@ -118,7 +120,7 @@ export function CharacterSlotInput({
           autoComplete="off"
           autoCapitalize={uppercase ? 'characters' : 'off'}
           spellCheck={false}
-          aria-label={id && !label ? undefined : `${label ?? '輸入通關答案'}（共 ${slotCount} 字）`}
+          aria-label={id ? undefined : label ?? '輸入通關答案'}
           aria-describedby={describedBy}
           aria-invalid={invalid}
           required={required}
@@ -163,7 +165,7 @@ export function CharacterSlotInput({
         })}
       </div>
       {isComposing && (
-        <p className="text-xs text-[var(--ink-muted)]">組字中：{value}</p>
+        <p className="text-xs text-[var(--ink-muted)]"><Reading>組字中：</Reading>{value}</p>
       )}
     </div>
   );

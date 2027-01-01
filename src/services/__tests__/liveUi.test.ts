@@ -3,12 +3,13 @@ import type { Root } from 'react-dom/client';
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { QrScannerModal } from '../../components/ui/QrScannerModal';
+import { ReadingProvider } from '../../components/ui/Reading';
 import { RoomCountdown } from '../../components/ui/RoomCountdown';
 import { HostConsolePage } from '../../features/host-console/HostConsolePage';
 import { HostLoginPage } from '../../features/auth/HostLoginPage';
 import { HostDashboardPage } from '../../features/studio/HostDashboardPage';
 import { BlueprintEditorPage } from '../../features/studio/BlueprintEditorPage';
-import { blankBlueprint, draftKey } from '../../lib/blueprint';
+import { blankBlueprint, blankStage, draftKey } from '../../lib/blueprint';
 import { PlayPage, PlayerGame } from '../../features/player/PlayPage';
 import { JoinPage } from '../../features/player/JoinPage';
 import { loadPlayerSession, savePlayerSession } from '../../features/player/playerSession';
@@ -42,6 +43,11 @@ class TestElement extends EventTarget {
   get options() { return this.children.filter(child => child.tagName === 'OPTION'); }
   textContent = '';
   value = '';
+  set defaultValue(value: string) {
+    if (this.tagName === 'TEXTAREA' && !this.value) this.value = value;
+  }
+  checked = false;
+  name = '';
   id = '';
   type = '';
   attributes = new Map<string, string>();
@@ -55,6 +61,16 @@ class TestElement extends EventTarget {
     this.attributes.set(name, String(value));
   }
   removeAttribute(name: string) { this.attributes.delete(name); }
+  querySelectorAll(selector: string): TestElement[] {
+    const radio = /^input\[name="([^"]+)"\]\[type="radio"\]$/.exec(selector);
+    if (!radio) throw new Error(`Unsupported test selector: ${selector}`);
+    const group: TestElement[] = [];
+    container.find(element => {
+      if (element.type === 'radio' && element.name === radio[1]) group.push(element);
+      return false;
+    });
+    return group;
+  }
   appendChild(child: TestElement) { this.children.push(child); }
   insertBefore(child: TestElement, next: TestElement) { this.children.splice(this.children.indexOf(next), 0, child); }
   removeChild(child: TestElement) { this.children.splice(this.children.indexOf(child), 1); }
@@ -127,6 +143,27 @@ const press = (text: string) => fire('click', element => element.tagName === 'BU
 const submit = () => fire('submit', element => element.tagName === 'FORM');
 const disclosure = (title: string) => container.find(element => element.tagName === 'DETAILS' && element.text.includes(title));
 
+it('defaults to plain text and restores the player reading preference on either side of a reload', async () => {
+  const mount = (key: string) => act(async () => root.render(createElement(MemoryRouter, { key },
+    createElement(ReadingProvider, { children: createElement(JoinPage) }))));
+  const toggle = (label: string) => fire('click', element => element.attributes.get('aria-label') === label);
+  const reading = () => container.find(element => element.tagName === 'RT' && element.text === 'ㄓㄨˋ');
+  await mount('plain');
+  expect(container.text).toContain('注音：關');
+  expect(reading()).toBeUndefined();
+  await toggle('注音：關');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(reading()).toBeDefined();
+  await mount('on');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(reading()).toBeDefined();
+  await toggle('注音：開');
+  expect(container.find(element => element.tagName === 'RUBY')).toBeUndefined();
+  await mount('off');
+  expect(container.text).toContain('注音：關');
+  expect(container.find(element => element.tagName === 'RUBY')).toBeUndefined();
+});
+
 it('prefills a room link without querying until the player submits', async () => {
   const peek = vi.spyOn(backend, 'peekRoomInfo').mockResolvedValue(null);
   await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/?room=abc123'] }, createElement(JoinPage))));
@@ -136,7 +173,7 @@ it('prefills a room link without querying until the player submits', async () =>
   await fire('input', element => element.id === 'player-name', '小溪');
   await submit();
   expect(peek).toHaveBeenCalledWith('ABC123');
-  expect(container.text).toContain('尚未開房');
+  expect(container.find(element => element.id === 'room-error')?.text).toContain('找不到房間');
   expect(container.text).toContain('進入大廳');
 });
 
@@ -155,6 +192,9 @@ it('shows both required field errors, filters the code and limits the nickname b
 });
 
 it('keeps an unfinished entry and sound setting through the teacher route, then joins the selected team', async () => {
+  Object.assign(window, { innerWidth: 768 });
+  const scroll = vi.spyOn(TestElement.prototype, 'scrollIntoView');
+  const focus = vi.spyOn(TestElement.prototype, 'focus');
   const join = vi.spyOn(backend, 'joinRoom');
   const view = createElement(MemoryRouter, null, createElement(Routes, null,
     createElement(Route, { path: '/', element: createElement(JoinPage) }),
@@ -164,7 +204,7 @@ it('keeps an unfinished entry and sound setting through the teacher route, then 
   await press('音效：關');
   await fire('input', element => element.id === 'room-code-input', SEED_ROOM_CODE);
   await fire('input', element => element.id === 'player-name', '小溪');
-  await press('我是老師・設計劇本');
+  await press('老師後台');
   await press('返回玩家入場頁');
   expect(container.text).toContain('音效：開');
   expect(container.find(element => element.id === 'player-name')?.value).toBe('小溪');
@@ -172,15 +212,28 @@ it('keeps an unfinished entry and sound setting through the teacher route, then 
   expect(join).not.toHaveBeenCalled();
   const info = await backend.peekRoomInfo(SEED_ROOM_CODE);
   if (!info?.teams.length) throw new Error('Missing demo teams');
-  expect(container.text).toContain('選擇小隊，再進入大廳');
+  expect(container.text).toContain('全隊共用進度和分數');
   expect(container.text).toContain('和隊友選同一隊');
-  expect(container.text).not.toContain('請選擇本場次的小隊');
+  expect(container.find(element => element.id === 'team-error')).toBeUndefined();
+  expect(focus.mock.contexts.at(-1)).toBe(container.find(element => element.id === 'team-prompt'));
+  await submit();
+  const alert = container.find(element => element.id === 'team-error');
+  expect(alert?.text).toContain('請先選擇小隊');
+  expect(focus.mock.contexts.at(-1)).toBe(alert);
+  expect(scroll.mock.contexts.at(-1)).toBe(alert);
+  scroll.mockClear();
+  await submit();
+  expect(scroll.mock.contexts.at(-1)).toBe(alert);
+  expect(join).not.toHaveBeenCalled();
   await fire('input', element => element.id === 'player-name', '');
   await submit();
   expect(container.text).toContain('請輸入你的冒險暱稱');
-  expect(container.text).toContain('請選擇本場次的小隊');
+  expect(container.text).toContain('請先選擇小隊');
+  focus.mockClear();
   await fire('input', element => element.id === 'player-name', '小溪');
+  expect(focus.mock.contexts).not.toContain(alert);
   await press(info.teams[0].name);
+  expect(container.text).not.toContain('請先選擇小隊');
   await submit();
   expect(join).toHaveBeenCalledWith({ roomCode: SEED_ROOM_CODE, displayName: '小溪', teamId: info.teams[0].id });
   expect(container.text).toContain('已進入遊戲');
@@ -193,8 +246,11 @@ it('offers resume without requiring a new nickname and distinguishes a finished 
   await press('用示範碼');
   await press('用房碼找回進度');
   const players = disclosure('點自己的名字接續');
-  expect(players?.attributes.has('open')).toBe(false);
-  expect(players?.text).not.toContain('進入大廳');
+  expect(players?.attributes.has('open')).toBe(true);
+  expect(container.text).not.toContain('進入大廳');
+  expect(container.find(element => element.id === 'player-name')).toBeUndefined();
+  await press('第一次加入');
+  expect(disclosure('點自己的名字接續')).toBeUndefined();
   expect(container.text).toContain('進入大廳');
   expect(container.text).not.toContain('請輸入你的冒險暱稱');
   const info = await backend.peekRoomInfo(SEED_ROOM_CODE);
@@ -234,7 +290,8 @@ it('validates teacher fields together in Chinese, toggles password visibility an
   expect(login).not.toHaveBeenCalled();
   await press('顯示');
   expect(container.find(element => element.id === 'host-password')?.type).toBe('text');
-  await press('註冊老師帳號');
+  await press('申請主持人帳號');
+  expect(container.text).toContain('送出申請');
   expect(container.find(element => element.id === 'host-password')?.type).toBe('password');
   expect(container.text).toContain('顯示名稱（選填）');
   expect(container.text).not.toMatch(/自動核准|首位註冊|host_profiles/);
@@ -243,19 +300,20 @@ it('validates teacher fields together in Chinese, toggles password visibility an
   expect(container.text).toContain('本機示範不會儲存密碼');
 });
 
-it('explains approval before signup and translates failed logins without exposing backend errors', async () => {
+it('offers an application and shows pending approval only after the account check', async () => {
   const login = vi.spyOn(backend, 'signInHostWithEmail');
   login.mockRejectedValueOnce({ code: 'invalid_credentials', message: 'Invalid login credentials' });
   login.mockResolvedValueOnce({ id: 'pending', name: '老師', email: 'test@school.invalid', isApproved: false, isAdmin: false });
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostLoginPage))));
-  expect(container.text).toMatch(/網站管理員核准.*沒有固定時限.*不會另寄核准通知.*看範例劇本.*註冊老師帳號/);
+  expect(container.text).toMatch(/申請主持人帳號.*看範例劇本/);
+  expect(container.text).not.toContain('等待管理者核准');
   await fire('input', element => element.id === 'host-email', 'test@school.invalid');
   await fire('input', element => element.id === 'host-password', 'fixture');
   await submit();
   expect(container.text).toContain('電子信箱或密碼不正確');
   expect(container.text).not.toContain('Invalid login credentials');
   await submit();
-  expect(container.text).toContain('帳號還在等候核准');
+  expect(container.find(element => element.attributes.get('role') === 'status')?.text).toContain('等待管理者核准');
   expect(container.find(element => element.id === 'host-password')?.value).toBe('');
 });
 
@@ -308,7 +366,7 @@ it('reopens the exact puzzle screen from disk while disconnected and keeps the c
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayPage))));
   expect(container.text).toContain(stage.questionContent);
   expect(container.text).toContain('離線 · 已存本機');
-  expect(container.text).toContain('提交答案驗證');
+  expect(container.find(element => element.tagName === 'BUTTON' && element.text === '提交答案')).toBeDefined();
   await advance(3000);
   expect(container.text).toContain('09:57');
   const peek = vi.spyOn(backend, 'peekRoomInfo');
@@ -347,6 +405,10 @@ it.each([0, 3600000])('shows final player results instead of the map or timeout 
   expect(container.text).toContain(state.stages[0].badgeConfig.label);
   expect(disclosure('計分明細')?.attributes.has('open')).toBe(false);
   expect(disclosure('計分明細')?.text).not.toContain('排行榜');
+  for (const stage of state.stages) {
+    const result = stage.status === 'CLEARED' ? `${stage.earnedScore} 分` : '未過關';
+    expect(disclosure('計分明細')?.text).toContain(`第 ${stage.orderIndex + 1} 關 · ${stage.title}${result}`);
+  }
   expect(container.text).toContain('遊戲耗時');
   expect(container.text).toContain('最終排行榜');
   expect(container.text).toContain(state.leaderboard[1].name);
@@ -424,11 +486,12 @@ it('lists the player, teammates and other entrants once each in a team lobby', a
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
     state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null,
   }))));
-  expect(container.text).toMatch(/晨光隊｜小溪.*隊友：小雨.*團隊賽.*15:00.*已加入 3 人.*其他玩家：小樹/s);
+  expect(container.text).toMatch(/晨光隊｜小溪.*隊友：小雨.*團隊賽.*15:00.*已加入 3 人.*藍天隊：小樹/s);
   expect(container.text.match(/小溪|小雨|小樹/g)).toHaveLength(3);
 });
 
 it('hides locked hint titles including the confirmation and omits empty hint sections', async () => {
+  Object.assign(window, { innerWidth: 390 });
   const [blueprint] = await backend.listBlueprints();
   const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
     allowLateJoin: true, allowSplitTeam: false });
@@ -444,11 +507,18 @@ it('hides locked hint titles including the confirmation and omits empty hint sec
   stage.puzzleHints[0].title = '謎底就在書架後方';
   await view();
   expect(container.text).toContain(blueprint.stages[0].locationNote);
+  const map = container.find(labelled('探險選關地圖'));
+  expect(map?.text).toContain('校門石碑');
+  expect(map?.text).toContain('禮堂鐘樓');
   expect(container.text).toContain('自由選關');
   await press('目前關卡');
   expect(disclosure('解題提示')?.attributes.has('open')).toBe(false);
+  expect(disclosure('解題提示')?.find(element => element.tagName === 'SUMMARY')?.text).toMatch(/展開.*收合/);
   expect(disclosure('解題提示')?.text).not.toContain('提交答案');
+  const submitAnswer = container.find(element => element.tagName === 'BUTTON' && element.text.includes('提交答案'));
+  expect(submitAnswer?.attributes.has('disabled')).toBe(true);
   await press(stage.choices[0]);
+  expect(submitAnswer?.attributes.has('disabled')).toBe(false);
   expect(container.text).toContain('已選 1 項');
   await press('開啟提示');
   expect(container.text).toContain('開啟「提示 1」');
@@ -498,8 +568,6 @@ it.each(['春夏秋冬', '一二三四五六七八九十'])('keeps the answer %s
 
 it('routes QR help to the right team, including in the join dialog, and can undo arrival and score', async () => {
   await backend.signInHostWithEmail('', '');
-  const confirm = vi.fn(() => true);
-  vi.stubGlobal('confirm', confirm);
   const { players, room } = await backend.getHostConsoleState(SEED_ROOM_ID);
   const player = players.find(item => item.teamId === 'tm_star');
   if (!player) throw new Error('missing QR player');
@@ -515,7 +583,7 @@ it('routes QR help to the right team, including in the join dialog, and can undo
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
     state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null,
   }))));
-  await press('掃描現場關卡 QR Code 解鎖題目');
+  await press('掃描關卡 QR Code');
   const scanner = container.find(element => element.tagName === 'DIALOG' && element.text.includes('掃描現場關卡'));
   const help = scanner?.find(element => element.tagName === 'BUTTON' && element.text.includes('請主持人協助解鎖'));
   await fire('click', element => element === help);
@@ -527,14 +595,19 @@ it('routes QR help to the right team, including in the join dialog, and can undo
   const dialog = container.find(element => element.tagName === 'DIALOG' && element.text.includes('掃描加入或接續遊戲'));
   expect(dialog?.text).toContain(`${state.player.teamName} · ${stage.title}`);
   await press('協助抵達');
-  expect(confirm.mock.calls[0]).toEqual([expect.stringContaining(`「${state.player.teamName}」的「${stage.title}」`)]);
+  expect(hostConfirmation('確認核准解鎖')?.text).toContain(`「${state.player.teamName}」的「${stage.title}」`);
+  expect((await read())?.stages.find(item => item.id === stage.id)?.status).toBe('NAVIGATING');
+  await exactButton('確認核准解鎖');
   expect((await read())?.stages.find(item => item.id === stage.id)?.status).toBe('SOLVING');
   expect(container.text).not.toContain('掃碼解鎖求助');
   await press('復原上次操作');
+  await exactButton('確認復原');
   expect((await read())?.stages.find(item => item.id === stage.id)?.status).toBe('NAVIGATING');
   await press('+20 分');
+  await exactButton('確認調整分數');
   expect((await read())?.totalScore).toBe(state.totalScore + 20);
   await press('復原上次操作');
+  await exactButton('確認復原');
   expect((await read())?.totalScore).toBe(state.totalScore);
 });
 
@@ -580,7 +653,8 @@ it('shows the actual finisher, separates bonuses and freezes the projector only 
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
     state, session, nowMs: Date.now() + 8000, refresh: vi.fn(), syncWarning: null,
   }))));
-  expect(container.text).toMatch(/全隊通關.*完賽分數：190 分.*首通獎勵\+20.*主持人加分（全場累計）\+20.*完賽獎勵\+50.*完賽耗時 00:12/s);
+  expect(container.text).toMatch(/全隊通關.*完賽分數：190 分.*完賽耗時 00:12/s);
+  expect(disclosure('計分明細')?.text).toMatch(/首通獎勵\+20.*主持人加分（全場累計）\+20.*完賽獎勵\+50/s);
   expect(container.text).not.toMatch(/全員通關|空隊|09:40|現場線索與題目|解題提示|選關地圖|目前關卡/);
   expect(container.text).toContain('即時戰況排行榜');
   await act(async () => root.render(createElement(MemoryRouter, { key: 'projector', initialEntries: [`/${room.roomCode}`] },
@@ -609,6 +683,56 @@ async function openEditor(id: string) {
 const labelled = (name: string) => (element: TestElement) => element.attributes.get('aria-label') === name;
 const exactButton = (text: string) => fire('click', element => element.tagName === 'BUTTON' && element.text === text);
 
+it('opens the missing field on its own stage from the publication checklist', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const draft = blankBlueprint(host.id);
+  const blueprint = await backend.saveBlueprint({ ...draft, stages: [...draft.stages, blankStage(draft)] }, 'insert');
+  await openEditor(blueprint.id);
+  await fire('click', labelled('完整度檢查'));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await press('第 2 關 · 填寫題目');
+  await fire('input', element => element.id === 'question-content', '第 2 關的問題');
+  await exactButton('AI 助手');
+  expect(container.text).not.toContain('第 2 關 · 填寫題目');
+  await press('第 1 關 · 設定正確答案');
+  expect(container.find(labelled('新增可接受答案'))).toBeDefined();
+  await exactButton('題目');
+  expect(container.find(element => element.id === 'question-content')?.value).toBe('');
+});
+const hostConfirmation = (action: string) => container.find(element => element.tagName === 'DIALOG' && element.text.includes(action));
+const cancelConfirmation = (action: string) => {
+  const cancel = hostConfirmation(action)?.find(element => element.tagName === 'BUTTON' && element.text === '取消');
+  return fire('click', element => element === cancel);
+};
+
+it('marks choices only through explicit single and multiple answer controls', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [blueprint] = await backend.listBlueprints();
+  const [first, second] = blueprint.stages[0].choices;
+  await openEditor(blueprint.id);
+  expect(container.find(labelled('題型'))).toBeUndefined();
+  await exactButton('答案');
+  const correct = (choice: string) => labelled(`正確答案：${choice}`);
+  expect(container.find(correct(first))).toMatchObject({ type: 'radio', checked: true });
+  await fire('click', element => element.tagName === 'SPAN' && element.text === second);
+  expect(container.find(correct(second))?.checked).toBe(false);
+  await fire('click', correct(second));
+  expect(container.find(correct(first))?.checked).toBe(false);
+  expect(container.find(correct(second))?.checked).toBe(true);
+  await fire('change', labelled('題型'), 'MULTI_CHOICE');
+  expect(container.find(correct(second))).toMatchObject({ type: 'checkbox', checked: true });
+  await fire('click', correct(first));
+  expect(container.find(correct(first))?.checked).toBe(true);
+  expect(container.find(correct(second))?.checked).toBe(true);
+  await fire('change', labelled('題型'), 'SINGLE_CHOICE');
+  expect(container.find(element => element.attributes.get('role') === 'alert')?.text).toContain('單選只能有一個正解');
+  expect(container.find(correct(first))?.checked).toBe(false);
+  expect(container.find(correct(second))?.checked).toBe(false);
+  await fire('change', labelled('題型'), 'MULTI_CHOICE');
+  await fire('click', labelled('儲存劇本'));
+  expect((await backend.getBlueprint(blueprint.id))?.stages[0].acceptedAnswers).toEqual([second, first]);
+});
+
 it('guards browser back and print, keeps newer stages on failed saves and recovers them after a reload', async () => {
   const host = await backend.signInHostWithEmail('', '');
   const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
@@ -617,6 +741,7 @@ it('guards browser back and print, keeps newer stages on failed saves and recove
   await press('新增關卡');
   await fire('input', element => element.id === 'stage-title', '第二關草稿');
   await press('新增關卡');
+  await exactButton('提示');
   await fire('input', labelled('提示 1 內容'), '第三關提示');
   await press('新增提示');
   expect(container.find(labelled('提示 2 內容'))).toBeDefined();
@@ -653,6 +778,7 @@ it('confirms and restores a stage with its props and an answer without rolling b
   await fire('input', element => element.id === 'stage-title', '保留新名稱');
   await exactButton('復原');
   expect(container.text).toContain('保留新名稱');
+  await exactButton('答案');
   for (const answer of stage.acceptedAnswers) {
     await fire('click', labelled(`移除答案 ${answer}`));
     await exactButton('確認移除');
@@ -672,14 +798,27 @@ it('retries AI inline with the latest hand-written hint and discards only on exp
   const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
   const assist = vi.spyOn(backend, 'runFieldAssist').mockRejectedValueOnce(new Error('暫時無法讀取主持人資料'));
   await openEditor(blueprint.id);
+  await exactButton('提示');
   await press('AI 切分三段提示');
+  await act(async () => { await vi.dynamicImportSettled(); });
   expect(container.text).toContain('暫時無法讀取主持人資料');
+  await exactButton('提示');
   await fire('input', labelled('提示 1 內容'), '人工提示');
+  await exactButton('AI 助手');
   await press('重試 AI 輔助');
   expect(assist.mock.calls[1][0].stage?.puzzleHints[0].content).toBe('人工提示');
+  const preview = container.find(labelled('即將加入的解題提示'));
+  expect(preview?.children.map(row => row.text)).toEqual([
+    expect.stringMatching(/先仔細檢查.*等待 0 秒 · 開啟扣 10 分/),
+    expect.stringMatching(/把找到的線索.*等待 30 秒 · 開啟扣 20 分/),
+    expect.stringMatching(/核對線索的順序.*等待 60 秒 · 開啟扣 30 分/),
+  ]);
+  expect(container.find(labelled('提示 2 內容'))).toBeUndefined();
   await press('加入提示，保留手寫內容');
   expect(container.find(labelled('提示 1 內容'))?.value).toBe('人工提示');
-  expect(container.find(labelled('提示 4 內容'))).toBeDefined();
+  for (const [index, row] of (preview?.children ?? []).entries()) {
+    expect(row.text).toContain(container.find(labelled(`提示 ${index + 2} 內容`))?.value);
+  }
   await exactButton('返回');
   await exactButton('不儲存');
   expect(container.text).toContain('回到劇本庫');
@@ -697,6 +836,7 @@ it('keeps edits made while a save is in flight and ignores AI suggestions from t
     await new Promise<void>(resolve => { finishSave = resolve; });
     return save(submitted);
   });
+  await exactButton('關卡');
   await fire('input', element => element.id === 'stage-title', '已送出');
   await fire('click', labelled('儲存劇本'));
   await fire('input', element => element.id === 'stage-title', '後續編輯');
@@ -709,10 +849,13 @@ it('keeps edits made while a save is in flight and ignores AI suggestions from t
     await new Promise<void>(resolve => { finishAssist = resolve; });
     return { suggestions: ['上一關的回覆'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false };
   });
+  await exactButton('提示');
   await press('AI 切分三段提示');
   await press('新增關卡');
   await act(async () => finishAssist());
+  await exactButton('AI 助手');
   expect(container.text).not.toContain('上一關的回覆');
+  await exactButton('抵達');
   await press('輸入地點暗號');
   expect(container.find(labelled('地點暗號'))?.value).toMatch(/^[A-Z2-9]{6}$/);
   await fire('click', labelled('儲存劇本'));
@@ -736,7 +879,7 @@ it('keeps another tab’s draft and never silently overwrites a newer saved vers
   await backend.saveBlueprint({ ...blueprint, title: '較新版本' });
   await act(async () => root.render(null));
   await openEditor(blueprint.id);
-  expect(container.text).toContain('已儲存版本有更新');
+  expect(container.text).toContain('劇本庫有新版');
   expect(container.find(element => element.tagName === 'BUTTON' && element.text === '還原草稿')).toBeUndefined();
   await press('保留草稿並返回');
   expect(localStorage.getItem(key)).toBe(otherTab);
@@ -746,8 +889,11 @@ it('keeps empty scripts editable and filters them separately from publishable sc
   const host = await backend.signInHostWithEmail('library@example.test', '');
   const [sample] = await backend.listBlueprints();
   const draft = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  await backend.saveBlueprint({ ...blankBlueprint(host.id), title: '舊測試劇本', description: '請填寫劇本簡介與背景故事。' }, 'insert');
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
   expect(container.text).toContain('繼續編輯');
+  expect(container.text.match(/尚未填寫簡介/g)).toHaveLength(2);
+  expect(container.text).not.toContain('請填寫劇本簡介');
   expect(container.text).toContain('發布並建立房間');
   await fire('input', labelled('搜尋劇本'), '未命名');
   expect(container.text).not.toContain(sample.description);
@@ -777,7 +923,32 @@ it('waits for the first console snapshot before showing any participant state', 
   expect(container.text).not.toContain('載入控場台');
 });
 
-it.each([390, 540])('opens rescue from a player row and keeps emergency controls separate at %i px', async width => {
+it('offers matrix paging controls only while stages extend beyond the visible width', async () => {
+  await backend.signInHostWithEmail('', '');
+  let resize!: () => void;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_ID}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomId', element: createElement(HostConsolePage) })))));
+  const frame = container.find(labelled('關卡進度矩陣'));
+  if (!frame) throw new Error('Missing progress matrix');
+  const scrollBy = vi.fn();
+  Object.assign(frame, { clientWidth: 508, scrollWidth: 588, scrollBy });
+  act(resize);
+  await fire('click', labelled('下一組關卡'));
+  expect(scrollBy).toHaveBeenCalledWith({ left: expect.any(Number) });
+  expect(scrollBy.mock.calls[0][0].left).toBeGreaterThan(0);
+  await fire('click', labelled('前一組關卡'));
+  expect(scrollBy.mock.calls[1][0].left).toBeLessThan(0);
+  Object.assign(frame, { scrollWidth: 508 });
+  act(resize);
+  expect(container.find(labelled('下一組關卡'))).toBeUndefined();
+});
+
+it.each([390, 540, 700])('opens rescue from a player row and keeps emergency controls separate at %i px', async width => {
   await backend.signInHostWithEmail('', '');
   Object.assign(window, { innerWidth: width });
   const focus = vi.spyOn(TestElement.prototype, 'focus');
@@ -786,6 +957,7 @@ it.each([390, 540])('opens rescue from a player row and keeps emergency controls
   await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_ID}`] },
     createElement(Routes, null, createElement(Route, { path: '/:roomId', element: createElement(HostConsolePage) })))));
   const panel = container.find(element => element.id === 'rescue-panel');
+  expect(container.find(element => element.tagName === 'TD' && element.attributes.get('data-label') === '最終壓軸')).toBeDefined();
   expect(panel?.attributes.get('data-open')).toBe('false');
   expect(container.text).not.toMatch(/匯出 CSV|投影大螢幕|加時 5 分/);
   await press('更多');
@@ -799,12 +971,13 @@ it.each([390, 540])('opens rescue from a player row and keeps emergency controls
   expect((await backend.getHostConsoleState(SEED_ROOM_ID)).room.status).toBe('PAUSED');
   await press('繼續遊戲');
   expect((await backend.getHostConsoleState(SEED_ROOM_ID)).room.status).toBe('PLAYING');
-  vi.stubGlobal('confirm', vi.fn(() => false));
   await press('結束');
+  expect(hostConfirmation('確認結束遊戲')?.text).toContain('結束後無法重新開賽');
+  await cancelConfirmation('確認結束遊戲');
   expect((await backend.getHostConsoleState(SEED_ROOM_ID)).room.status).toBe('PLAYING');
   await press('返回進度');
   expect(panel?.attributes.get('data-open')).toBe('false');
-  expect(focus.mock.contexts.at(-1)).toMatchObject({ tagName: 'SECTION', text: expect.stringContaining('即時進度矩陣') });
+  expect(focus.mock.contexts.at(-1)).toMatchObject({ tagName: 'SECTION', text: expect.stringContaining('各隊進度') });
   await press(team.name);
   Object.assign(window, { innerWidth: 768 });
   act(() => { window.dispatchEvent(new Event('resize')); });
@@ -826,16 +999,16 @@ it.each([768, 834])('updates the side-by-side rescue target without scrolling aw
 
 it('does not change progress or team scores if the host cancels a rescue', async () => {
   await backend.signInHostWithEmail('', '');
-  const confirm = vi.fn(() => false);
-  vi.stubGlobal('confirm', confirm);
   const clear = vi.spyOn(backend, 'overrideForceClear');
   const adjust = vi.spyOn(backend, 'adjustParticipantScore');
   await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_ID}`] },
     createElement(Routes, null, createElement(Route, { path: '/:roomId', element: createElement(HostConsolePage) })))));
   await press('判定過關');
-  expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/「.+」的「.+」判定過關.*\n.*補發徽章.*不發首通獎勵.*\n.*可復原/));
+  expect(hostConfirmation('確認判定過關')?.text).toMatch(/「.+」的「.+」判定過關.*\n.*補發徽章.*不發首通獎勵.*\n.*可復原/);
+  await cancelConfirmation('確認判定過關');
   await press('+20 分');
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('只調整全場總分'));
+  expect(hostConfirmation('確認調整分數')?.text).toContain('只調整全場總分');
+  await cancelConfirmation('確認調整分數');
   expect(clear).not.toHaveBeenCalled();
   expect(adjust).not.toHaveBeenCalled();
 });
@@ -853,7 +1026,10 @@ it('waits for the library and rooms without empty messages or an AI settings req
   expect(container.text).not.toMatch(/劇本庫還是空的|還沒有場次/);
   await act(async () => finish());
   expect(container.text).toContain('劇本庫還是空的');
+  await press('活動場次');
   expect(container.text).toContain('還沒有場次');
+  await press('選劇本開房');
+  expect(container.text).toContain('劇本庫還是空的');
   expect(settings).not.toHaveBeenCalled();
 });
 
@@ -906,10 +1082,11 @@ it.each(['sign-out', 'account switch'])('stops polling and removes the resume wa
 
 it('keeps export but removes live controls from the ended console', async () => {
   await backend.signInHostWithEmail('', '');
-  await backend.getHostConsoleState(SEED_ROOM_ID);
-  await backend.updateRoomStatus(SEED_ROOM_ID, 'ENDED');
   await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_ID}`] },
     createElement(Routes, null, createElement(Route, { path: '/:roomId', element: createElement(HostConsolePage) })))));
+  await exactButton('結束');
+  await exactButton('確認結束遊戲');
+  expect((await backend.getHostConsoleState(SEED_ROOM_ID)).room.status).toBe('ENDED');
   await advance(5000);
   expect(container.text).toContain('已結束');
   expect(container.text).toContain('42:00');

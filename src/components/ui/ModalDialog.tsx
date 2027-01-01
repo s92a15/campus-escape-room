@@ -1,3 +1,4 @@
+import { Reading } from './Reading';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 
@@ -82,7 +83,7 @@ export function ModalDialog({
     >
       <div className="flex items-center justify-between gap-3 px-4 py-4 bg-[var(--surface)] border-b border-[var(--border)]">
         <h2 id={titleId} className="text-lg font-bold">
-          {title}
+          <Reading>{title}</Reading>
         </h2>
         <button
           type="button"
@@ -92,7 +93,7 @@ export function ModalDialog({
           className="inline-flex shrink-0 items-center justify-center gap-1 min-w-11 min-h-11 px-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] font-semibold text-[var(--ink)] bg-[var(--surface-muted)] hover:bg-[var(--surface-raised)] cursor-pointer"
         >
           <X size={23} aria-hidden="true" />
-          {showCloseLabel && '關閉'}
+          <Reading>{showCloseLabel && '關閉'}</Reading>
         </button>
       </div>
       <div className="p-5 max-h-[80dvh] overflow-y-auto">{children}</div>

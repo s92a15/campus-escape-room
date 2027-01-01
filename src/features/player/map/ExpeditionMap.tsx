@@ -1,3 +1,4 @@
+import { Reading, useReading } from '../../../components/ui/Reading';
 import { useEffect, useRef, useState } from 'react';
 import { Award, BookOpen, Castle, ChevronLeft, ChevronRight, Flag, Lock, MapPin, Navigation, Flame, Radar, LibraryBig, RadioTower, ScrollText } from 'lucide-react';
 import { BadgeEmblem } from '../../../components/ui/BadgeEmblem';
@@ -19,22 +20,26 @@ interface MapProps {
 }
 
 export function ExpeditionMap({ state, pending, teamBusy, unlocked, onSelect }: MapProps) {
-  const all = markers(state.stages, teamBusy);
-  const [page, setPage] = useState(0);
-  const pages = Math.ceil(all.length / perIsland);
-  const nodes = all.slice(page * perIsland, (page + 1) * perIsland);
+  const pageSize = useReading() ? 3 : perIsland;
+  const all = markers(state.stages, teamBusy, pageSize);
+  const [first, setFirst] = useState(0);
+  const pages = Math.ceil(all.length / pageSize);
+  const page = Math.floor(first / pageSize);
+  const nodes = all.slice(page * pageSize, (page + 1) * pageSize);
   const scene = useRef<IslandScene | null>(null);
   const select = ({ stage, status }: Marker) => {
     if (pending || status === 'LOCKED' || state.room.status === 'PAUSED') return;
     onSelect(stage, scene.current?.approach(stage.id) ?? Promise.resolve());
   };
-  if (!all.length) return <p className="empty-note">地圖上還沒有關卡，請洽主持人。</p>;
+  if (!all.length) return <p className="empty-note"><Reading>地圖上還沒有關卡，請洽主持人。</Reading></p>;
   return <>
-    <MapViewport key={JSON.stringify(nodes.map(node => [node.stage.id, node.status]))} theme={state.room.themeId} nodes={nodes} scene={scene} pending={pending} paused={state.room.status === 'PAUSED'} unlocked={unlocked} select={select}/>
-    {pages > 1 && <div className="flex justify-center items-center gap-3">
-      <button type="button" className="btn-outline" disabled={!page} onClick={() => setPage(page - 1)}><ChevronLeft size={16}/>上一區</button>
+    <div className="map-frame">
+      <MapViewport key={JSON.stringify(nodes.map(node => [node.stage.id, node.status]))} theme={state.room.themeId} nodes={nodes} scene={scene} pending={pending} paused={state.room.status === 'PAUSED'} unlocked={unlocked} select={select}/>
+    </div>
+    {pages > 1 && <div className="map-pages flex justify-center items-center gap-3">
+      <button type="button" className="btn-outline" disabled={!page} onClick={() => setFirst((page - 1) * pageSize)}><ChevronLeft size={16}/><Reading>上一區</Reading></button>
       <span>{page + 1} / {pages}</span>
-      <button type="button" className="btn-outline" disabled={page + 1 === pages} onClick={() => setPage(page + 1)}>下一區<ChevronRight size={16}/></button>
+      <button type="button" className="btn-outline" disabled={page + 1 === pages} onClick={() => setFirst((page + 1) * pageSize)}><Reading>下一區</Reading><ChevronRight size={16}/></button>
     </div>}
     <div className="stage-choices">
       {all.map(node => {
@@ -45,12 +50,12 @@ export function ExpeditionMap({ state, pending, teamBusy, unlocked, onSelect }: 
           {status === 'CLEARED' ? <BadgeEmblem badge={stage.badgeConfig} themeId={state.room.themeId} unlocked size="sm"/> :
             <span className="route-sign"><Icon size={22}/></span>}
           <span className="stage-description">
-            <strong>{stage.isFinalStage ? '最終壓軸關' : `第 ${stage.orderIndex + 1} 關`} · {stage.title}</strong>
-            {stage.locationNote && <span><MapPin size={16}/>{stage.locationNote}</span>}
-            <span><b>{label}</b><span>基礎 {stage.baseScore} 分</span>
-              {stage.firstBloodBonus > 0 && status !== 'CLEARED' && <span>{stage.firstClearAvailable === false ? '首通已結算' : `首通 +${stage.firstBloodBonus} 分`}</span>}
-              {status === 'CLEARED' && <b>得分 {stage.earnedScore} 分</b>}
-              {stage.isRecommendedStart && status !== 'LOCKED' && <b className="text-[var(--primary)]">推薦起點</b>}
+            <strong><Reading>{stage.isFinalStage ? '最終壓軸關' : `第 ${stage.orderIndex + 1} 關`} · {stage.title}</Reading></strong>
+            {stage.locationNote && <span><MapPin size={16}/><Reading>{stage.locationNote}</Reading></span>}
+            <span><b><Reading>{label}</Reading></b><span><Reading>基礎 {stage.baseScore} 分</Reading></span>
+              {stage.firstBloodBonus > 0 && status !== 'CLEARED' && <span><Reading>{stage.firstClearAvailable === false ? '首通已結算' : `首通 +${stage.firstBloodBonus} 分`}</Reading></span>}
+              {status === 'CLEARED' && <b><Reading>得分 {stage.earnedScore} 分</Reading></b>}
+              {stage.isRecommendedStart && status !== 'LOCKED' && <b className="text-[var(--primary)]"><Reading>推薦起點</Reading></b>}
             </span>
           </span>
           {status !== 'LOCKED' && <ChevronRight size={19}/>}
@@ -66,6 +71,7 @@ function MapViewport({ nodes, scene, select, pending, paused, unlocked, theme }:
   pending: boolean; paused: boolean; unlocked: string[];
 }) {
   const viewport = useRef<HTMLDivElement>(null);
+  const reading = useReading();
   const [ready, setReady] = useState(false);
   const initial = useRef({ nodes, unlocked });
   const [reduced, setReduced] = useState(() => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches));
@@ -119,14 +125,17 @@ function MapViewport({ nodes, scene, select, pending, paused, unlocked, theme }:
     {nodes.map(node => {
       const { stage, point, label, status } = node;
       const Icon = symbols[status];
+      const location = stage.locationNote?.trim();
+      const place = location && Array.from(location).length <= 6 ? location : stage.title.split(/[（(]/)[0].trim() || stage.title;
       const Landmark = stage.isFinalStage ? { campus: Castle, manor: Castle, cyber: RadioTower, archive: LibraryBig }[theme]
         : status === 'AVAILABLE' ? { campus: Flag, manor: Flame, cyber: Radar, archive: ScrollText }[theme]
         : status === 'NAVIGATING' ? MapPin : Icon;
       return <button key={stage.id} type="button" data-stage={status} data-opened={unlocked.includes(stage.id)} className="map-pin"
         style={{ left: `var(--project-x, ${point[0] / 6.4}%)`, top: `var(--project-y, ${point[1] / 4.4}%)` }}
-        disabled={pending || status === 'LOCKED'} onClick={() => select(node)} aria-label={`${stage.title} · ${label}`}>
+        disabled={pending || status === 'LOCKED'} onClick={() => select(node)} aria-label={`${stage.title}${stage.title.includes(place) ? '' : ` · ${place}`} · ${label}`}>
         <Landmark className="flat-landmark" size={stage.isFinalStage ? 43 : 34}/>
-        <span><Icon size={15}/>{stage.isFinalStage ? '終' : stage.orderIndex + 1}</span>
+        <span><Icon size={15}/><Reading>{stage.isFinalStage ? '終' : stage.orderIndex + 1}</Reading></span>
+        <small><Reading>{reading && Array.from(place).length > 6 ? `第 ${stage.orderIndex + 1} 關` : place}</Reading></small>
       </button>;
     })}
   </div>;

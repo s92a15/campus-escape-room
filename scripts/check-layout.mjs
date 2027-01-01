@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
+import { chromium } from 'playwright';
+
+const sizes = [[390, 844], [540, 800], [768, 1024], [834, 1112], [1280, 720], [1440, 900]];
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN });
+const files = new Set(readdirSync('dist', { recursive: true }));
+const problems = new Set();
+let checks = 0;
+try {
+  const page = await browser.newPage({ reducedMotion: 'reduce', serviceWorkers: 'block' });
+  page.setDefaultTimeout(5000);
+  page.on('pageerror', error => problems.add(error.message));
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    const file = url.pathname.slice(1) || 'index.html';
+    return url.origin === 'https://game.test' && files.has(file) ? route.fulfill({ path: `dist/${file}` }) : route.abort();
+  });
+  const activate = async locator => {
+    await locator.waitFor({ state: 'visible' });
+    await locator.evaluate(control => {
+      const box = control.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      if (control.disabled || !control.contains(hit)) throw Error(`Unavailable: ${control.textContent}`);
+      control.click();
+    });
+  };
+  const click = name => activate(page.getByRole('button', { name, exact: true }).first());
+  const ready = selector => page.locator(selector).first().waitFor({ state: 'visible' });
+  const enter = (selector, text) => page.locator(selector).evaluate((input, value) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }, text);
+  const check = async (name, selectors) => {
+    await ready(selectors[0]);
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      const errors = await page.evaluate(async targets => {
+        await document.fonts.ready;
+        const errors = [];
+        const scope = document.querySelector('dialog[open]') ?? document;
+        if (document.documentElement.scrollWidth > innerWidth) errors.push('horizontal page scroll');
+        if (document.querySelector('.workshop,.command-desk,.player-shell,.projection') && document.documentElement.scrollHeight > innerHeight + 1) errors.push('vertical page scroll');
+        for (const selector of targets) {
+          const target = scope.querySelector(selector);
+          if (!target) { errors.push(`missing ${selector}`); continue; }
+          const rect = target.getBoundingClientRect();
+          const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          if (!target.contains(hit) || rect.top < -1 || rect.bottom > innerHeight + 1 || rect.left < -1 || rect.right > innerWidth + 1) {
+            errors.push(`${selector} obscured (${Math.round(rect.top)}–${Math.round(rect.bottom)})`);
+          }
+        }
+        for (const item of scope.querySelectorAll('button,summary,select,.editor-fields,.stage-editor,.desk-workspace,.preview-content,.rescue-stages,.join-sheet')) {
+          if (!item.clientWidth) continue;
+          if (item.scrollWidth > item.clientWidth + 2) errors.push(`${item.className || item.tagName} horizontal overflow`);
+          if (item.matches('button,summary,select') && (item.offsetHeight < 44 || item.offsetWidth < 44)) errors.push(`${item.className || item.tagName} under 44px`);
+        }
+        return errors;
+      }, selectors);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${width}.png` });
+      for (const error of errors) problems.add(`${name} ${width}: ${error}`);
+    }
+    checks++;
+  };
+
+  await page.goto('https://game.test/#/host');
+  await page.addStyleTag({ content: '.entry-hint,.host-login form > strong,.empty-note,.journal > p,.desk-requests p,.app-dialog p:not([role]),.kit-bar + main > p {visibility:hidden}' });
+  await check('login', ['#host-email', '#host-password', '.host-login [type=submit]', '.auth-modes button:last-child']);
+  await click('申請主持人帳號');
+  await check('apply', ['#host-name', '#host-password', '.host-login [type=submit]']);
+  await click('一鍵體驗老師後台');
+  await ready('.journal');
+  await check('library', ['.library-tools .btn-primary', '.journal .btn-primary', '.library-modes button:last-child']);
+  await click('AI 與金鑰設定');
+  const providerSwitch = 'dialog[open] [role=switch]';
+  await check('settings', [providerSwitch, '.settings-actions .btn-primary']);
+  if (!await page.locator(providerSwitch).isChecked()) await activate(page.locator(providerSwitch));
+  await check('provider', ['input[type=password]', 'select', '.settings-actions .btn-primary']);
+  await click('關閉視窗');
+  await click('發布並建立房間');
+  await check('publish', ['.publish-actions .btn-primary', '#team-rule', '#team-list', '#time-limit-min']);
+  await click('取消');
+  await click('編輯');
+  const tools = ['[aria-label="儲存劇本"]', '.editor-tabs button:last-child', '.skin-proof', '.preview-content', '.stage-index button'];
+  for (const [tab, field] of [['劇本', '.editor-fields input'], ['關卡', '#stage-title'], ['抵達', '#route-riddle'], ['題目', '#question-content'], ['答案', '[aria-label="題型"]'], ['提示', '[aria-label="提示 1 內容"]'], ['過關', '.editor-fields textarea'], ['AI 助手', '.copilot-tabs button']]) {
+    await activate(page.locator('.editor-tabs').getByRole('button', { name: tab, exact: true }));
+    await check(tab, [field, ...tools]);
+    if (tab === '關卡') await check('stage-score', ['#stage-place', '.stage-points label:first-child input', '.stage-points label:last-child input', ...tools]);
+    if (tab === '答案') await check('choices', ['[aria-label="新選項文字"]', '.editor-fields button[aria-label^="刪除選項"]', ...tools]);
+    if (tab === '提示') {
+      const preview = page.locator('.preview-content');
+      const original = await preview.innerText();
+      await click('新增提示');
+      await check('new-hint', ['.hint-row:not([hidden]) textarea', '.hint-row:not([hidden]) button', '[aria-label="編輯提示"]', ...tools]);
+      assert.equal(await page.locator('.hint-row:visible').count(), 1);
+      const picker = page.locator('[aria-label="編輯提示"]');
+      const added = await picker.inputValue();
+      await enter('.hint-row:visible textarea', '抬頭看時鐘');
+      assert.match(await preview.innerText(), /抬頭看時鐘/);
+      const choose = value => picker.evaluate((select, option) => {
+        select.value = option;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }, value);
+      await choose('0');
+      assert.equal(await preview.innerText(), original);
+      await choose(added);
+      await activate(page.locator('.hint-row:visible button'));
+    }
+  }
+  await click('完整度檢查');
+  await check('checklist', ['.copilot-body .btn-primary', ...tools]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.locator('.editor-fields').evaluate(frame => {
+    frame.scrollTop = frame.scrollHeight;
+    return frame.scrollTop > 0;
+  }));
+  await check('editor-scrolled', tools);
+  await click('題目');
+  await enter('#question-content', '找出校園的鐘聲。');
+  await click('答案');
+  assert.match(await page.innerText('.preview-content'), /校園的鐘聲/);
+  await click('題目');
+  assert.equal(await page.inputValue('#question-content'), '找出校園的鐘聲。');
+  await click('返回');
+  await click('不儲存');
+  await click('編輯');
+  await click('A4 列印包');
+  await check('print', ['.kit-bar .btn-primary', '.kit-bar .btn-outline']);
+  await click('返回編輯器');
+  await click('返回');
+  await activate(page.locator('.library-modes button:last-child'));
+  await check('rooms', ['.paired-actions .btn-primary']);
+  await click('進入控場台');
+  const clock = ['.desk-clock .btn-primary', '.desk-clock .btn-outline', '.desk-title .font-mono-code', '.desk-title .font-mono-code:last-child', '.desk-stats'];
+  await check('desk', [...clock, '.progress-matrix th button', '.desk-actions .btn-secondary']);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.locator('.progress-matrix').evaluate(frame => {
+    frame.scrollTop = frame.scrollHeight;
+    return frame.scrollTop > 0;
+  }));
+  await check('scrolled', clock);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.progress-matrix').evaluate(frame => { frame.scrollTop = 0; });
+  await activate(page.locator('.progress-matrix th button').first());
+  await check('rescue', [...clock, '.rescue-title', '.rescue-stages button', '.rescue-stages + div button:last-child']);
+  await click('暫停全場');
+  await ready('.desk-clock .btn-primary:not(:disabled)');
+  await check('pause', clock);
+  await click('繼續遊戲');
+  await ready('.desk-clock .btn-outline:not(:disabled)');
+  await click('結束');
+  await check('end-confirm', ['.btn-outline', '.btn-primary']);
+  await click('取消');
+  await click('加入 QR／接續');
+  await check('qr', ['canvas', '[aria-label="關閉視窗"]']);
+  await click('關閉視窗');
+  await click('發送廣播');
+  await check('broadcast', ['textarea', '.btn-primary']);
+  await click('取消');
+  await click('更多');
+  await check('more', [...clock, '.desk-more button:last-child']);
+  await click('投影大螢幕看板');
+  await check('projector', ['.clock-plaque', '.qr-sign canvas', '.standings h2']);
+  console.log(`${checks} screens × ${sizes.length} viewports`);
+  assert.deepEqual([...problems], []);
+} finally {
+  await browser.close();
+}

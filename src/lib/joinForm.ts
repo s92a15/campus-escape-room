@@ -48,7 +48,7 @@ export function teamChoiceError(room: RoomInfo | null, teamId?: string, newTeamN
   if (room?.playMode !== 'TEAM' || room.teamRule === 'HOST_RANDOM') return;
   if (room.teamRule === 'PLAYER_CREATE' && newTeamName?.trim()) return;
   if (!teamId || !room.teams.some(team => team.id === teamId)) {
-    return room.teamRule === 'PLAYER_CREATE' ? '請選擇小隊或輸入新隊名。' : '請選擇本場次的小隊。';
+    return room.teamRule === 'PLAYER_CREATE' ? '請先選擇小隊或輸入新隊名。' : '請先選擇小隊。';
   }
 }
 

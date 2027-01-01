@@ -46,7 +46,7 @@ export function PrintableKitPage() {
       </header>
 
       <main className="print-container max-w-[820px] mx-auto px-4 py-6">
-        <p className="no-print mb-4">選擇 A4 直式、原始比例列印或存成 PDF。依關卡名稱張貼，保留 QR 四周白邊，開場前用玩家手機試掃。</p>
+        <p className="no-print mb-4">A4 直式 · 原始比例 · 保留 QR 白邊</p>
         {/* 第 1 頁：各關卡到達驗證 QR */}
         {bp.stages.map((stage, idx) => (
           <section key={stage.id} className="print-sheet flex flex-col items-center justify-between text-center gap-6">
@@ -63,7 +63,7 @@ export function PrintableKitPage() {
                 <div className="station-qr bg-white border-2 border-[var(--border-strong)] rounded-[var(--radius-md)]">
                   <QrCodeCanvas value={stage.arrivalToken} size={260} />
                 </div>
-                <p className="text-lg font-bold">抵達現場後，請開啟遊戲掃描此 QR Code 解鎖題目</p>
+                <p className="text-lg font-bold">用遊戲掃碼看題目</p>
                 <p className="text-sm font-mono-code text-[var(--ink-muted)]">驗證代碼：{stage.arrivalToken}</p>
               </div>
             ) : stage.arrivalMode === 'LOCATION_CODE' ? (
@@ -72,7 +72,7 @@ export function PrintableKitPage() {
                 <p className="text-5xl font-bold font-mono-code tracking-widest">{stage.arrivalCode}</p>
               </div>
             ) : (
-              <p className="text-lg">本關採「抵達後自行點擊確認」模式，無須掃碼。</p>
+              <p className="text-lg">按「我到了，開始解謎」</p>
             )}
 
             <div className="w-full pt-4 border-t border-[var(--border)] text-sm text-left flex justify-between gap-4">
@@ -98,7 +98,7 @@ export function PrintableKitPage() {
               {prop.fileUrl ? (
                 <img src={prop.fileUrl} alt={prop.title} className="max-w-full max-h-[650px] object-contain" />
               ) : (
-                <p className="text-sm text-[var(--ink-muted)]">尚未上傳AI生圖底圖（請先至劇本工坊複製提示詞產圖）</p>
+                <p className="text-sm text-[var(--ink-muted)]">尚未上傳底圖</p>
               )}
               {prop.textOverlayMode === 'BLANK_ZONE_OVERLAY' && (prop.overlayTitle || prop.overlayText) && (
                 <div className="absolute inset-x-10 bottom-10 bg-white/95 text-[#172B2E] border-2 border-[#172B2E] p-5 text-left rounded-[4px]">
@@ -125,7 +125,7 @@ export function PrintableKitPage() {
                 <span className="inline-block w-5 h-5 border-2 border-[var(--ink)] rounded-[2px] shrink-0 mt-0.5" />
                 <div>
                   <p className="font-bold">
-                    {s.isFinalStage ? '最終壓軸' : `第 ${i + 1} 關`} {s.title}（{s.arrivalMode}）
+                    {s.isFinalStage ? '最終壓軸' : `第 ${i + 1} 關`} {s.title}（{s.arrivalMode === 'QR_CODE' ? '試掃 QR' : s.arrivalMode === 'LOCATION_CODE' ? '核對暗號' : '自行確認'}）
                   </p>
                   <p className="text-[var(--ink-muted)]">地點：{s.locationNote || '未填寫'}</p>
                 </div>

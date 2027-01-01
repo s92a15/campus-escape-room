@@ -18,12 +18,12 @@ export const legends: Record<StageStatus, string> = {
   LOCKED: '未解鎖', AVAILABLE: '可前往挑戰', CLEARED: '已獲得徽章', SOLVING: '解題中', NAVIGATING: '前往中',
 };
 
-export function markers(stages: PlayerSafeStageView[], teamBusy: boolean) {
+export function markers(stages: PlayerSafeStageView[], teamBusy: boolean, pageSize = perIsland) {
   return stages.map((stage, index) => {
     const blocked = teamBusy && stage.status === 'AVAILABLE';
     const status: StageStatus = blocked ? 'LOCKED' : stage.status;
     return { stage, status, label: blocked ? '請先完成隊伍目前的關卡' : legends[status],
-      point: locations[Math.min(perIsland, stages.length - Math.floor(index / perIsland) * perIsland)][index % perIsland] };
+      point: locations[Math.min(pageSize, stages.length - Math.floor(index / pageSize) * pageSize)][index % pageSize] };
   });
 }
 export type Marker = ReturnType<typeof markers>[number];

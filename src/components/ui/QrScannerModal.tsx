@@ -1,3 +1,4 @@
+import { Reading, useReading } from './Reading';
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { Camera, CameraOff, ImagePlus, ScanLine } from 'lucide-react';
 import { ModalDialog } from './ModalDialog';
@@ -11,20 +12,20 @@ interface QrScannerModalProps {
   assistance?: React.ReactNode;
 }
 
-const openingCamera = '正在開啟相機，請允許瀏覽器使用相機。';
+const openingCamera = '請允許使用相機。';
 
 function cameraFailure(error: unknown) {
   const reason = String(error);
   if (/NotAllowed|PermissionDenied|permission denied|SecurityError/i.test(reason)) {
-    return '相機權限未開啟。請在瀏覽器的網站設定中允許使用相機，再按「重試相機」。';
+    return '相機權限未開啟，請在網站設定中允許。';
   }
   if (/NotFound|DevicesNotFound|Overconstrained|no camera/i.test(reason)) {
-    return '找不到相機。請接上相機後重試，或改用圖片或手動輸入。';
+    return '找不到相機。';
   }
   if (/NotReadable|TrackStart|in use/i.test(reason)) {
-    return '相機可能正在使用中。請關閉其他使用相機的程式後重試。';
+    return '請先關閉其他使用相機的程式。';
   }
-  return '無法啟動相機。請檢查相機權限，或改用圖片或手動輸入。';
+  return '無法啟動相機，請檢查權限。';
 }
 
 export function QrScannerModal(props: QrScannerModalProps) {
@@ -35,10 +36,11 @@ function Scanner({
   onClose,
   onScan,
   title = '掃描 QR Code',
-  manualHint = '也可以貼上 QR Code 內容或代碼。',
+  manualHint = 'QR Code 內容或代碼',
   assistance,
 }: QrScannerModalProps) {
   const elementId = useId().replace(/:/g, '');
+  const reading = useReading();
   const preview = useRef<HTMLDivElement>(null);
   const [source, setSource] = useState<{ kind: 'camera' } | { kind: 'image'; file: File }>({ kind: 'camera' });
   const [status, setStatus] = useState<string | null>(openingCamera);
@@ -65,11 +67,11 @@ function Scanner({
     const timer = setTimeout(async () => {
       try {
         if (source.kind === 'camera' && window.isSecureContext === false) {
-          setError('目前的連線不能使用相機。請改用 HTTPS 開啟網頁，或選擇圖片。');
+          setError('使用相機需以 HTTPS 開啟。');
           return;
         }
         if (source.kind === 'camera' && window.navigator && !window.navigator.mediaDevices?.getUserMedia) {
-          setError('這個瀏覽器無法使用相機。請改用支援相機的瀏覽器，或選擇圖片或手動輸入。');
+          setError('這個瀏覽器無法使用相機。');
           return;
         }
         const { Html5Qrcode } = await import('html5-qrcode');
@@ -87,7 +89,7 @@ function Scanner({
           active = false;
           stop?.();
           stop = undefined;
-          setError('沒有收到相機畫面。請確認相機權限後重試，或改用圖片或手動輸入。');
+          setError('沒有收到相機畫面。');
         }, 15000);
         await scanner.start(
           { facingMode: 'environment' },
@@ -108,7 +110,7 @@ function Scanner({
       } catch (failure) {
         clearTimeout(deadline);
         if (active) setError(source.kind === 'image'
-          ? '無法辨識圖片。請選擇清晰、四角完整的 QR Code 圖片，或改用手動輸入。'
+          ? '無法辨識。請換一張四角清楚的 QR Code 圖片。'
           : cameraFailure(failure));
       }
     }, source.kind === 'image' ? 0 : 150);
@@ -131,9 +133,9 @@ function Scanner({
         <div id={`${elementId}-image`} hidden />
         {error ? <p className="entry-error flex items-start gap-2" role="alert">
           {source.kind === 'camera' && <CameraOff size={22} className="shrink-0" aria-hidden="true"/>}
-          {error}
+          <Reading>{error}</Reading>
         </p> : <p className="flex items-center gap-2" role="status">
-          <ScanLine size={22} className="shrink-0" aria-hidden="true"/>{status ?? '請將 QR Code 對準掃描框。'}
+          <ScanLine size={22} className="shrink-0" aria-hidden="true"/><Reading>{status ?? '請將 QR Code 對準掃描框。'}</Reading>
         </p>}
         {assistance}
         <form className="border-t border-[var(--border)] pt-3 flex flex-col gap-2" onSubmit={event => {
@@ -142,15 +144,13 @@ function Scanner({
           onScan(manualValue.trim());
           onClose();
         }}>
-          <label htmlFor={`${elementId}-manual`} className="font-bold">手動輸入</label>
-          <p id={`${elementId}-hint`} className="entry-hint">{manualHint}</p>
+          <label htmlFor={`${elementId}-manual`} className="font-bold"><Reading>手動輸入 · {manualHint}</Reading></label>
           <div className="flex gap-2">
             <input
               id={`${elementId}-manual`}
-              aria-describedby={`${elementId}-hint`}
               type="text"
               className="field-input font-mono-code"
-              placeholder="輸入 QR 內容或代碼"
+              placeholder={reading ? undefined : '輸入 QR 內容或代碼'}
               value={manualValue}
               onChange={(e) => setManualValue(e.target.value)}
             />
@@ -159,12 +159,12 @@ function Scanner({
               className="btn-primary shrink-0"
               disabled={!manualValue.trim()}
             >
-              送出
+              <Reading>送出</Reading>
             </button>
           </div>
         </form>
         <label className="btn-secondary relative cursor-pointer">
-          <ImagePlus size={20}/>選擇 QR Code 圖片
+          <ImagePlus size={20}/><Reading>選擇 QR Code 圖片</Reading>
           <input type="file" accept="image/*" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
             onChange={event => {
               const file = event.currentTarget.files?.[0];
@@ -173,7 +173,7 @@ function Scanner({
             }} />
         </label>
         {error && <button type="button" className="btn-outline" onClick={() => setSource({ kind: 'camera' })}>
-          <Camera size={19}/>重試相機
+          <Camera size={19}/><Reading>重試相機</Reading>
         </button>}
       </div>
     </ModalDialog>

@@ -1,4 +1,5 @@
-import { memo, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { formatDurationMs } from '../../lib/gameLogic';
 import { isEnded } from '../../components/ui/RoomCountdown';
 import type { HostConsoleState } from '../../types/domain';
@@ -13,6 +14,16 @@ interface ProgressMatrixProps {
 
 export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, selectedId, onSelect }: ProgressMatrixProps) {
   const [filter, setFilter] = useState<'all' | 'stuck' | 'done'>('all');
+  const [overflowing, setOverflowing] = useState(false);
+  const matrix = useRef<HTMLDivElement | null>(null);
+  const observeWidth = useCallback((frame: HTMLDivElement | null) => {
+    matrix.current = frame;
+    if (!frame || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setOverflowing(frame.scrollWidth > frame.clientWidth));
+    observer.observe(frame);
+    observer.observe(frame.children[0]);
+    return () => observer.disconnect();
+  }, []);
   const { leaderboard } = state;
   const team = state.room.playMode === 'TEAM';
   const ended = isEnded(state.room);
@@ -24,11 +35,16 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
     lastSync.set(participant, Math.max(lastSync.get(participant) ?? 0, Date.parse(player.lastSeenAt)));
   }
   const { byParticipant, stuckParticipants, stuckStages, stuckCount, doneCount } = progress;
+  const empty = !leaderboard.length || (!ended && (filter === 'done' && !doneCount || filter === 'stuck' && !stuckCount));
 
   return (
     <div className="flex flex-col gap-3 min-w-0">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <h2 className="field-heading">{ended ? '最終關卡紀錄' : team ? '各隊即時進度矩陣' : '玩家即時進度矩陣'}</h2>
+        <h2 className="field-heading">{ended ? '最終關卡紀錄' : team ? '各隊進度' : '玩家進度'}</h2>
+        {!empty && overflowing && <div className="flex gap-1">
+          <button className="btn-outline" type="button" aria-label="前一組關卡" onClick={() => matrix.current?.scrollBy({ left: -200 })}><ChevronLeft size={18}/></button>
+          <button className="btn-outline" type="button" aria-label="下一組關卡" onClick={() => matrix.current?.scrollBy({ left: 200 })}><ChevronRight size={18}/></button>
+        </div>}
         {!ended && <div className="progress-filters flex gap-1.5">
           {[
             { id: 'all' as const, label: '全部' },
@@ -52,9 +68,10 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
         </div>}
       </div>
 
-      {!leaderboard.length || (!ended && (filter === 'done' && !doneCount || filter === 'stuck' && !stuckCount)) ? (
-        <p className="empty-note">{leaderboard.length ? '目前沒有符合篩選條件的紀錄。' : ended ? '本場沒有參賽紀錄。' : `等待${team ? '隊伍' : '玩家'}加入，進度將顯示在這裡。`}</p>
-      ) : <div className="progress-matrix matrix-table-wrapper" tabIndex={0} role="region" aria-label="關卡進度矩陣">
+      {empty ? (
+        <p className="empty-note">{leaderboard.length ? '沒有符合的紀錄。' : ended ? '本場沒有參賽紀錄。' : `等待${team ? '隊伍' : '玩家'}加入`}</p>
+      ) : <div ref={observeWidth} className="progress-matrix matrix-table-wrapper" tabIndex={0} role="region"
+        aria-label="關卡進度矩陣">
         <table className="matrix-table">
           <thead>
             <tr>

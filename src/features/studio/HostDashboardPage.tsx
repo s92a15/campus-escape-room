@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
   CalendarDays,
@@ -21,7 +21,7 @@ import { importBlueprintJson, prepareNewBlueprint } from '../../services/importB
 import { applyTheme, THEMES } from '../../themes/themes';
 import { createSeedBlueprint } from '../../data/seedBlueprint';
 import { downloadTextFile } from '../../lib/gameLogic';
-import { blankBlueprint, draftKey, publishIssues } from '../../lib/blueprint';
+import { blankBlueprint, blueprintDescription, draftKey, publishIssues } from '../../lib/blueprint';
 import type { GameBlueprint, HostAccount, HostAiSettings, PlayMode, RoomSession, TeamRule } from '../../types/domain';
 import { HostSession } from '../auth/HostSession';
 import { ModelSettings } from './ModelSettings';
@@ -58,6 +58,8 @@ export function HostDashboardPage() {
 
 function Dashboard() {
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const showRooms = params.get('view') === 'rooms';
   const { pending, run } = useAction();
   const [library, setLibrary] = useState<Library | null>(null);
   const [revision, setRevision] = useState(0);
@@ -153,7 +155,7 @@ function Dashboard() {
   }
   const { owner: { id: ownerId }, blueprints, rooms } = library;
   const search = query.trim().toLocaleLowerCase();
-  const visible = blueprints.filter(blueprint => `${libraryTitle(blueprint)} ${blueprint.description}`.toLocaleLowerCase().includes(search))
+  const visible = blueprints.filter(blueprint => `${libraryTitle(blueprint)} ${blueprintDescription(blueprint)}`.toLocaleLowerCase().includes(search))
     .sort((first, second) => {
       if (sort === 'title') return libraryTitle(first).localeCompare(libraryTitle(second), 'zh-TW');
       const date = sort === 'createdAt' ? 'createdAt' : 'updatedAt';
@@ -237,13 +239,15 @@ function Dashboard() {
       </header>
 
       {notice && <div className="px-4 pt-4 text-center text-sm">{notice}</div>}
-      <main inert={loading} aria-busy={loading} className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-8 flex flex-col gap-10">
-        {/* 劇本庫 */}
-        <section className="flex flex-col gap-4">
+      <main inert={loading} aria-busy={loading} className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-5 flex flex-col gap-4">
+        <nav aria-label="主持人工作區" className="auth-modes library-modes">
+          <button type="button" aria-pressed={!showRooms} onClick={() => setParams({}, { replace: true })}><BookOpen size={18}/>劇本庫</button>
+          <button type="button" aria-pressed={showRooms} onClick={() => setParams({ view: 'rooms' }, { replace: true })}><CalendarDays size={18}/>活動場次（{rooms.length}）</button>
+        </nav>
+        {!showRooms ? <section className="flex flex-col gap-4">
           <div className="library-intro">
             <div>
-              <h1 className="field-heading"><BookOpen />劇本庫</h1>
-              <p className="text-sm text-[var(--ink-muted)] mt-2">建立房間後，該場次會保留當下的劇本版本。</p>
+              <h1 className="field-heading">我的劇本</h1>
             </div>
             <div className="library-tools">
               <button type="button" className="btn-outline text-sm" disabled={seeding || pending} onClick={() => run(handleImportDemoBlueprint)}>
@@ -279,7 +283,7 @@ function Dashboard() {
               <option value="title">依標題</option>
             </select>
           </div>}
-          {!loading && !loadError && !blueprints.length && <p className="empty-note">劇本庫還是空的。新增劇本，或匯入範例開始編輯。</p>}
+          {!loading && !loadError && !blueprints.length && <p className="empty-note">劇本庫還是空的。</p>}
           {!loading && !loadError && blueprints.length > 0 && !visible.length && <p role="status">找不到符合的劇本。<button className="btn-outline" onClick={() => setQuery('')}>清除搜尋</button></p>}
           <div className="journal-shelf">
             {visible.map((bp) => {
@@ -309,7 +313,7 @@ function Dashboard() {
                     <time dateTime={bp.createdAt}>建立 {displayTime.format(new Date(bp.createdAt))}</time>
                     <time dateTime={bp.updatedAt}>修改 {displayTime.format(new Date(bp.updatedAt))}</time>
                   </div>
-                  <p className="text-sm text-[var(--ink-muted)] line-clamp-2 flex-1">{missing[0]?.message ?? bp.description}</p>
+                  <p className="text-sm text-[var(--ink-muted)] line-clamp-2 flex-1">{blueprintDescription(bp) || '尚未填寫簡介'}</p>
                   <div className="journal-tools">
                     {draft ? <button className="btn-primary" onClick={edit}><BookOpen size={16}/>繼續編輯</button> : <>
                     <button
@@ -360,7 +364,7 @@ function Dashboard() {
                       aria-label="刪除劇本"
                       disabled={pending}
                       onClick={() => run(async () => {
-                        if (confirm(`確定要刪除劇本「${libraryTitle(bp)}」與本機草稿嗎？此操作無法復原。`)) {
+                        if (confirm(`刪除「${libraryTitle(bp)}」與本機草稿？無法復原。`)) {
                           await backend.deleteBlueprint(bp.id);
                           localStorage.removeItem(draftKey(bp));
                           reload();
@@ -375,12 +379,11 @@ function Dashboard() {
               );
             })}
           </div>
-        </section>
-
-        {/* 進行中與歷史房間 */}
-        <section className="flex flex-col gap-4">
-          <h2 className="field-heading"><CalendarDays />活動場次</h2>
-          {!rooms.length ? !loading && !loadError && <p className="empty-note">還沒有場次。在劇本上選「建立房間」即可開始。</p> :
+        </section> : <section className="flex flex-col gap-4">
+          <h1 className="field-heading">房間與戰績</h1>
+          {!rooms.length ? !loading && !loadError && <div className="empty-note grid gap-3">還沒有場次。
+            <button className="btn-primary" onClick={() => setParams({}, { replace: true })}>選劇本開房</button>
+          </div> :
           <div className="matrix-table-wrapper" tabIndex={0} role="region" aria-label="活動場次清單">
             <table className="matrix-table">
               <thead>
@@ -412,7 +415,7 @@ function Dashboard() {
                     <td data-label="操作">
                       <div className="paired-actions">
                         <button type="button" className="btn-primary text-sm" onClick={() => navigate(`/host/room/${rm.id}`)}>
-                          進入控場台
+                          {rm.status === 'ENDED' || rm.status === 'ARCHIVED' ? '查看戰績' : '進入控場台'}
                         </button>
                         <button
                           type="button"
@@ -429,13 +432,12 @@ function Dashboard() {
               </tbody>
             </table>
           </div>}
-        </section>
+        </section>}
       </main>
 
       {/* 建立房間彈窗 */}
       <ModalDialog open={Boolean(createRoomBp)} busy={publishing} onClose={() => setCreateRoomBp(null)} title={`發布並建立房間：${createRoomBp?.title ?? ''}`}>
         <fieldset className="min-w-0 flex flex-col gap-4" disabled={publishing}>
-          <p className="text-sm">發布會保留目前的劇本版本。建立後進入控場台，分享加入 QR，再由你開始遊戲。</p>
           <div className="flex flex-col gap-1.5">
             <span className="text-sm font-medium text-[var(--ink-muted)]">賽制選擇</span>
             <div className="grid grid-cols-2 gap-2">
@@ -444,6 +446,7 @@ function Dashboard() {
                   key={m}
                   type="button"
                   onClick={() => setPlayMode(m)}
+                  aria-pressed={playMode === m}
                   className={`min-h-[44px] rounded-[var(--radius-sm)] border font-medium cursor-pointer ${
                     playMode === m
                       ? 'bg-[var(--primary)] text-[var(--primary-ink)] border-[var(--primary)]'
@@ -459,25 +462,26 @@ function Dashboard() {
           {playMode === 'TEAM' && (
             <>
               <div className="flex flex-col gap-1.5">
-                <label className="text-sm font-medium text-[var(--ink-muted)]">分組規則</label>
-                <select className="field-input" value={teamRule} onChange={(e) => setTeamRule(e.target.value as TeamRule)}>
-                  <option value="PRESET_SELECT">主持人預建隊伍，玩家自行選擇加入</option>
-                  <option value="PLAYER_CREATE">玩家自由建隊或加入既有隊伍</option>
-                  <option value="HOST_RANDOM">大廳到齊後由主持人一鍵隨機分組</option>
+                <label htmlFor="team-rule" className="text-sm font-medium text-[var(--ink-muted)]">分組規則</label>
+                <select id="team-rule" className="field-input" value={teamRule} onChange={(e) => setTeamRule(e.target.value as TeamRule)}>
+                  <option value="PRESET_SELECT">主持人建隊，玩家選隊</option>
+                  <option value="PLAYER_CREATE">玩家建隊或選隊</option>
+                  <option value="HOST_RANDOM">主持人隨機分組</option>
                 </select>
               </div>
               {teamRule === 'PRESET_SELECT' && (
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-sm font-medium text-[var(--ink-muted)]">預設隊伍名單（每行一隊）</label>
+                  <label htmlFor="team-list" className="text-sm font-medium text-[var(--ink-muted)]">隊名（每行一隊）</label>
                   <textarea
-                    rows={4}
+                    id="team-list"
+                    rows={3}
                     className="field-input"
                     value={presetTeamsText}
                     onChange={(e) => setPresetTeamsText(e.target.value)}
                   />
                 </div>
               )}
-              <SwitchControl checked={allowSplitTeam} onChange={setAllowSplitTeam} label="允許隊員分頭挑戰不同關卡（加速活動節奏）" />
+              <SwitchControl checked={allowSplitTeam} onChange={setAllowSplitTeam} label="允許隊員分頭闖關" />
             </>
           )}
 
@@ -496,7 +500,8 @@ function Dashboard() {
             />
           </div>
 
-          <SwitchControl checked={allowLateJoin} onChange={setAllowLateJoin} label="開放開賽後遲到補進" />
+          <SwitchControl checked={allowLateJoin} onChange={setAllowLateJoin} label="開賽後仍可加入" />
+          <p className="text-sm">發布後，修改劇本不影響本場。</p>
 
           {publishing && <div role="status">正在發布劇本並建立房間…<progress className="w-full" aria-label="建立房間中" /></div>}
           {publishError && <p role="alert" className="text-[var(--danger)]">無法建立房間：{publishError}</p>}
@@ -512,32 +517,26 @@ function Dashboard() {
       </ModalDialog>
 
       {/* AI 與金鑰雙軌設定 */}
-      <ModalDialog open={aiOpen} onClose={closeAi} title="AI 助手供應商與金鑰設定">
+      <ModalDialog open={aiOpen} onClose={closeAi} title="AI 與金鑰設定">
         {aiOpen && !aiSettings && <p role="status">正在載入 AI 設定…</p>}
         {aiSettings && (
           <div className="flex flex-col gap-4">
             <div className="surface-muted p-3.5 text-sm border border-[var(--border)]">
-              <p className="font-semibold">平台預設配額狀態</p>
+              <p className="font-semibold">平台額度</p>
               <p className="text-[var(--ink-muted)] mt-0.5 tabular-nums">
-                今日已使用 {aiSettings.platformQuotaUsed} / {aiSettings.platformQuotaLimit} 次（配額用盡自動退回「複製提示詞」模式）。
+                今日 {aiSettings.platformQuotaUsed} / {aiSettings.platformQuotaLimit} 次 · 用完可複製提示詞
               </p>
             </div>
 
             <SwitchControl
               checked={aiSettings.useByok}
               onChange={(v) => setAiSettings({ ...aiSettings, useByok: v })}
-              label="使用自己的 AI 金鑰（BYOK），費用與額度由你的 AI 服務帳號負擔"
+              label="使用自己的 AI 金鑰（自付費用）"
             />
 
             {aiOpen && aiSettings.useByok && <ModelSettings settings={aiSettings} change={setAiSettings}/>}
 
-            <SwitchControl
-              checked={aiSettings.enableDirectImageApi}
-              onChange={(v) => setAiSettings({ ...aiSettings, enableDirectImageApi: v })}
-              label="顯示直連生圖 API 擴充開關（預留接口）"
-            />
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
+            <div className="settings-actions flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
               <button type="button" className="btn-outline" onClick={closeAi}>
                 關閉
               </button>

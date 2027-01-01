@@ -1,3 +1,4 @@
+import { Reading } from './Reading';
 import { useEffect, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 
@@ -73,5 +74,5 @@ export function SoundButton({ compact = false }: { compact?: boolean }) {
     setOn(enabled);
     if (enabled) { arm(); chime('unlock'); }
     else { void audio?.close(); audio = undefined; }
-  }}><Icon size={19}/><span>音效{!compact && '：'}{on ? '開' : '關'}</span></button>;
+  }}><Icon size={19}/><span><Reading>音效{!compact && '：'}{on ? '開' : '關'}</Reading></span></button>;
 }

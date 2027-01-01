@@ -2,10 +2,20 @@ const prefix = `expedition:${self.registration.scope}:`;
 const shell = prefix + version;
 const clues = prefix + 'clues';
 const paths = new Set(files.map(file => new URL(file, self.registration.scope).href));
+const dictionary = [...paths].find(url => /\/zhuyin-[^/]+\.js$/.test(url));
+
+async function loadDictionary() {
+  const cache = await caches.open(shell);
+  const hit = await cache.match(dictionary);
+  if (hit) return hit;
+  const response = await fetch(dictionary);
+  if (response.ok) await cache.put(dictionary, response.clone()).catch(() => {});
+  return response;
+}
 
 self.addEventListener('install', event => {
   self.skipWaiting();
-  event.waitUntil(caches.open(shell).then(cache => cache.addAll([...paths].map(url => new Request(url, { cache: 'reload' })))));
+  event.waitUntil(caches.open(shell).then(cache => cache.addAll([...paths].filter(url => url !== dictionary).map(url => new Request(url, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', event => {
@@ -17,6 +27,10 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('message', event => {
+  if (event.data?.type === 'zhuyin' && dictionary) {
+    event.waitUntil(loadDictionary());
+    return;
+  }
   if (event.data?.type !== 'clues' || !Array.isArray(event.data.urls)) return;
   event.waitUntil((async () => {
     const cache = await caches.open(clues);
@@ -39,6 +53,8 @@ self.addEventListener('fetch', event => {
       if (!response.ok) throw new Error();
       return response;
     }).catch(cached));
+  } else if (request.url === dictionary) {
+    event.respondWith(loadDictionary());
   } else if (paths.has(request.url)) {
     event.respondWith(caches.match(request, { cacheName: shell }).then(hit => hit || fetch(request)));
   } else if (['image', 'audio', 'document'].includes(request.destination)) {

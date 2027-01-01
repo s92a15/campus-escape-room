@@ -42,7 +42,7 @@ export function ResumeQueue({ roomId }: { roomId: string }) {
     {failed && <p role="alert">暫時收不到接續申請，正在重試。</p>}
     {!!entries.length && <>
       <h2><UserRoundCheck size={20}/>待核准接續申請（{entries.length}）</h2>
-      <p>先確認本人正在等候。核准後，原裝置會離線。</p>
+      <p>確認本人再核准，原裝置會離線。</p>
       {entries.map(entry => <div key={entry.id}>
         <strong>{entry.displayName}</strong>
         <button type="button" disabled={pending} className="btn-outline" onClick={() => decide(entry.id, false)}>拒絕</button>

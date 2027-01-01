@@ -108,8 +108,8 @@ export function useStudioDraft(initial: GameBlueprint) {
     {draft && <ModalDialog open onClose={() => navigate('/host/dashboard', { replace: true })} lightDismiss={false} title="找到未儲存的本機草稿">
       <div className="grid gap-3">
         <p>「{draft.title || '未命名劇本'}」共 {draft.stages.length} 關。{conflict
-          ? '已儲存版本有更新，請先匯出草稿，再從劇本庫匯入為副本，以免覆蓋新內容。'
-          : '還原後仍需按儲存，才會更新劇本庫。'}</p>
+          ? '劇本庫有新版，請匯出草稿再匯入為副本。'
+          : '還原不會覆蓋已儲存版本。'}</p>
         {!conflict && <button className="btn-primary" onClick={() => { setBp(draft); setRecovery(null); }}>還原草稿</button>}
         <button className="btn-outline" onClick={() => backup(draft)}>匯出草稿</button>
         <button className="btn-outline" onClick={() => navigate('/host/dashboard', { replace: true })}>保留草稿並返回</button>
@@ -118,7 +118,7 @@ export function useStudioDraft(initial: GameBlueprint) {
     </ModalDialog>}
     {blocked && <ModalDialog open onClose={cancel} lightDismiss={false} title="尚有未儲存的變更">
       <div className="grid gap-3">
-        <p>要先儲存「{bp.title || '未命名劇本'}」嗎？選擇不儲存會一併捨棄本機草稿。</p>
+        <p>不儲存會捨棄「{bp.title || '未命名劇本'}」的本機草稿。</p>
         {error && <p role="alert">儲存失敗：{error}</p>}
         <button className="btn-primary" disabled={saving} onClick={save}>{saving ? '儲存中…' : '儲存並離開'}</button>
         <button className="btn-outline" disabled={saving} onClick={() => {

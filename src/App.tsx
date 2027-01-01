@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
-import { createHashRouter, createRoutesFromElements, Navigate, Route, RouterProvider } from 'react-router-dom';
+import { createHashRouter, createRoutesFromElements, Navigate, Outlet, Route, RouterProvider } from 'react-router-dom';
 import { JoinPage } from './features/player/JoinPage';
+import { Reading, ReadingProvider } from './components/ui/Reading';
 
 const PlayPage = lazy(() => import('./features/player/PlayPage').then(module => ({ default: module.PlayPage })));
 const HostLoginPage = lazy(() => import('./features/auth/HostLoginPage').then(module => ({ default: module.HostLoginPage })));
@@ -12,8 +13,14 @@ const ProjectorPage = lazy(() => import('./features/projector/ProjectorPage').th
 
 const routes = createRoutesFromElements(
       <>
-        <Route path="/" element={<JoinPage />} />
-        <Route path="/play" element={<PlayPage />} />
+        <Route element={<ReadingProvider>
+          <Suspense fallback={<div role="status" className="min-h-dvh grid place-items-center"><Reading>載入中…</Reading></div>}>
+            <Outlet />
+          </Suspense>
+        </ReadingProvider>}>
+          <Route path="/" element={<JoinPage />} />
+          <Route path="/play" element={<PlayPage />} />
+        </Route>
         <Route path="/host" element={<HostLoginPage />} />
         <Route path="/host/dashboard" element={<HostDashboardPage />} />
         <Route path="/host/studio/:blueprintId" element={<BlueprintEditorPage />} />

@@ -11,8 +11,6 @@
 .skin-proof figcaption span { display: grid; min-width: 0; gap: 3px; }
 .skin-proof small { color: var(--ink-muted); }
 .skin-proof strong { font: 800 18px/1.4 var(--font-display); }
-.skin-proof { pointer-events: none; user-select: none; }
-.preview-label { grid-row: 1; border-bottom: 1px dashed var(--border-strong); padding-bottom: 6px; font-size: .875rem; font-weight: 800; color: var(--secondary); }
 .projection-art { width: clamp(160px, 17vw, 310px); max-height: 15dvh; object-fit: contain; }
 .projection header > div:not(.clock-plaque) { flex: 1 1 330px; }
 .projection .qr-sign canvas { max-width: 100%; height: auto !important; }

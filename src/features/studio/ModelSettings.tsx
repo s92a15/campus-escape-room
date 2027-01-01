@@ -26,7 +26,7 @@ export function ModelSettings({ settings, change }: Props) {
     try {
       if (model) {
         await testModel(settings, model, request.signal);
-        if (!request.signal.aborted) setNotice({ kind: 'ok', text: '連線成功，金鑰及所選模型可用。' });
+        if (!request.signal.aborted) setNotice({ kind: 'ok', text: '連線成功，模型可用。' });
       } else {
         const names = await fetchModels(settings, request.signal);
         if (request.signal.aborted) return;
@@ -57,7 +57,7 @@ export function ModelSettings({ settings, change }: Props) {
     <label>API 金鑰
       <input type="password" autoComplete="off" className="field-input font-mono-code" placeholder="填入您的金鑰" value={settings.apiKey} onChange={event => edit({ apiKey: event.target.value }, true)} />
     </label>
-    <p className="text-xs text-[var(--ink-muted)]">金鑰只會送往你指定的服務進行測試。更換網址會清除金鑰。測試會使用少量額度。</p>
+    <p className="text-sm text-[var(--ink-muted)]">測試會傳送金鑰並耗用額度。換網址會清除金鑰。</p>
     <div className="grid grid-cols-2 gap-2">
       <button type="button" className="btn-outline" disabled={busy} onClick={() => probe()}><ListRestart size={16}/>抓取模型</button>
       <button type="button" className="btn-outline" disabled={busy || !settings.model.trim()} onClick={() => probe(settings.model.trim())}><Radio size={16}/>測試連線</button>

@@ -38,7 +38,27 @@
   border: 3px double var(--engraving);
   box-shadow: 0 2px 3px var(--cast);
 }
-.projection { max-width: 1880px; margin-inline: auto; }
+.projection { max-width: 1880px; margin-inline: auto; height: 100dvh; overflow-wrap: anywhere; }
+.projection > main { flex: 1; min-height: 0; grid-template-rows: minmax(0,1fr); }
+.projection > main > div { max-height: 100%; overflow: auto; }
+.projection > header + div { max-height: 15dvh; overflow: auto; }
+@media (max-width: 1023px) {
+  .projection { gap: 12px; }
+  .projection > main:not(.final-board) { grid-template-columns: minmax(0, .8fr) minmax(0, 1.4fr); gap: 12px; }
+  .projection .qr-sign { padding: 14px; }
+  .projection .qr-sign p:last-child { font-size: 1.6rem; }
+}
+@media (max-width: 659px) {
+  .projection > header { padding-bottom: 10px; gap: 8px; }
+  .projection header h1 { font-size: 1.4rem; }
+  .projection header p { font-size: 1rem; }
+  .projection .projection-art { display: none; }
+  .projection > main:not(.final-board) { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
+  .projection main .qr-sign { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; padding: 12px; }
+  .projection .qr-sign canvas { grid-row: 1 / 3; grid-column: 1; justify-self: center; max-height: 21dvh; object-fit: contain; }
+  .projection .qr-sign p:first-child { align-self: end; font-size: 1rem; }
+  .projection .qr-sign p:last-child { align-self: start; font-size: clamp(1.1rem,5vw,1.6rem); }
+}
 .projection > header { border-bottom: 3px double var(--border-strong); }
 .clock-plaque {
   display: flex;

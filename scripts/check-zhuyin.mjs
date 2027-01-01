@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
+import { chromium } from 'playwright';
+
+const files = new Set(readdirSync('dist', { recursive: true }));
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN });
+const sizes = [[390, 844], [540, 800], [601, 960], [740, 960], [768, 1024], [834, 1112], [1280, 720], [1440, 900]];
+const problems = new Set();
+let screens = 0;
+
+try {
+  const page = await browser.newPage({ reducedMotion: 'reduce', serviceWorkers: 'block', hasTouch: true });
+  page.setDefaultTimeout(6000);
+  await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+    const mask = document.createElement('style');
+    mask.textContent = '.entry-hint,.game-rules p,.lobby-roster p,.player-content .map-rules p,.reward-note > p,.report-summary .whitespace-pre-wrap,.app-dialog p:not([role]) {visibility:hidden}';
+    document.head.append(mask);
+  }));
+  page.on('pageerror', error => problems.add(error.message));
+  let dictionaries = 0;
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    const file = url.pathname.slice(1) || 'index.html';
+    if (url.origin !== 'https://game.test' || !files.has(file)) return route.abort();
+    if (file.startsWith('assets/zhuyin-')) dictionaries++;
+    return route.fulfill({ path: `dist/${file}` });
+  });
+
+  const ready = selector => page.waitForFunction(query => Boolean(document.querySelector(query)), selector, { polling: 40 });
+  const press = async selector => {
+    await ready(selector);
+    await page.locator(selector).first().evaluate(control => {
+      control.scrollIntoView({ block: 'center' });
+      if (control.disabled) throw Error(`Disabled: ${control.className}`);
+      control.click();
+    });
+  };
+  const enter = (selector, text) => page.locator(selector).evaluate((input, value) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }, text);
+
+  async function check(name, selector, targets = []) {
+    await ready(selector);
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      const errors = await page.evaluate(async primary => {
+        await document.fonts.ready;
+        const failures = [];
+        const scope = document.querySelector('dialog[open]') ?? document;
+        const rect = element => element.getBoundingClientRect();
+        const visible = selector => [...scope.querySelectorAll(selector)].filter(element => rect(element).width > 0);
+        if (document.documentElement.scrollWidth > innerWidth) failures.push('page overflow');
+        if (document.querySelector('.player-shell') && document.documentElement.scrollHeight > innerHeight + 1) failures.push('page scroll');
+        for (const query of primary) {
+          const items = visible(query);
+          if (!items.length) failures.push(`missing ${query}`);
+          for (const item of items) {
+            const box = rect(item);
+            const middle = box.left + box.width / 2;
+            if (![box.top + 2, box.top + box.height / 2, box.bottom - 2].every(position => item.contains(document.elementFromPoint(middle, position)))) {
+              failures.push(`${query} obscured (${Math.round(box.top)}–${Math.round(box.bottom)})`);
+            }
+          }
+        }
+        if (innerWidth === 390 && document.querySelector('.zhuyin-on')) {
+          const data = JSON.parse(localStorage.getItem('campus_escape_room_local_db_v1'));
+          const names = data ? [...data.teams.map(team => team.name), ...data.players.map(player => player.displayName)] : [];
+          const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+          while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (!/\p{Unified_Ideograph}/u.test(node.data) || node.parentElement.closest('ruby,.sr-only,.code-slots,svg')) continue;
+            const text = names.reduce((value, name) => value.replaceAll(name, ''), node.data);
+            if (/\p{Unified_Ideograph}/u.test(text) && rect(node.parentElement).width) failures.push(`unannotated: ${text.slice(0, 24)}`);
+          }
+        }
+        for (const element of visible('button,summary,input,.code-slots,ruby,.map-pin small,.player-dock')) {
+          const box = rect(element);
+          const label = element.className || element.textContent.slice(0, 12);
+          if (box.left < -1 || box.right > innerWidth + 1) failures.push(`${label} outside viewport`);
+          if (element.matches('button,summary,input') && (box.height < 43.9 || box.width < 43.9)) failures.push(`${label} touch ${box.width}×${box.height}`);
+          if (element.matches('button,summary,.code-slots') && element.scrollWidth > element.clientWidth + 2) failures.push(`${label} overflow ${element.scrollWidth}/${element.clientWidth}`);
+          if (element.matches('.stage-choice') && element.scrollHeight > element.clientHeight + 2) failures.push('stage description taller than button');
+          if (element.matches('button') && parseFloat(getComputedStyle(element).fontSize) < 14) failures.push(`${label} font`);
+          const button = element.matches('ruby') && element.closest('button:not(.map-pin)');
+          if (button) {
+            const bounds = rect(button);
+            if (box.left < bounds.left - 1 || box.right > bounds.right + 1 || box.top < bounds.top - 1 || box.bottom > bounds.bottom + 1) failures.push(`${label} outside button`);
+          }
+          if (element.matches('.map-pin small')) {
+            const bounds = rect(element.closest('.island'));
+            if (box.bottom > bounds.bottom || box.left < bounds.left || box.right > bounds.right) failures.push(`${label} clipped pin`);
+          }
+        }
+        const pins = visible('.map-pin small,.map-pin > span').map(rect);
+        if (pins.some((box, index) => pins.slice(index + 1).some(other =>
+          Math.min(box.right, other.right) > Math.max(box.left, other.left) + 1 &&
+          Math.min(box.bottom, other.bottom) > Math.max(box.top, other.top) + 1))) failures.push('pin overlap');
+        const submit = scope.querySelector('.answer-bar button, .arrival-bar .btn-primary, .enter-button');
+        if (submit) {
+          const box = rect(submit);
+          if (box.bottom > innerHeight || box.top < 0 || !submit.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) failures.push('submit obscured');
+          const dock = scope.querySelector('.player-dock');
+          if (dock && rect(dock).height > innerHeight / 3) failures.push('answer dock too tall');
+        }
+        return failures;
+      }, targets);
+      for (const error of errors) problems.add(`${width} ${name}: ${error}`);
+    }
+    screens++;
+  }
+
+  async function room(status) {
+    await page.evaluate(next => {
+      const key = 'campus_escape_room_local_db_v1';
+      const data = JSON.parse(localStorage.getItem(key));
+      const current = data.rooms[0];
+      current.status = ['timeout', 'complete'].includes(next) ? 'PLAYING' : next;
+      current.startedAt = next === 'WAITING' ? null : new Date(Date.now() - 90000).toISOString();
+      current.pausedAt = next === 'PAUSED' ? new Date().toISOString() : null;
+      current.endedAt = next === 'ENDED' ? new Date().toISOString() : null;
+      current.timeLimitSec = next === 'timeout' ? 60 : 3600;
+      const stages = current.blueprintSnapshot.stages;
+      if (next === 'WAITING') {
+        data.progress = [];
+        stages[0].choices.push('穿過長廊，繞過大操場後到音樂教室前面集合。');
+        stages[1].arrivalCode = 'SCHOOL'.repeat(4);
+        stages[1].acceptedAnswers = ['校園音樂教室'];
+        stages[2].title = '圖書館長與消失的音樂教室之謎';
+        stages[2].locationNote = '穿過圖書館二樓的長廊，在音樂教室旁尋找 QR Code。';
+      }
+      if (next === 'complete') {
+        const cleared = data.progress.find(item => item.status === 'CLEARED');
+        if (!cleared) throw Error('No cleared stage to complete the adventure');
+        data.progress = stages.map(stage => ({ ...cleared, id: stage.id, stageId: stage.id }));
+      }
+      localStorage.setItem(key, JSON.stringify(data));
+      for (const name of Object.keys(localStorage)) if (name.startsWith('expedition:v1:')) localStorage.removeItem(name);
+    }, status);
+    await page.reload();
+    await ready('.zhuyin-on ruby');
+  }
+
+  await page.goto('https://game.test/');
+  await check('default', '.zhuyin-button[aria-pressed=false]');
+  assert.equal(dictionaries, 0);
+  await press('.zhuyin-button');
+  await check('join', '.join-intro rt', ['.scan-button', '#player-name', '.join-form .entry-link']);
+  await page.reload();
+  await ready('.zhuyin-button[aria-pressed=true] rt');
+  await press('.join-sample button');
+  await check('sample', '.sample-script rt');
+  await press('dialog[open] [aria-label="關閉視窗"]');
+  await press('.code-heading button');
+  await press('.join-form .entry-link');
+  await check('resume', '#resume-list summary rt', ['#resume-list summary', '#resume-list button:first-child', '.join-form .entry-link']);
+  assert.equal(await page.locator('#player-name,.enter-button').count(), 0);
+  await press('.join-form .entry-link');
+  await enter('#player-name', '松果夥伴');
+  await check('team', '#team-prompt rt', ['#team-prompt', '.team-options button']);
+  await room('WAITING');
+  await press('.enter-button');
+  await press('.join-form button[aria-pressed]');
+  await press('.enter-button');
+  await check('lobby', '.lobby rt', ['.lobby > strong', '.lobby .zhuyin-button', '.lobby > button']);
+  assert.equal(await page.locator('.squad-flag p:first-of-type rt').count(), 0);
+  await room('PLAYING');
+  await check('map', '.stage-choice rt', ['.map-heading button', '.map-pages button', '.map-pin', '.player-nav button']);
+  await press('.zhuyin-button');
+  await check('plain map', '.zhuyin-button[aria-pressed=false]', ['.map-heading button', '.map-pin', '.player-nav button']);
+  await press('.zhuyin-button');
+  await press('.map-intro summary');
+  await press('.map-pages > button:last-child');
+  await check('intro and final pin', '.map-intro[open] p rt');
+  await press('.map-heading button');
+  await check('route', '.puzzle-note rt', ['.puzzle-note > p', '.hint-strip button']);
+  await press('.arrival-bar .btn-primary');
+  const puzzle = ['.stage-page h1', '.puzzle-note > p', '.puzzle-choices button', '.puzzle-hints summary'];
+  await check('choices', '.answer-bar rt', puzzle);
+  await press('.zhuyin-button');
+  await check('plain choices', '.zhuyin-button[aria-pressed=false]', puzzle);
+  await press('.zhuyin-button');
+  await press('.puzzle-hints summary');
+  await press('.hint-strip button');
+  await check('confirm hint', 'dialog[open] .btn-primary rt');
+  await press('dialog[open] .btn-primary');
+  await check('hint', '.hint-strip p rt');
+  await press('.stage-page button[aria-pressed]');
+  await press('.answer-bar button');
+  await check('reward', '.reward-note rt', ['.reward-score summary', '.reward-note .font-bold']);
+  await press('.arrival-bar .btn-primary');
+  await check('arrival code', '#arrival-code-input', ['.puzzle-note > p', '.hint-strip button', '.arrival-bar label']);
+  await enter('#arrival-code-input', 'SCHOOL'.repeat(4));
+  await check('long code', '#arrival-code-input', ['#arrival-code-input', '.arrival-bar .btn-primary']);
+  await press('.arrival-bar .btn-primary');
+  await check('password', '#puzzle-answer-input', ['.puzzle-note > p', '.puzzle-hints summary', '.answer-bar label']);
+  assert.equal(await page.locator('.answer-bar .code-slots > div').count(), 6);
+  await enter('#puzzle-answer-input', '樹葉樹葉樹葉');
+  await press('.zhuyin-button');
+  assert.equal(await page.locator('ruby').count(), 0);
+  assert.equal(await page.locator('#puzzle-answer-input').inputValue(), '樹葉樹葉樹葉');
+  await press('.zhuyin-button');
+  await press('.answer-bar button');
+  await check('feedback', '.answer-bar [data-feedback] rt', ['.answer-bar [data-feedback]', '.answer-bar label']);
+  await press('.player-nav button:last-child');
+  await check('badges', '.player-content .grid .emblem');
+  await press('.player-nav button:first-child');
+  await press('.stage-choice:nth-child(3)');
+  await press('.arrival-bar .btn-primary');
+  await check('scanner', 'dialog[open] form rt');
+  await press('dialog[open] [aria-label="關閉視窗"]');
+  await press('.hud-row button[aria-label="離開房間"]');
+  await check('leave', 'dialog[open] .btn-primary rt');
+  await room('PAUSED');
+  await check('paused', '.fixed .surface-panel rt', ['.fixed h1', '.fixed .entry-link']);
+  assert.equal(await page.locator('.answer-bar, .arrival-bar').count(), 0);
+  await room('timeout');
+  await check('timeout', 'main section[role=status] rt', ['.timeout-page h1', '.timeout-page .btn-outline']);
+  await room('complete');
+  await check('success', '.report-summary .whitespace-pre-wrap rt', ['.final-score', '.report-summary .btn-secondary']);
+  await room('ENDED');
+  await press('.report-details summary');
+  await check('report', '.report-details[open] .score-lines rt');
+  assert.equal(await page.locator('.standings li strong rt').count(), 0);
+  await press('.zhuyin-button');
+  await page.reload();
+  await ready('.report-scroll .zhuyin-button[aria-pressed=false]');
+  assert.equal(await page.locator('ruby').count(), 0);
+  console.log(`${screens} screens × ${sizes.map(size => size.join('×')).join(', ')} px`);
+  assert.deepEqual([...problems], []);
+} finally {
+  await browser.close();
+}

@@ -19,7 +19,7 @@ it('keeps non-join routes, AI and the camera out of the initial production JS gr
   expect(loaded.some(id => id.endsWith('/JoinPage.tsx'))).toBe(true);
   expect(loaded.some(id => id.endsWith('/backend.ts') || id.endsWith('/seedBlueprint.ts'))).toBe(false);
   for (const name of ['HostLoginPage', 'HostDashboardPage', 'BlueprintEditorPage', 'HostConsolePage',
-    'PrintableKitPage', 'ProjectorPage', 'PlayPage', 'AiCopilotPanel', 'html5-qrcode', '/map/scene.js']) {
+    'PrintableKitPage', 'ProjectorPage', 'PlayPage', 'AiCopilotPanel', 'html5-qrcode', '/map/scene.js', '/lib/zhuyin.ts']) {
     expect(chunks.some(chunk => chunk.isDynamicEntry && chunk.moduleIds.some(id => id.includes(name))), name).toBe(true);
     expect(loaded.some(id => id.includes(name)), name).toBe(false);
   }
@@ -42,12 +42,16 @@ it('keeps non-join routes, AI and the camera out of the initial production JS gr
     self: { registration: { scope }, navigator: network, skipWaiting, addEventListener: listeners.set.bind(listeners) },
     Request, URL, AbortSignal, fetch,
     caches: {
-      open: async () => ({ addAll: async (requests: Request[]) => {
-        for (const request of requests) {
-          expect(result.output.some(file => scope + file.fileName === request.url)).toBe(true);
-          cached.add(request.url);
-        }
-      } }),
+      open: async () => ({
+        addAll: async (requests: Request[]) => {
+          for (const request of requests) {
+            expect(result.output.some(file => scope + file.fileName === request.url)).toBe(true);
+            cached.add(request.url);
+          }
+        },
+        match: async (url: string) => cached.has(url) ? url : undefined,
+        put: async (url: string) => { cached.add(url); },
+      }),
       match: async (request: string | Request) => {
         const url = typeof request === 'string' ? request : request.url;
         return cached.has(url) ? url : undefined;
@@ -68,7 +72,18 @@ it('keeps non-join routes, AI and the camera out of the initial production JS gr
     expect(await load(scope + chunk.fileName, 'cors')).toBe(scope + chunk.fileName);
   }
   expect(fetch).toHaveBeenCalledOnce();
+  const dictionary = chunks.find(chunk => chunk.moduleIds.some(id => id.includes('unihan-zhuyin.txt')));
+  if (!dictionary) throw new Error('Missing Zhuyin dictionary');
+  const url = scope + dictionary.fileName;
+  expect(cached.has(url)).toBe(false);
+  network.onLine = true;
+  const response = new Response(dictionary.code);
+  fetch.mockResolvedValueOnce(response);
+  expect(await load(url, 'cors')).toBe(response);
+  network.onLine = false;
+  expect(await load(url, 'cors')).toBe(url);
+  expect(fetch).toHaveBeenCalledTimes(2);
   const respondWith = vi.fn();
   listeners.get('fetch')?.({ request: { method: 'GET', headers: new Headers({ Authorization: 'fixture' }) }, respondWith });
   expect(respondWith).not.toHaveBeenCalled();
-}, 30000);
+}, 60_000);

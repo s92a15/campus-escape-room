@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, BookOpen, Flag, Link2, Map, Plus, Printer, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, Link2, Map, Plus, Printer, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
 import { backend } from '../../services/backend';
 import { errorMessage, showError, useAction } from '../../lib/useAction';
 import { applyTheme, themeArt, THEME_LIST, THEMES } from '../../themes/themes';
@@ -18,7 +18,6 @@ import type {
   ArrivalMode,
   GameBlueprint,
   MediaAttachment,
-  QuestionType,
   StageBlueprint,
   ThemeId,
 } from '../../types/domain';
@@ -26,6 +25,8 @@ import { SwitchControl } from '../../components/ui/SwitchControl';
 import '../../styles/host.css';
 
 const AiCopilotPanel = lazy(() => import('../ai-assistant/AiCopilotPanel').then(module => ({ default: module.AiCopilotPanel })));
+const sections = ['劇本', '關卡', '抵達', '題目', '答案', '提示', '過關', 'AI 助手'] as const;
+type Section = typeof sections[number];
 
 export { reconcileSave } from './useStudioDraft';
 
@@ -79,23 +80,22 @@ function Editor({ initial }: { initial: GameBlueprint }) {
   const [qaReport, setQaReport] = useState<AiQaReport | null>(null);
   const [qaError, setQaError] = useState('');
   const { pending: qaLoading, run: runQa } = useAction(failure => setQaError(errorMessage(failure)));
-  const stageForm = useRef<HTMLElement>(null);
-  const assistant = useRef<HTMLDivElement>(null);
-  const stageIndex = useRef<HTMLHeadingElement>(null);
+  const [section, setSection] = useState<Section>(initial.title.trim() ? '關卡' : '劇本');
+  const [hintIndex, setHintIndex] = useState<number>();
   const activeStage = bp.stages.find(stage => stage.id === selectedStageId) ?? bp.stages[0];
+  const singleChoice = activeStage?.questionType === 'SINGLE_CHOICE';
+  const hints = activeStage?.puzzleHints ?? [];
+  const selectedHint = hintIndex !== undefined && hints[hintIndex] ? hintIndex
+    : Math.max(0, hints.findIndex(hint => !hint.content.trim() && !hint.imageUrl));
+  const previewHint = hints[selectedHint];
+  const choiceAnswers = activeStage?.acceptedAnswers.filter(answer => activeStage.choices.includes(answer)) ?? [];
   const slotInfo = activeStage ? computeAnswerSlotCount(activeStage.acceptedAnswers, activeStage.answerSlotCountOverride) : null;
   const issues = publishIssues(bp);
 
   useEffect(() => { applyTheme(bp.themeId); }, [bp.themeId]);
   useEffect(() => { setQaReport(null); }, [bp]);
 
-  const reveal = (section: HTMLElement | null) => {
-    if (!section) return;
-    section.focus({ preventScroll: true });
-    section.scrollIntoView({ block: 'start' });
-  };
-
-  const selectStage = (id: string) => {
+  const selectStage = (id: string, next: Section = '關卡') => {
     if (id !== activeStage?.id) {
       requestNumber.current++;
       setAssistLoading(false);
@@ -107,7 +107,8 @@ function Editor({ initial }: { initial: GameBlueprint }) {
       setNewLinkUrl('');
     }
     setSelectedStageId(id);
-    reveal(stageForm.current);
+    setHintIndex(undefined);
+    setSection(next);
   };
 
   const updateStage = (patch: Partial<StageBlueprint>) => {
@@ -144,7 +145,7 @@ function Editor({ initial }: { initial: GameBlueprint }) {
         answers.splice(undo.index, 0, undo.answer);
         return { ...stage, acceptedAnswers: answers };
       }) });
-      selectStage(undo.stageId);
+      selectStage(undo.stageId, '答案');
     }
     setUndo(undefined);
   };
@@ -155,7 +156,7 @@ function Editor({ initial }: { initial: GameBlueprint }) {
 
   const triggerFieldAssist = async (field: AiFieldAssistRequest['field']) => {
     setAiTab('assist');
-    reveal(assistant.current);
+    setSection('AI 助手');
     if (assistLoading) return;
     const request = ++requestNumber.current;
     setAssistField(field);
@@ -174,7 +175,7 @@ function Editor({ initial }: { initial: GameBlueprint }) {
 
   const handleRunQa = () => runQa(async () => {
     setAiTab('qa');
-    reveal(assistant.current);
+    setSection('AI 助手');
     setQaError('');
     setQaReport(null);
     setQaReport(await backend.runBlueprintQa(bp));
@@ -187,11 +188,11 @@ function Editor({ initial }: { initial: GameBlueprint }) {
   };
 
   return (
-    <div className="workshop min-h-dvh">
+    <div className="workshop">
       {dialogs}
       {removal && <ModalDialog open lightDismiss={false} onClose={() => setRemoval(undefined)}
         title={removal.kind === 'stage' ? `刪除「${stageLabel(removal.stage)}」？` : `移除答案「${removal.answer}」？`}>
-        <p className="mb-4">{removal.kind === 'stage' ? '本關題目、提示與相關道具將一併移除。' : '移除後玩家不能再使用這個答案。'}可在下次移除或離開前復原。</p>
+        <p className="mb-4">{removal.kind === 'stage' && '題目、提示和道具一併刪除。'}下次移除或離開前可復原。</p>
         <div className="paired-actions">
           <button className="btn-outline" onClick={() => setRemoval(undefined)}>取消</button>
           <button className="btn-danger" onClick={confirmRemoval}>{removal.kind === 'stage' ? '確認刪除' : '確認移除'}</button>
@@ -217,7 +218,7 @@ function Editor({ initial }: { initial: GameBlueprint }) {
             </button>
         </div>
         <span role="status" className="text-sm font-medium">
-          {dirty ? `尚未儲存${draftError ? '' : ' · 本機已備份'} · 上次儲存` : '已儲存'} {new Date(bp.updatedAt).toLocaleTimeString('zh-TW', { hour12: false })}
+          {dirty ? `尚未儲存${draftError ? '' : ' · 本機已備份'}` : `已儲存 ${new Date(bp.updatedAt).toLocaleTimeString('zh-TW', { hour12: false })}`}
         </span>
         {undo && <div className="undo-strip" role="status">
           <span className="truncate">已移除「{undo.kind === 'stage' ? stageLabel(undo.stage) : undo.answer}」</span>
@@ -228,18 +229,27 @@ function Editor({ initial }: { initial: GameBlueprint }) {
       </header>
 
       <div className="workbench">
-        <aside className="stage-index surface-panel" aria-label="劇本與關卡">
-          <h2 className="field-heading"><BookOpen />劇本設定</h2>
-          <ol className="studio-checklist">
-            <li>填寫標題、簡介與限時</li>
-            <li>逐關設定抵達方式、題目和答案</li>
-            <li>檢查完整度，儲存後列印道具</li>
-            <li>回劇本庫「發布並建立房間」</li>
-          </ol>
-          <details className="text-sm">
-            <summary>{issues.length ? `發布前待完成 ${issues.length} 項` : '欄位已齊全，可儲存並返回發布'}</summary>
-            {issues.map(issue => <p key={issue.stage?.id ?? issue.message} className="mb-2">{issue.message}</p>)}
-          </details>
+        <aside className="stage-index" aria-label="關卡清單">
+          <h2 className="field-heading"><Map />共 {bp.stages.length} 關</h2>
+          <select className="field-input" aria-label="切換關卡" value={activeStage?.id} onChange={event => selectStage(event.target.value)}>
+            {bp.stages.map(stage => <option key={stage.id} value={stage.id}>{stage.orderIndex + 1} · {stageLabel(stage)}</option>)}
+          </select>
+          <button type="button" className="btn-outline text-sm" onClick={handleAddStage}><Plus size={16}/>新增關卡</button>
+          <div className="stage-directory">
+            {bp.stages.map(stage => <button type="button" key={stage.id}
+              aria-current={stage.id === activeStage?.id ? 'step' : undefined} onClick={() => selectStage(stage.id)}>
+              <span>{stage.isFinalStage ? '最終關' : `第 ${stage.orderIndex + 1} 關`}</span>
+              {stageLabel(stage)}
+            </button>)}
+          </div>
+        </aside>
+        <main className="stage-editor surface-panel">
+          <nav className="editor-tabs" aria-label="編輯項目">
+            {sections.map(item => <button type="button" key={item} aria-pressed={section === item}
+              disabled={!activeStage && item !== '劇本'} onClick={() => setSection(item)}>{item}</button>)}
+          </nav>
+          <section className="editor-fields" aria-label={section} key={`${activeStage?.id}:${section}`}>
+          {section === '劇本' && <>
           <label className="grid gap-1 text-sm font-semibold">劇本標題
             <input
               type="text"
@@ -250,7 +260,7 @@ function Editor({ initial }: { initial: GameBlueprint }) {
             />
           </label>
           <label className="grid gap-1 text-sm font-semibold">劇本簡介
-            <textarea className="field-input" rows={3} placeholder="簡述故事背景與玩家任務" value={bp.description}
+            <textarea className="field-input" rows={2} placeholder="故事背景與玩家任務" value={bp.description}
               onChange={event => setBp({ ...bp, description: event.target.value })} />
           </label>
           <label className="grid gap-1 text-sm font-semibold">遊戲限時（5–240 分鐘）
@@ -258,7 +268,7 @@ function Editor({ initial }: { initial: GameBlueprint }) {
               onChange={event => setBp({ ...bp, timeLimitSec: Number(event.target.value) * 60 })} />
           </label>
           <fieldset className="min-w-0">
-            <legend className="text-sm font-semibold mb-2">主題皮膚（玩家看到的配色與插畫）</legend>
+            <legend className="text-sm font-semibold mb-2">遊戲主題</legend>
             <div className="grid grid-cols-2 gap-2">
             {THEME_LIST.map((t) => (
               <button
@@ -276,55 +286,13 @@ function Editor({ initial }: { initial: GameBlueprint }) {
               </button>
             ))}
             </div>
-            <figure className="skin-proof surface-panel" key={bp.themeId} aria-live="polite">
-              <img src={themeArt[bp.themeId]} alt=""/>
-              <figcaption>
-                {activeStage && <BadgeEmblem badge={activeStage.badgeConfig} themeId={bp.themeId} size="sm" unlocked/>}
-                <span><small>{THEMES[bp.themeId].name} · 玩家預覽</small><strong>{activeStage?.title || bp.title}</strong></span>
-              </figcaption>
-              <span className="preview-label">預覽 · 不可操作</span>
-            </figure>
           </fieldset>
-          <h2 ref={stageIndex} tabIndex={-1} className="field-heading border-t border-dashed border-[var(--border-strong)] pt-4"><Map />關卡清單 · {bp.stages.length} 關</h2>
-          <div className="stage-directory">
-            {bp.stages.map((s, idx) => (
-              <button
-                key={s.id}
-                type="button"
-                aria-current={s.id === activeStage?.id ? 'step' : undefined}
-                onClick={() => selectStage(s.id)}
-                className={`px-3 py-2.5 rounded-[var(--radius-sm)] text-left text-sm border cursor-pointer ${
-                  s.id === activeStage?.id
-                    ? 'bg-[var(--warning-bg)] border-[var(--primary)] font-bold'
-                    : 'bg-[var(--surface-muted)] border-[var(--border-strong)] hover:bg-[var(--surface-raised)]'
-                }`}
-              >
-                <span className="text-xs text-[var(--ink-muted)] block">
-                  {s.isFinalStage ? '最終壓軸關' : `第 ${idx + 1} 關`}
-                </span>
-                <span className="block">{stageLabel(s)}</span>
-              </button>
-            ))}
-          </div>
-          <button type="button" className="btn-outline text-sm mt-2" onClick={handleAddStage}>
-            <Plus size={16} />
-            新增關卡
-          </button>
-
-        </aside>
-
-        {/* 中欄：關卡表單編輯 */}
-        <main className="stage-editor surface-panel flex flex-col gap-5" ref={stageForm} tabIndex={-1}>
-          <h2 className="field-heading"><Flag />關卡編輯</h2>
-          <div className="workshop-jumps paired-actions">
-            <button type="button" className="btn-outline" onClick={() => reveal(stageIndex.current)}><Map size={16} />關卡清單</button>
-            {activeStage && <button type="button" className="btn-outline" onClick={() => reveal(assistant.current)}><Sparkles size={16} />AI 助手</button>}
-          </div>
-          {activeStage && (
+          </>}
+          {activeStage && section === '關卡' && (
             <>
               <div className="flex items-start justify-between gap-3 pb-4 border-b border-[var(--border)]">
                 <div className="flex-1 min-w-0">
-                  <label htmlFor="stage-title" className="text-sm font-semibold">目前編輯關卡名稱</label>
+                  <label htmlFor="stage-title" className="text-sm font-semibold">關卡名稱</label>
                   <input
                     id="stage-title"
                     placeholder="例如：走廊的腳印"
@@ -355,13 +323,14 @@ function Editor({ initial }: { initial: GameBlueprint }) {
                   onChange={checked => setBp({ ...bp, ...ordered(bp.stages.map(stage => ({
                     ...stage, isFinalStage: stage.id === activeStage.id && checked,
                   }))) })}
-                  label={activeStage.isFinalStage ? '最終關 · 集滿其他徽章才解鎖' : '設為最終關'} />
-                <p>集滿一般關卡徽章才可挑戰。{bp.stages.length < 2 ? '請先新增其他關卡。' : '每個劇本限一關，開啟後會取代原最終關。'}</p>
+                  label={activeStage.isFinalStage ? '最終關 · 集滿其他徽章才解鎖'
+                    : bp.stages.length < 2 ? '設為最終關（至少兩關）' : bp.hasFinalStage ? '取代原最終關' : '設為最終關'} />
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <label className="text-sm font-semibold">張貼地點備註（僅主持人與列印包可見）</label>
+                <label htmlFor="stage-place" className="text-sm font-semibold">地點備註</label>
                 <input
+                  id="stage-place"
                   type="text"
                   className="field-input"
                   value={activeStage.locationNote}
@@ -370,42 +339,40 @@ function Editor({ initial }: { initial: GameBlueprint }) {
                 />
               </div>
 
-              <div className="surface-muted p-3.5 rounded-[var(--radius-sm)] border border-[var(--border)] flex flex-col gap-3">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="flex flex-col gap-1">
-                    <label className="text-xs text-[var(--ink-muted)]">過關徽章稱號</label>
+              <div className="stage-points grid gap-2">
+                  <label>徽章稱號
                     <input
                       type="text"
-                      className="field-input min-h-[38px] text-sm"
+                      className="field-input"
                       value={activeStage.badgeConfig.label}
                       onChange={(e) =>
                         updateStage({ badgeConfig: { ...activeStage.badgeConfig, label: e.target.value } })
                       }
                     />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="text-xs text-[var(--ink-muted)]">基礎得分</label>
+                  </label>
+                  <label>基礎分
                     <input
                       type="number"
                       min={0}
-                      className="field-input min-h-[38px] text-sm tabular-nums"
+                      className="field-input tabular-nums"
                       value={activeStage.baseScore}
                       onChange={(e) => updateStage({ baseScore: Number(e.target.value) || 0 })}
                     />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="text-xs text-[var(--ink-muted)]">首隊過關加分</label>
+                  </label>
+                  <label>首通加分
                     <input
                       type="number"
                       min={0}
-                      className="field-input min-h-[38px] text-sm tabular-nums"
+                      className="field-input tabular-nums"
                       value={activeStage.firstBloodBonus}
                       onChange={(e) => updateStage({ firstBloodBonus: Number(e.target.value) || 0 })}
                     />
-                  </div>
-                </div>
+                  </label>
               </div>
 
+            </>
+          )}
+          {activeStage && section === '抵達' && <>
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   <label htmlFor="route-riddle" className="text-sm font-semibold">前往目的地謎語</label>
@@ -426,13 +393,13 @@ function Editor({ initial }: { initial: GameBlueprint }) {
 
               <div className="flex flex-col gap-2">
                 <span className="text-sm font-semibold">到達驗證方式</span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   {(
                     [
-                      { id: 'QR_CODE', label: '掃描現場 QR', note: '掃描快速，需列印張貼並開啟相機。' },
-                      { id: 'LOCATION_CODE', label: '輸入地點暗號', note: '不需相機，但暗號可能被轉傳。' },
-                      { id: 'SELF_CONFIRM', label: '點擊已到達', note: '誠實制，不需佈置，也不驗證位置。' },
-                    ] satisfies { id: ArrivalMode; label: string; note: string }[]
+                      { id: 'QR_CODE', label: '掃描現場 QR' },
+                      { id: 'LOCATION_CODE', label: '輸入地點暗號' },
+                      { id: 'SELF_CONFIRM', label: '自行確認' },
+                    ] satisfies { id: ArrivalMode; label: string }[]
                   ).map((mode) => (
                     <button
                       key={mode.id}
@@ -441,19 +408,17 @@ function Editor({ initial }: { initial: GameBlueprint }) {
                       onClick={() => updateStage({ arrivalMode: mode.id,
                         arrivalCode: mode.id === 'LOCATION_CODE' && (!activeStage.arrivalCode.trim() || activeStage.arrivalCode.trim().toUpperCase() === 'CODE')
                           ? generateCode() : activeStage.arrivalCode })}
-                      className={`p-3 text-left text-sm rounded-[var(--radius-sm)] border cursor-pointer ${
+                      className={`p-1 text-sm rounded-[var(--radius-sm)] border cursor-pointer ${
                         activeStage.arrivalMode === mode.id
                           ? 'bg-[var(--primary)] text-[var(--primary-ink)] border-[var(--primary)] font-bold'
                           : 'bg-[var(--surface)] border-[var(--border-strong)]'
                       }`}
                     >
-                      <strong className="block mb-1">{mode.label}</strong>{mode.note}
+                      {mode.label}
                     </button>
                   ))}
                 </div>
-                {activeStage.arrivalMode === 'QR_CODE' && <p className="text-sm">儲存後到列印包，將本關 QR 張貼在目的地，並先用手機試掃。
-                  <Link className="print-link" to={`/host/print/${bp.id}`}>查看 A4 列印指引與 QR</Link>
-                </p>}
+                {activeStage.arrivalMode === 'QR_CODE' && <Link className="print-link" to={`/host/print/${bp.id}`}>列印關卡 QR Code</Link>}
                 {activeStage.arrivalMode === 'LOCATION_CODE' && (
                   <div className="flex flex-wrap gap-2 items-center mt-1">
                     <input
@@ -472,7 +437,8 @@ function Editor({ initial }: { initial: GameBlueprint }) {
                 )}
               </div>
 
-              <div className="flex flex-col gap-2">
+          </>}
+          {activeStage && section === '題目' && <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   <label htmlFor="question-content" className="text-sm font-semibold">解謎題目內容</label>
                   <button type="button" className="btn-outline text-xs min-h-[34px] px-2.5" onClick={() => triggerFieldAssist('questionContent')}>
@@ -491,7 +457,7 @@ function Editor({ initial }: { initial: GameBlueprint }) {
                 <div className="surface-muted p-3 rounded-[var(--radius-sm)] border border-[var(--border)] flex flex-col gap-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[var(--ink-muted)]">
-                      圖片／音檔／PDF／外部連結附件（{activeStage.mediaAttachments.length}）
+                      線索附件（{activeStage.mediaAttachments.length}）
                     </span>
                     <label className="btn-outline text-xs min-h-[34px] px-2.5 cursor-pointer">
                       <Upload size={14} />
@@ -588,20 +554,26 @@ function Editor({ initial }: { initial: GameBlueprint }) {
                     </button>
                   </div>
                 </div>
-              </div>
+              </div>}
 
-              <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-4">
+          {activeStage && section === '答案' && <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold">題型、可接受答案與字數方格</span>
-                  <button type="button" className="btn-outline text-xs min-h-[34px] px-2.5" onClick={() => triggerFieldAssist('acceptedAnswers')}>
+                  <span className="text-sm font-semibold">題型與正解</span>
+                  {activeStage.questionType === 'PASSWORD' && <button type="button" className="btn-outline text-xs min-h-[34px] px-2.5" onClick={() => triggerFieldAssist('acceptedAnswers')}>
                     <Sparkles size={14} className="text-[var(--primary)]" />
                     AI 補全答案
-                  </button>
+                  </button>}
                 </div>
                 <select
+                  aria-label="題型"
                   className="field-input"
                   value={activeStage.questionType}
-                  onChange={(e) => updateStage({ questionType: e.target.value as QuestionType })}
+                  onChange={event => {
+                    const questionType = event.target.value;
+                    if (questionType === 'PASSWORD' || questionType === 'SINGLE_CHOICE' || questionType === 'MULTI_CHOICE') {
+                      updateStage({ questionType });
+                    }
+                  }}
                 >
                   <option value="PASSWORD">文字／數字密碼題</option>
                   <option value="SINGLE_CHOICE">單選題</option>
@@ -610,32 +582,48 @@ function Editor({ initial }: { initial: GameBlueprint }) {
 
                 {(activeStage.questionType === 'SINGLE_CHOICE' || activeStage.questionType === 'MULTI_CHOICE') && (
                   <div className="surface-muted p-3 rounded-[var(--radius-sm)] border border-[var(--border)] flex flex-col gap-2">
-                    <span className="text-xs font-semibold text-[var(--ink-muted)]">選擇題選項（點選標記為正確答案）</span>
+                    {singleChoice && activeStage.acceptedAnswers.length > 1 && <p role="alert" className="entry-error">單選只能有一個正解，請重選。</p>}
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        className="field-input text-sm"
+                        aria-label="新選項文字"
+                        placeholder="新選項文字"
+                        value={newChoiceText}
+                        onChange={event => setNewChoiceText(event.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn-outline text-sm shrink-0"
+                        disabled={!newChoiceText.trim() || activeStage.choices.includes(newChoiceText.trim())}
+                        onClick={() => {
+                          updateStage({ choices: [...activeStage.choices, newChoiceText.trim()] });
+                          setNewChoiceText('');
+                        }}
+                      >
+                        新增選項
+                      </button>
+                    </div>
+                    {activeStage.choices.includes(newChoiceText.trim()) && <p role="alert">這個選項已存在。</p>}
                     {activeStage.choices.map((choice, idx) => {
-                      const isCorrect = activeStage.acceptedAnswers.includes(choice);
+                      const isCorrect = choiceAnswers.includes(choice) && (!singleChoice || activeStage.acceptedAnswers.length === 1);
                       return (
-                        <div key={`${choice}-${idx}`} className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (activeStage.questionType === 'SINGLE_CHOICE') {
-                                updateStage({ acceptedAnswers: [choice] });
-                              } else {
-                                updateStage({
-                                  acceptedAnswers: isCorrect
-                                    ? activeStage.acceptedAnswers.filter((a) => a !== choice)
-                                    : [...activeStage.acceptedAnswers, choice],
-                                });
-                              }
-                            }}
-                            className={`flex-1 min-h-[38px] px-3 text-sm rounded-[var(--radius-sm)] border text-left cursor-pointer ${
-                              isCorrect
-                                ? 'bg-[var(--success-bg)] border-[var(--success)] text-[var(--success)] font-semibold'
-                                : 'bg-[var(--surface)] border-[var(--border-strong)]'
-                            }`}
-                          >
-                            {choice} {isCorrect ? '（正解）' : ''}
-                          </button>
+                        <div key={`${choice}-${idx}`} className="flex flex-wrap items-center gap-2 border-b border-[var(--border)]">
+                          <span className="min-w-0 flex-[1_1_5rem]">{choice}</span>
+                          <label className={`inline-flex items-center gap-2 cursor-pointer text-sm ${isCorrect ? 'font-bold text-[var(--success)]' : ''}`}>
+                            <input
+                              type={singleChoice ? 'radio' : 'checkbox'}
+                              name="correct-choice"
+                              aria-label={`正確答案：${choice}`}
+                              checked={isCorrect}
+                              onChange={() => updateStage({
+                                acceptedAnswers: singleChoice ? [choice]
+                                  : isCorrect ? choiceAnswers.filter(answer => answer !== choice)
+                                  : [...choiceAnswers, choice],
+                              })}
+                            />
+                            正確答案
+                          </label>
                           <button
                             type="button"
                             aria-label={`刪除選項 ${choice}`}
@@ -652,30 +640,10 @@ function Editor({ initial }: { initial: GameBlueprint }) {
                         </div>
                       );
                     })}
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        className="field-input min-h-[36px] text-sm"
-                        placeholder="輸入新選項文字"
-                        value={newChoiceText}
-                        onChange={(e) => setNewChoiceText(e.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="btn-outline text-xs min-h-[36px] shrink-0"
-                        onClick={() => {
-                          if (!newChoiceText.trim()) return;
-                          updateStage({ choices: [...activeStage.choices, newChoiceText.trim()] });
-                          setNewChoiceText('');
-                        }}
-                      >
-                        新增選項
-                      </button>
-                    </div>
                   </div>
                 )}
 
-                <div className="flex flex-wrap gap-2">
+                {activeStage.questionType === 'PASSWORD' && <div className="flex flex-wrap gap-2">
                   {activeStage.acceptedAnswers.map((ans, idx) => (
                     <span
                       key={`${ans}-${idx}`}
@@ -692,13 +660,13 @@ function Editor({ initial }: { initial: GameBlueprint }) {
                       </button>
                     </span>
                   ))}
-                </div>
+                </div>}
 
-                <div className="flex gap-2">
+                {activeStage.questionType === 'PASSWORD' && <div className="flex gap-2">
                   <input
                     type="text"
                     className="field-input"
-                    placeholder="輸入可接受答案後按新增"
+                    placeholder="正確答案"
                     aria-label="新增可接受答案"
                     value={newAnswerText}
                     onChange={(e) => setNewAnswerText(e.target.value)}
@@ -713,15 +681,16 @@ function Editor({ initial }: { initial: GameBlueprint }) {
                   <button
                     type="button"
                     className="btn-outline shrink-0"
+                    disabled={!newAnswerText.trim()}
                     onClick={() => {
                       if (!newAnswerText.trim()) return;
                       updateStage({ acceptedAnswers: [...activeStage.acceptedAnswers, newAnswerText.trim()] });
                       setNewAnswerText('');
                     }}
                   >
-                    新增
+                    新增答案
                   </button>
-                </div>
+                </div>}
 
                 {activeStage.questionType === 'PASSWORD' && slotInfo && (
                   <div className="surface-muted p-3 rounded-[var(--radius-sm)] border border-[var(--border)] flex flex-col gap-2 text-sm">
@@ -747,8 +716,9 @@ function Editor({ initial }: { initial: GameBlueprint }) {
                     </div>
                     {activeStage.answerInputMode === 'BOXED' && (
                       <div className="flex items-center gap-2">
-                        <span className="text-sm text-[var(--ink-muted)]">玩家看到的輸入格數，留空依第一個答案字數（不計空白）：</span>
+                        <label htmlFor="answer-slots" className="text-sm text-[var(--ink-muted)]">格數（預設依首個答案）</label>
                         <input
+                          id="answer-slots"
                           type="number"
                           min={1}
                           max={24}
@@ -764,20 +734,20 @@ function Editor({ initial }: { initial: GameBlueprint }) {
                     )}
                     {slotInfo.hasLengthMismatch && activeStage.answerInputMode === 'BOXED' && (
                       <p className="text-xs text-[var(--warning)]">
-                        提示：多組答案長度不同（顯示 {slotInfo.slotCount} 格、最長 {slotInfo.maxAcceptedLength} 字），玩家端將自動允許延伸輸入不阻擋答對。
+                        顯示 {slotInfo.slotCount} 格，可輸入到 {slotInfo.maxAcceptedLength} 字。
                       </p>
                     )}
                   </div>
                 )}
 
-                <p className="text-sm">{activeStage.questionType === 'MULTI_CHOICE' ? '多選須選齊所有正解，順序不限。' : '符合任一可接受答案即過關。'}先去除頭尾空白，再按勾選規則比對；忽略空白包含字間空格，忽略標點也會略過符號。</p>
+                <details><summary>答案比對規則</summary>
                 <div className="flex flex-wrap gap-4 text-sm">
                   {(
                     [
                       { key: 'ignoreCase', label: '忽略大小寫' },
-                      { key: 'ignoreWhitespace', label: '忽略空白' },
+                      { key: 'ignoreWhitespace', label: '忽略字間空白' },
                       { key: 'normalizeFullWidth', label: '全半形一致' },
-                      { key: 'ignorePunctuation', label: '忽略標點' },
+                      { key: 'ignorePunctuation', label: '忽略標點與符號' },
                     ] as const
                   ).map((opt) => (
                     <label key={opt.key} className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -794,9 +764,10 @@ function Editor({ initial }: { initial: GameBlueprint }) {
                     </label>
                   ))}
                 </div>
-              </div>
+                </details>
+              </div>}
 
-              <div className="flex flex-col gap-2 border-t border-[var(--border)] pt-4">
+          {activeStage && section === '提示' && <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-semibold">漸進式提示</span>
                   <button type="button" className="btn-outline text-xs min-h-[34px] px-2.5" onClick={() => triggerFieldAssist('puzzleHints')}>
@@ -804,13 +775,15 @@ function Editor({ initial }: { initial: GameBlueprint }) {
                     AI 切分三段提示
                   </button>
                 </div>
-                <HintEditor key={activeStage.id} hints={activeStage.puzzleHints} onChange={puzzleHints => updateStage({ puzzleHints })} />
-              </div>
+                <HintEditor hints={hints} selected={selectedHint} onSelect={setHintIndex}
+                  onChange={puzzleHints => updateStage({ puzzleHints })} />
+              </div>}
 
-              <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-4">
+          {activeStage && section === '過關' && <div className="flex flex-col gap-3">
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-sm font-semibold">過關解析（答對後顯示）</label>
+                  <label htmlFor="stage-explanation" className="text-sm font-semibold">解答解析</label>
                   <textarea
+                    id="stage-explanation"
                     rows={2}
                     className="field-input text-sm"
                     value={activeStage.explanation}
@@ -818,63 +791,92 @@ function Editor({ initial }: { initial: GameBlueprint }) {
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-sm font-semibold">劇情碎片（過關後讀到的一小段故事）</label>
+                  <label htmlFor="stage-story" className="text-sm font-semibold">過關故事</label>
                   <textarea
+                    id="stage-story"
                     rows={2}
                     className="field-input text-sm"
                     value={activeStage.storyFragment}
                     onChange={(e) => updateStage({ storyFragment: e.target.value })}
                   />
                 </div>
-              </div>
-              <button type="button" className="btn-primary stage-save" disabled={saving || !dirty} onClick={save}>
-                <Save size={16}/>{saving ? '儲存中' : '儲存劇本'}
-              </button>
-            </>
-          )}
-        </main>
-
-        {/* 右欄：AI 助手與道具 Prompt 工坊 */}
-        {activeStage && (
-          <div className="assistant-dock surface-panel" ref={assistant} tabIndex={-1}>
-          <button type="button" className="btn-outline workshop-jumps" onClick={() => reveal(stageForm.current)}><ArrowLeft size={16} />返回關卡編輯</button>
+              </div>}
+          {activeStage && section === 'AI 助手' && <>
           <Suspense fallback={<aside role="status" className="p-5">載入 AI 助手中…</aside>}>
           <AiCopilotPanel
             blueprint={bp}
             stage={activeStage}
             activeTab={aiTab}
             onTabChange={setAiTab}
-            assistResult={assistResult}
+            assistResult={assistResult?.answersDraft && activeStage.questionType !== 'PASSWORD' ? null : assistResult}
             assistLoading={assistLoading}
             assistError={assistError}
+            onAssist={triggerFieldAssist}
             onRetry={() => assistField && triggerFieldAssist(assistField)}
+            preflight={issues.length ? <div className="grid gap-1">
+              <strong>發布前待完成 {issues.length} 項</strong>
+              {issues.map(issue => <button key={issue.message} type="button" className="text-left underline text-sm"
+                onClick={() => issue.stage ? selectStage(issue.stage.id, issue.section) : setSection('劇本')}>{issue.message}</button>)}
+            </div> : <button type="button" className="btn-outline" onClick={() => navigate('/host/dashboard')}>回劇本庫發布</button>}
             qaError={qaError}
             onApplyText={(text) => {
               if (assistField === 'routeRiddle') updateStage({ routeRiddle: text });
               else if (assistField === 'questionContent') updateStage({ questionContent: text });
               else if (assistField === 'locationCode') updateStage({ arrivalCode: text });
+              setSection(assistField === 'questionContent' ? '題目' : '抵達');
             }}
             onApplyHints={hints => {
               const existing = activeStage.puzzleHints;
+              setHintIndex(existing.length);
               updateStage({ puzzleHints: [...existing, ...hints.map((hint, index) => ({
                 id: generateId('h'), orderIndex: existing.length + index, ...hint,
               }))] });
               setAssistResult(null);
+              setSection('提示');
             }}
-            onApplyAnswers={(answers) =>
+            onApplyAnswers={(answers) => {
               updateStage({
                 acceptedAnswers: Array.from(new Set([...activeStage.acceptedAnswers, ...answers])),
-              })
-            }
+              });
+              setSection('答案');
+            }}
             onUpdateProps={update => setBp(current => current.stages.some(stage => stage.id === activeStage.id)
               ? { ...current, props: update(current.props) } : current)}
-            qaReport={qaReport}
+            qaReport={qaReport && { ...qaReport, issues: qaReport.issues.filter(item =>
+              !issues.some(issue => issue.message === item.detail && issue.stage?.id === (item.stageId ?? undefined))) }}
             qaLoading={qaLoading}
             onRunQa={handleRunQa}
           />
           </Suspense>
+          </>}
+          </section>
+        </main>
+        <figure className="skin-proof surface-panel" aria-label="玩家預覽">
+          <img src={themeArt[bp.themeId]} alt=""/>
+          <figcaption>
+            {activeStage && <BadgeEmblem badge={activeStage.badgeConfig} themeId={bp.themeId} size="sm" unlocked/>}
+            <span><small>玩家預覽 · {THEMES[bp.themeId].name}</small>
+              <strong>{section === '劇本' ? bp.title || '未命名劇本' : activeStage && stageLabel(activeStage)}</strong>
+            </span>
+          </figcaption>
+          <div className="preview-content" key={`${activeStage?.id}:${section}:${section === '提示' ? selectedHint : ''}`}>
+            {section === '劇本' ? <p>{bp.description}</p> : activeStage && <>
+              {section === '關卡' && <p>{activeStage.badgeConfig.label} · {activeStage.baseScore} 分 · 首通 +{activeStage.firstBloodBonus}</p>}
+              {section === '抵達' && <p>{activeStage.routeRiddle}</p>}
+              {section === '提示' && previewHint && <p>
+                {previewHint.title || `提示 ${selectedHint + 1}`} · {previewHint.penaltyPoints ? `扣 ${previewHint.penaltyPoints} 分` : '免費'}
+                <br/>{previewHint.content}
+              </p>}
+              {section === '過關' && <><p>{activeStage.storyFragment}</p><p>{activeStage.explanation}</p></>}
+              {['題目', '答案', 'AI 助手'].includes(section) && <>
+                <p>{activeStage.questionContent}</p>
+                {activeStage.questionType === 'PASSWORD'
+                  ? <p>{activeStage.answerInputMode === 'BOXED' && slotInfo?.slotCount ? `輸入答案 · ${slotInfo.slotCount} 格` : '輸入答案'}</p>
+                  : activeStage.choices.map(choice => <p className="preview-option" key={choice}>{choice}</p>)}
+              </>}
+            </>}
           </div>
-        )}
+        </figure>
       </div>
     </div>
   );

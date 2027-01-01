@@ -1,3 +1,4 @@
+import { Reading, useReading, ZhuyinButton } from '../../components/ui/Reading';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -45,13 +46,14 @@ type PlayerTab = 'map' | 'stage' | 'badges';
 function GameRules({ state }: { state: PlayerSessionState }) {
   const { room, stages } = state;
   const hasFirst = stages.some(stage => stage.firstBloodBonus > 0);
-  return <div className="text-sm text-left leading-relaxed text-[var(--ink-muted)]">
-    <p>{room.orderMode === 'FREE' ? '自由選關：一般關卡可任選，推薦起點不限定順序。' : '依序闖關：通過上一關才能前往下一關。'}
-      {room.hasFinalStage && '集齊一般關卡徽章後開放最終關。'}</p>
-    <p>抵達後答對即可得分。{hasFirst && `各關最先答對的${room.playMode === 'TEAM' ? '隊伍' : '玩家'}可得該關標示的首通獎勵。`}
-      {stages.some(stage => [...stage.puzzleHints, ...stage.routeHints].some(hint => hint.penaltyPoints > 0)) && '開啟提示會依標示扣分。'}
-      {room.scoringConfig.completionBonus > 0 && `全部通關再加 ${room.scoringConfig.completionBonus} 分。`}</p>
-  </div>;
+  return <details className="game-rules text-sm text-left">
+    <summary><Reading>{room.orderMode === 'FREE' ? '自由選關' : '依序闖關'} · 計分規則</Reading></summary>
+    <p><Reading>答對得本關基礎分。</Reading></p>
+    {room.hasFinalStage && <p><Reading>集滿徽章，開啟最終關。</Reading></p>}
+    {hasFirst && <p><Reading>每關最先答對有首通獎勵。</Reading></p>}
+    {stages.some(stage => [...stage.puzzleHints, ...stage.routeHints].some(hint => hint.penaltyPoints > 0)) && <p><Reading>提示按標示扣分。</Reading></p>}
+    {room.scoringConfig.completionBonus > 0 && <p><Reading>全部過關加 {room.scoringConfig.completionBonus} 分。</Reading></p>}
+  </details>;
 }
 
 export function PlayPage() {
@@ -93,7 +95,7 @@ export function PlayPage() {
   if (!game || !session || !sync.current) {
     return (
       <div className="min-h-dvh flex items-center justify-center p-6 text-[var(--ink-muted)]">
-        載入冒險進度中…
+        <Reading>載入冒險進度中…</Reading>
       </div>
     );
   }
@@ -102,8 +104,8 @@ export function PlayPage() {
   const Icon = connection === 'synced' ? CheckCheck : connection === 'offline' ? CloudOff : CloudUpload;
   const labels = { synced: '已同步', offline: '離線 · 已存本機', sending: '同步中', pending: '已存本機 · 等待同步', limited: '儲存空間不足 · 請保持連線', preparing: '正在準備離線資料 · 請保持連線', closed: '本機徽章已保留 · 分數以主持台為準' };
   const manual = state.leaderboard.find(entry => entry.participantId === state.participantId)?.scoreAdjustment ?? 0;
-  const syncWarning = <div role="status" className="sync-chip"><Icon size={14}/>{labels[connection]}
-    {manual !== 0 && ` · 主持人調分 ${manual > 0 ? '+' : ''}${manual}`}
+  const syncWarning = <div role="status" className="sync-chip"><Icon size={14}/><Reading>{labels[connection]}
+    {manual !== 0 && ` · 主持人調分 ${manual > 0 ? '+' : ''}${manual}`}</Reading>
   </div>;
   return <PlayerGame state={state} session={session} nowMs={nowMs} refresh={refresh} syncWarning={syncWarning} dispatch={sync.current.dispatch} settlement={game} />;
 }
@@ -119,6 +121,8 @@ interface PlayerGameProps {
 }
 
 export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispatch, settlement }: PlayerGameProps) {
+  const reading = useReading();
+  const [confirmLeave, setConfirmLeave] = useState(false);
   const navigate = useNavigate();
   const keyboardInset = useKeyboardInset();
   const viewKey = `expedition:view:${session.roomId}:${session.playerId}`;
@@ -161,9 +165,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
     if (state.isCompleted && !before.isCompleted) chime('finish');
     else if (state.clearedCount > before.clearedCount) chime('correct');
     else if (opened.length) chime('unlock');
-    if (state.clearedCount > before.clearedCount) window.scrollTo?.(0, 0);
   }, [state, ended]);
-  useEffect(() => { window.scrollTo?.(0, 0); }, [activeTab, ended]);
   const timedOut = !state.isCompleted && Boolean(state.room.startedAt) && remainingSec === 0;
   useEffect(() => {
     if (timedOut || state.room.status !== 'PLAYING') {
@@ -177,7 +179,10 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
   const activeStage = state.stages.find(stage => stage.id === selectedStageId) ?? teamStage
     ?? state.stages.find(stage => stage.status === 'SOLVING') ?? state.stages[0];
   const nextStage = teamStage ?? state.stages.find(stage => ['SOLVING', 'NAVIGATING'].includes(stage.status))
+    ?? state.stages.find(stage => stage.status === 'AVAILABLE' && stage.isRecommendedStart)
     ?? state.stages.find(stage => stage.status === 'AVAILABLE');
+  const content = useRef<HTMLElement>(null);
+  useEffect(() => { content.current?.scrollTo?.(0, 0); }, [activeTab, activeStage?.id, activeStage?.status]);
   useEffect(() => {
     if (activeStage?.status !== 'NAVIGATING') setQrOpen(false);
     if (activeStage?.status === 'AVAILABLE' || activeStage?.status === 'LOCKED') {
@@ -190,11 +195,11 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
   const latestBroadcast = state.broadcasts[0];
   const showBroadcast = latestBroadcast && latestBroadcast.id !== dismissedBroadcastId;
   const broadcast = showBroadcast && (
-    <div className="bg-[var(--warning-bg)] border-t border-[var(--border)] px-3 py-2">
+    <div className="player-broadcast bg-[var(--warning-bg)] border-t border-[var(--border)] px-3 py-2">
       <div className="max-w-2xl mx-auto flex items-center justify-between gap-2 text-sm text-[var(--warning)]">
         <div className="flex items-center gap-2 min-w-0">
           <Megaphone size={16} className="shrink-0" />
-          <span className="font-medium break-words">廣播：{latestBroadcast.content}</span>
+          <span className="font-medium break-words"><Reading>廣播：{latestBroadcast.content}</Reading></span>
         </div>
         <button
           type="button"
@@ -222,18 +227,27 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
     setArrivalCode('');
     setFeedback(null);
     setActiveTab('stage');
-    window.scrollTo?.(0, 0);
   });
 
-  const leaveRoom = () => {
-    const message = ended ? '確定離開本場成績頁？本場已結束，不能繼續作答。'
-      : `離開房間 ${state.room.roomCode}？進度會保留。遊戲結束前，可在此裝置按「回到遊戲」或掃房間 QR Code 接續。換裝置需主持人核准。`;
-    if (!confirm(message)) return;
+  const leaveMessage = ended ? '遊戲已結束。離開成績頁？'
+    : `離開房間 ${state.room.roomCode}？進度會保留，換裝置需主持人核准。`;
+  const leave = () => {
     if (ended) clearPlayerSession(session);
     navigate('/', { replace: true });
   };
+  const leaveRoom = () => {
+    if (reading) setConfirmLeave(true);
+    else if (confirm(leaveMessage)) leave();
+  };
+  const leaveDialog = confirmLeave && <ModalDialog open title="離開房間" onClose={() => setConfirmLeave(false)}>
+    <p><Reading>{leaveMessage}</Reading></p>
+    <div className="flex justify-end gap-2 mt-4">
+      <button type="button" className="btn-outline" onClick={() => setConfirmLeave(false)}><Reading>取消</Reading></button>
+      <button type="button" className="btn-primary" onClick={leave}><Reading>確定離開</Reading></button>
+    </div>
+  </ModalDialog>;
 
-  const assistance = activeStage?.helpRequested ? <p role="status">已通知主持人，請在現場等候解鎖。解鎖後會自動顯示題目。</p> : (
+  const assistance = activeStage?.helpRequested ? <p role="status"><Reading>已通知主持人，請在原地等候。</Reading></p> : (
     <button type="button" className="btn-outline w-full" disabled={pending} onClick={() => run(async () => {
       setQrOpen(false);
       if (navigator.onLine === false) throw new Error('目前離線，無法送出通知。請直接向主持人出示此關畫面。');
@@ -241,7 +255,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
       await backend.requestArrivalHelp(session, activeStage.id);
       setFeedback({ kind: 'ok', text: '已送出解鎖請求。' });
       await refresh();
-    })}>無法掃描？請主持人協助解鎖</button>
+    })}><Reading>請主持人協助解鎖</Reading></button>
   );
 
   const handleVerifyArrival = (proof: { qrToken?: string; locationCode?: string; selfConfirm?: boolean }) => run(async () => {
@@ -250,10 +264,11 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
     setFeedback({ kind: res.ok ? 'ok' : 'err', text: res.message });
   });
 
+  const submitted = activeStage?.questionType === 'PASSWORD' ? answerText : selectedChoices;
+  const hasAnswer = typeof submitted === 'string' ? Boolean(submitted.trim()) : submitted.length > 0;
   const handleSubmitAnswer = () => run(async () => {
-    if (!dispatch || !activeStage || cooldownRemainingSec > 0) return;
-    const payload = activeStage.questionType === 'PASSWORD' ? answerText : selectedChoices;
-    const res = await dispatch({ type: 'answer', stageId: activeStage.id, submitted: payload });
+    if (!dispatch || !activeStage || cooldownRemainingSec > 0 || !hasAnswer) return;
+    const res = await dispatch({ type: 'answer', stageId: activeStage.id, submitted });
     setAttempt(value => value + 1);
     if (!res.ok) chime('wrong');
     setFeedback(res.ok ? { kind: 'ok', text: '答對了！正在確認本關得分…' } : { kind: 'err', text: res.message });
@@ -273,6 +288,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
 
   if (ended || state.isCompleted) {
     return <main className="atlas-page results-page">
+      {leaveDialog}
       {syncWarning}
       {!ended && broadcast}
       <Report state={state} seconds={remainingSec} settlement={settlement} leave={leaveRoom} />
@@ -281,17 +297,19 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
 
   if (timedOut) {
     return (
-      <main className="atlas-page flex items-center justify-center p-6">
+      <main className="atlas-page timeout-page flex items-center justify-center p-6">
+        {leaveDialog}
         <section className="surface-panel max-w-md p-6 flex flex-col gap-4 text-center" role="status">
           {syncWarning}
           {broadcast}
           <Clock className="mx-auto text-[var(--primary)]" size={36} />
-          <h1 className="text-2xl font-bold">遊戲時間已到</h1>
-          <p className="whitespace-pre-wrap">{state.room.outroTimeoutContent}</p>
-          <p>總積分：{state.totalScore} 分｜徽章 {state.clearedCount} / {state.totalRequired}</p>
-          {myRank > 0 && <p>目前排名：第 {myRank} 名</p>}
-          <p className="text-sm text-[var(--ink-muted)]">若主持人加時，將自動回到遊戲。</p>
-          <button type="button" className="btn-outline" onClick={leaveRoom}>離開房間</button>
+          <h1 className="text-2xl font-bold"><Reading>遊戲時間已到</Reading></h1>
+          {state.room.outroTimeoutContent && <p className="ending-story whitespace-pre-wrap"><Reading>{state.room.outroTimeoutContent}</Reading></p>}
+          <p><Reading>總積分：{state.totalScore} 分｜徽章 {state.clearedCount} / {state.totalRequired}</Reading></p>
+          {myRank > 0 && <p><Reading>目前排名：第 {myRank} 名</Reading></p>}
+          <p className="text-sm text-[var(--ink-muted)]"><Reading>加時後自動繼續。</Reading></p>
+          <ZhuyinButton />
+          <button type="button" className="btn-outline" onClick={leaveRoom}><Reading>離開房間</Reading></button>
         </section>
       </main>
     );
@@ -303,17 +321,22 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
     const roster = new Set(state.joinedNames ?? state.leaderboard.flatMap(entry => entry.memberNames));
     roster.add(state.player.displayName);
     for (const name of teammates) roster.add(name);
-    const others = [...roster].filter(name => name !== state.player.displayName && !teammates.has(name));
+    const otherTeams = state.room.playMode === 'TEAM'
+      ? state.leaderboard.filter(entry => entry.participantId !== state.player.teamId && entry.memberNames.length)
+      : [];
+    const grouped = new Set(otherTeams.flatMap(entry => entry.memberNames));
+    const others = [...roster].filter(name => name !== state.player.displayName && !teammates.has(name) && !grouped.has(name));
     return (
-      <div className="atlas-page flex flex-col items-center justify-center px-4 py-10">
+      <div className="atlas-page lobby-page flex flex-col items-center justify-center px-4 py-10">
+        {leaveDialog}
         <div className="lobby surface-panel max-w-[460px] w-full p-6 flex flex-col gap-5 text-center">
           {syncWarning}
           {broadcast}
           <WindRose/>
           <div>
-            <h1 className="text-2xl font-bold">{state.room.title}</h1>
+            <h1 className="text-2xl font-bold"><Reading>{state.room.title}</Reading></h1>
             <p className="text-sm text-[var(--ink-muted)] mt-1">
-              房間代碼 <span className="font-mono-code font-bold text-[var(--ink)]">{state.room.roomCode}</span>
+              <Reading>房間代碼</Reading> <span className="font-mono-code font-bold text-[var(--ink)]">{state.room.roomCode}</span>
             </p>
           </div>
           <div className="squad-flag">
@@ -321,34 +344,55 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
             <p className="font-semibold">
               {state.player.teamName ? `${state.player.teamName}｜${state.player.displayName}` : state.player.displayName}
             </p>
-            {state.player.teamName && teammates.size > 0 && <p>隊友：{[...teammates].join('、')}</p>}
+            {state.player.teamName && teammates.size > 0 && <p><Reading>隊友：</Reading>{[...teammates].join('、')}</p>}
           </div>
-          <p role="status">等待主持人開始，屆時會自動出發。</p>
+          <strong role="status"><Reading>等待主持人開始</Reading></strong>
           <section className="text-left grid gap-2 border-y border-[var(--border)] py-3">
-            <h2 className="font-bold">{state.room.playMode === 'TEAM' ? '團隊賽' : '個人賽'} · 共 {state.totalRequired} 關 · 限時 {formatDurationMs(state.room.timeLimitSec * 1000)}</h2>
+            <h2 className="font-bold"><Reading>{state.room.playMode === 'TEAM' ? '團隊賽' : '個人賽'} · 共 {state.totalRequired} 關 · 限時 {formatDurationMs(state.room.timeLimitSec * 1000)}</Reading></h2>
             <GameRules state={state}/>
           </section>
-          <p className="text-sm text-left">已加入 {roster.size} 人{others.length > 0 && ` · 其他玩家：${others.join('、')}`}</p>
-          <SoundButton />
+          <details className="lobby-roster text-sm text-left">
+            <summary><Reading>已加入 {roster.size} 人</Reading></summary>
+            {otherTeams.map(team => <p key={team.participantId}><strong>{team.name}：</strong>{team.memberNames.join('、')}</p>)}
+            {others.length > 0 && <p><Reading>{state.room.playMode === 'TEAM' ? '尚未分隊' : '其他玩家'}：</Reading>{others.join('、')}</p>}
+          </details>
+          <div className="flex flex-wrap justify-center gap-2"><SoundButton /><ZhuyinButton /></div>
           <button
             type="button"
             className="btn-outline"
             onClick={leaveRoom}
           >
-            離開房間
+            <Reading>離開房間</Reading>
           </button>
         </div>
       </div>
     );
   }
 
+  if (state.room.status === 'PAUSED') {
+    return <main className="atlas-page fixed inset-0 overflow-auto grid place-items-center p-5">
+      {leaveDialog}
+      <section className="surface-panel max-w-sm w-full p-6 text-center grid justify-items-center gap-3" role="status">
+        <PauseCircle size={40} className="text-[var(--primary)]" />
+        <h1 className="text-xl font-bold"><Reading>遊戲已暫停</Reading></h1>
+        <strong className="font-mono-code text-2xl">{formatDurationMs(remainingSec * 1000)}</strong>
+        {syncWarning}
+        {broadcast}
+        <p><Reading>等待主持人繼續</Reading></p>
+        <ZhuyinButton />
+        <button type="button" className="entry-link" onClick={leaveRoom}><Reading>離開房間</Reading></button>
+      </section>
+    </main>;
+  }
+
   const answering = activeTab === 'stage' && activeStage?.status === 'SOLVING' && state.room.status === 'PLAYING';
   const answerDisabled = pending || cooldownRemainingSec > 0;
   return (
-    <div className="player-shell min-h-dvh flex flex-col" style={{ paddingBottom: keyboardInset }}>
+    <div className="player-shell flex flex-col" style={{ paddingBottom: keyboardInset }}>
+      {leaveDialog}
       <StarPool count={state.clearedCount}/>
       <header className="player-hud sticky top-0 z-30">
-        {state.room.status !== 'PAUSED' && syncWarning}
+        {syncWarning}
         <div className="hud-row">
           <div className="flex items-center gap-1.5 min-w-0">
             <Clock size={16} className="text-[var(--primary)] shrink-0" />
@@ -358,57 +402,57 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
           </div>
           <div className="flex items-center gap-1.5 text-sm font-semibold tabular-nums">
             <Sparkles size={15} className="text-[var(--secondary)]" />
-            <span>{state.totalScore} 分</span>
+            <span><Reading>{state.totalScore} 分</Reading></span>
           </div>
           <div className="flex items-center gap-1.5 text-sm font-semibold tabular-nums">
             <Award size={16} className="hidden min-[481px]:block text-[var(--primary)]" />
             <span>
-              徽章 {state.clearedCount}/{state.totalRequired}
+              <Reading>徽章 {state.clearedCount}/{state.totalRequired}</Reading>
             </span>
           </div>
           <SoundButton compact />
+          <ZhuyinButton compact />
           <button
             type="button"
             aria-label="離開房間"
             className="inline-flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--ink-muted)] hover:bg-[var(--surface-muted)] cursor-pointer"
             onClick={leaveRoom}
           >
-            <LogOut size={17} /><span>離開</span>
+            <LogOut size={17} /><span><Reading>離開</Reading></span>
           </button>
         </div>
       </header>
-      {state.room.status !== 'PAUSED' && broadcast}
+      {broadcast}
 
-      {state.room.status === 'PAUSED' && (
-        <div className="fixed inset-0 z-50 bg-[var(--backdrop)] flex items-center justify-center p-6">
-          <div className="surface-panel max-w-sm w-full p-6 text-center flex flex-col items-center gap-3">
-            <PauseCircle size={40} className="text-[var(--primary)]" />
-            <h2 className="text-xl font-bold">遊戲已暫停</h2>
-            {syncWarning}
-            {broadcast}
-            <p className="text-sm text-[var(--ink-muted)]">全場計時已凍結，請聽從主持人指示，恢復後將自動解鎖作答。</p>
-          </div>
-        </div>
-      )}
-
-      <main className="player-content flex-1 w-full mx-auto px-4 py-5 flex flex-col gap-5">
+      <main ref={content} className="player-content flex-1 w-full mx-auto px-4 py-5 flex flex-col gap-5">
         {activeTab !== 'stage' && feedback?.kind === 'err' && (
-          <p role="alert" className="p-3 text-sm text-[var(--danger)] bg-[var(--danger-bg)]">{feedback.text}</p>
+          <p role="alert" className="p-3 text-sm text-[var(--danger)] bg-[var(--danger-bg)]"><Reading>{feedback.text}</Reading></p>
         )}
         {activeTab === 'map' && (
           <section className="map-section flex flex-col gap-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="map-heading flex items-center justify-between gap-2">
               <div>
-                <h1 className="text-xl font-bold">{state.room.title}</h1>
+                <h1 className="text-xl font-bold"><Reading>{state.room.title}</Reading></h1>
                 <p className="text-sm text-[var(--ink-muted)]">
-                  {state.player.teamName ? `${state.player.teamName}（${state.player.teamMembers.join('、')}）` : state.player.displayName}
+                  {state.player.teamName || state.player.displayName}
                 </p>
               </div>
+              {nextStage && <button type="button" className="btn-primary shrink-0" disabled={pending}
+                onClick={() => handleSelectStage(nextStage, Promise.resolve())}>
+                <Reading>{nextStage.status === 'AVAILABLE' ? '出發' : '繼續'}第 {nextStage.orderIndex + 1} 關</Reading>
+              </button>}
             </div>
 
-            <div className="map-rules"><GameRules state={state}/></div>
+            <div className="map-rules">
+              <GameRules state={state}/>
+              {state.room.introContent && <details className="map-intro">
+                <summary><Reading>故事開場</Reading></summary>
+                {state.room.introTitle && <strong><Reading>{state.room.introTitle}</Reading></strong>}
+                <p className="whitespace-pre-wrap"><Reading>{state.room.introContent}</Reading></p>
+              </details>}
+            </div>
             {teamStage && <p role="status" className="text-sm text-[var(--ink-muted)]">
-              本場不可分頭挑戰，請與隊友一起完成「{teamStage.title}」。
+              <Reading>不可分頭 · 全隊挑戰第 {teamStage.orderIndex + 1} 關</Reading>
             </p>}
             <ExpeditionMap state={state} teamBusy={Boolean(teamStage)} pending={pending} unlocked={unlocked} onSelect={handleSelectStage}/>
           </section>
@@ -416,31 +460,13 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
 
         {activeTab === 'stage' && activeStage && (
           <section className="stage-page flex flex-col gap-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h1 className="text-xl font-bold">
-                  {activeStage.isFinalStage ? '最終壓軸關' : `第 ${activeStage.orderIndex + 1} 關`} · {activeStage.title}
-                </h1>
-                <p className="text-sm text-[var(--ink-muted)] mt-0.5">
-                  {state.player.teamName || state.player.displayName}（
-                  {activeStage.status === 'CLEARED'
-                    ? '已過關'
-                    : activeStage.status === 'SOLVING'
-                    ? '已抵達驗證'
-                    : '前往目的地中'}
-                  ）
-                </p>
-              </div>
-              <button type="button" className="btn-outline text-sm shrink-0" onClick={() => setActiveTab('map')}>
-                切換關卡
-              </button>
-            </div>
+            <h1 className="text-xl font-bold">
+              <Reading>{activeStage.isFinalStage ? '最終關' : `第 ${activeStage.orderIndex + 1} 關`} · {activeStage.title}</Reading>
+            </h1>
 
             {activeStage.status === 'CLEARED' ? (
               <>
                 <StageReward stage={activeStage} state={state} connection={settlement?.connection} />
-                {nextStage && <button className="btn-primary" type="button" disabled={pending}
-                  onClick={() => handleSelectStage(nextStage, Promise.resolve())}>前往下一關：{nextStage.title}</button>}
               </>
             ) : feedback && !answering && (
               <div
@@ -453,81 +479,38 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                     : 'bg-[var(--danger-bg)] text-[var(--danger)]'
                 }`}
               >
-                {feedback.text}
+                <Reading>{feedback.text}</Reading>
               </div>
             )}
 
             {/* 前往階段 */}
             {activeStage.status === 'NAVIGATING' && (
               <div className="puzzle-note surface-panel p-5 flex flex-col gap-4">
-                <h2 className="font-bold text-base">前往目的地謎語</h2>
-                <p className="text-base leading-relaxed whitespace-pre-wrap">{activeStage.routeRiddle}</p>
+                <h2 className="font-bold text-base"><Reading>地點線索</Reading></h2>
+                <p className="text-base leading-relaxed whitespace-pre-wrap"><Reading>{activeStage.routeRiddle}</Reading></p>
                 {activeStage.routeRiddleImageUrl && <button type="button" className="clue-image" onClick={() => setLightbox({ src: activeStage.routeRiddleImageUrl || '', title: '地點線索' })}>
-                  <img src={activeStage.routeRiddleImageUrl} alt="地點線索"/><span><ZoomIn size={16}/>放大地點線索</span>
+                  <img src={activeStage.routeRiddleImageUrl} alt="地點線索"/><span><ZoomIn size={16}/><Reading>放大地點線索</Reading></span>
                 </button>}
 
                 {activeStage.routeHints.map((rh) => (
                   <div key={rh.id} className="hint-strip surface-muted p-3 text-sm">
                     {rh.unlocked ? (
-                      <p>{rh.content}</p>
+                      <p><Reading>{rh.content}</Reading></p>
                     ) : (
                       <button
                         type="button"
                         className="text-[var(--primary)] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                         onClick={() =>
-                          setHintConfirm({ id: rh.id, title: '地點防迷路提示', penalty: rh.penaltyPoints, kind: 'route' })
+                          setHintConfirm({ id: rh.id, title: '地點提示', penalty: rh.penaltyPoints, kind: 'route' })
                         }
                       >
                         <Lightbulb size={16} />
-                        查看地點提示（{rh.penaltyPoints > 0 ? `扣 ${rh.penaltyPoints} 分` : '免費'}）
+                        <Reading>查看地點提示（{rh.penaltyPoints > 0 ? `扣 ${rh.penaltyPoints} 分` : '免費'}）</Reading>
                       </button>
                     )}
                   </div>
                 ))}
 
-                <div className="border-t border-[var(--border)] pt-4 flex flex-col gap-3">
-                  <p className="text-sm font-semibold">到達目的地驗證</p>
-                  {activeStage.arrivalMode === 'QR_CODE' && (
-                    <>
-                    <button type="button" className="btn-primary w-full" onClick={() => setQrOpen(true)}>
-                      <QrCode size={18} />
-                      掃描現場關卡 QR Code 解鎖題目
-                    </button>
-                    {assistance}
-                    </>
-                  )}
-                  {activeStage.arrivalMode === 'LOCATION_CODE' && (
-                    <div className="flex flex-col gap-3">
-                      <CharacterSlotInput
-                        id="arrival-code-input"
-                        label="輸入現場地點暗號"
-                        value={arrivalCode}
-                        onChange={setArrivalCode}
-                        slotCount={activeStage.arrivalSlotCount ?? 4}
-                        mode={activeStage.arrivalInputMode}
-                        uppercase
-                      />
-                      <button
-                        type="button"
-                        className="btn-primary w-full"
-                        disabled={pending || state.room.status !== 'PLAYING'}
-                        onClick={() => handleVerifyArrival({ locationCode: arrivalCode })}
-                      >
-                        驗證抵達並看題
-                      </button>
-                    </div>
-                  )}
-                  {activeStage.arrivalMode === 'SELF_CONFIRM' && (
-                    <button
-                      type="button"
-                      className="btn-primary w-full"
-                      disabled={pending || state.room.status !== 'PLAYING'}
-                      onClick={() => handleVerifyArrival({ selfConfirm: true })}
-                    >
-                      我已到達目的地，開始解謎
-                    </button>
-                  )}
-                </div>
               </div>
             )}
 
@@ -535,14 +518,16 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
             {(activeStage.status === 'SOLVING' || activeStage.status === 'CLEARED') && (
               <>
                 <div className="puzzle-note surface-panel p-5 flex flex-col gap-4">
-                  <h2 className="font-bold text-base">現場線索與題目</h2>
-                  <p className="text-base leading-relaxed whitespace-pre-wrap">{activeStage.questionContent}</p>
+                  <h2 className="font-bold text-base"><Reading>{activeStage.status === 'CLEARED' ? '回顧題目'
+                    : activeStage.questionType === 'PASSWORD' ? '解謎線索'
+                    : activeStage.questionType === 'MULTI_CHOICE' ? '選出所有正確答案' : '選一個答案'}</Reading></h2>
+                  <p className="text-base leading-relaxed whitespace-pre-wrap"><Reading>{activeStage.questionContent}</Reading></p>
 
                   {activeStage.mediaAttachments.map((att) =>
                     att.type === 'image' ? (
                       <button key={att.id} type="button" className="clue-image" onClick={() => setLightbox({ src: att.url, title: att.title })}>
                         <img src={att.url} alt={att.title} />
-                        <span><ZoomIn size={16}/>點擊放大線索圖</span>
+                        <span><ZoomIn size={16}/><Reading>放大線索圖</Reading></span>
                       </button>
                     ) : att.type === 'audio' ? (
                       <AudioCluePlayer key={att.id} src={att.url} title={att.title} />
@@ -554,17 +539,14 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                         rel="noreferrer"
                         className="btn-outline justify-start"
                       >
-                        開啟附件：{att.title}
+                        <Reading>開啟附件：{att.title}</Reading>
                       </a>
                     )
                   )}
                 </div>
 
                 {activeStage.status === 'SOLVING' && activeStage.questionType !== 'PASSWORD' && (
-                  <div className="flex flex-col gap-2">
-                    <p className="text-sm font-medium text-[var(--ink-muted)]">
-                      {activeStage.questionType === 'MULTI_CHOICE' ? '請選擇所有正確選項（複選）' : '請選擇一個答案'}
-                    </p>
+                  <div className="puzzle-choices grid grid-cols-2 gap-2">
                     {activeStage.choices.map((choice) => {
                       const checked = selectedChoices.includes(choice);
                       return (
@@ -572,6 +554,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                           key={choice}
                           type="button"
                           aria-pressed={checked}
+                          data-long={Array.from(choice).length > (reading ? 6 : 12)}
                           onClick={() => {
                             if (activeStage.questionType === 'SINGLE_CHOICE') {
                               setSelectedChoices([choice]);
@@ -581,13 +564,13 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                               );
                             }
                           }}
-                          className={`min-h-[46px] px-4 py-2 rounded-[var(--radius-sm)] border text-left font-medium cursor-pointer ${
+                          className={`min-h-[46px] px-2 py-1.5 rounded-[var(--radius-sm)] border text-left font-medium cursor-pointer ${
                             checked
                               ? 'bg-[var(--primary)] text-[var(--primary-ink)] border-[var(--primary)]'
                               : 'bg-[var(--surface)] text-[var(--ink)] border-[var(--border-strong)]'
                           }`}
                         >
-                          {choice}
+                          <Reading>{choice}</Reading>
                         </button>
                       );
                     })}
@@ -599,12 +582,14 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                   <summary>
                     <span className="font-bold text-base inline-flex items-center gap-1.5">
                       <Lightbulb size={18} className="text-[var(--primary)]" />
-                      解題提示
+                      <Reading>解題提示</Reading>
                     </span>
                     <span className="text-xs text-[var(--ink-muted)] tabular-nums">
-                      已開啟 {activeStage.puzzleHints.filter((h) => h.unlocked).length} / {activeStage.puzzleHints.length}
+                      <Reading>{activeStage.puzzleHints.filter((hint) => hint.unlocked).length} / {activeStage.puzzleHints.length}</Reading>
                     </span>
-                    <ChevronDown size={18}/>
+                    <span className="hint-expand text-sm"><Reading>展開</Reading></span>
+                    <span className="hint-collapse text-sm"><Reading>收合</Reading></span>
+                    <ChevronDown size={18} aria-hidden="true"/>
                   </summary>
                   {activeStage.puzzleHints.map((hint, index) => {
                     const title = hint.unlocked && hint.title ? hint.title : `提示 ${index + 1}`;
@@ -616,13 +601,13 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                       <div key={hint.id} className="hint-strip p-3.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-sm">
-                            {title}（{hint.penaltyPoints > 0 ? `-${hint.penaltyPoints} 分` : '免費'}）
+                            <Reading>{title}（{hint.penaltyPoints > 0 ? `-${hint.penaltyPoints} 分` : '免費'}）</Reading>
                           </span>
                           {hint.unlocked ? (
-                            <span className="text-xs text-[var(--success)] font-medium">已開啟</span>
+                            <span className="text-xs text-[var(--success)] font-medium"><Reading>已開啟</Reading></span>
                           ) : waitSec > 0 ? (
                             <span className="text-xs font-mono-code text-[var(--ink-muted)]">
-                              尚需等待 {formatDurationMs(waitSec * 1000)}
+                              <Reading>尚需等待 {formatDurationMs(waitSec * 1000)}</Reading>
                             </span>
                           ) : (
                             <button
@@ -632,21 +617,21 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                                 setHintConfirm({ id: hint.id, title, penalty: hint.penaltyPoints, kind: 'puzzle' })
                               }
                             >
-                              開啟提示
+                              <Reading>開啟提示</Reading>
                             </button>
                           )}
                         </div>
-                        {hint.unlocked && <p className="mt-2 text-sm text-[var(--ink)]">{hint.content}</p>}
+                        {hint.unlocked && <p className="mt-2 text-sm text-[var(--ink)]"><Reading>{hint.content}</Reading></p>}
                         {hint.unlocked && hint.imageUrl && <button type="button" className="clue-image" onClick={() => setLightbox({ src: hint.imageUrl || '', title: hint.title })}>
-                          <img src={hint.imageUrl} alt={hint.title}/><span><ZoomIn size={16}/>放大提示圖片</span>
+                          <img src={hint.imageUrl} alt={hint.title}/><span><ZoomIn size={16}/><Reading>放大提示圖片</Reading></span>
                         </button>}
                       </div>
                     );
                   })}
                 </details>}
-                {answering && <p className="text-sm text-[var(--ink-muted)] flex items-center justify-center gap-1.5">
+                {answering && activeStage.wrongAttempts > 0 && <p className="text-sm text-[var(--ink-muted)] flex items-center justify-center gap-1.5">
                   <ShieldAlert size={16} />
-                  連續答錯 {state.room.antiCheatConfig.cooldownThreshold} 次將冷卻 {state.room.antiCheatConfig.cooldownSeconds} 秒
+                  <Reading>連續答錯 {state.room.antiCheatConfig.cooldownThreshold} 次將冷卻 {state.room.antiCheatConfig.cooldownSeconds} 秒</Reading>
                 </p>}
               </>
             )}
@@ -656,23 +641,23 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
         {activeTab === 'badges' && (
           <section className="flex flex-col gap-5">
             <div>
-              <h1 className="text-xl font-bold">徽章收藏牆</h1>
+              <h1 className="text-xl font-bold"><Reading>徽章收藏牆</Reading></h1>
               <p className="text-sm text-[var(--ink-muted)] mt-0.5 tabular-nums">
-                已收集 {state.clearedCount} / {state.totalRequired} 枚 · 目前排名第{' '}
-                {Math.max(1, state.leaderboard.findIndex((e) => e.participantId === state.participantId) + 1)} 名
+                <Reading>已收集 {state.clearedCount} / {state.totalRequired} 枚 · 目前排名第{' '}
+                {Math.max(1, state.leaderboard.findIndex((e) => e.participantId === state.participantId) + 1)} 名</Reading>
               </p>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               {state.stages.map((s) => (
                 <div key={s.id} className="surface-panel p-4 flex flex-col items-center text-center gap-2">
                   <BadgeEmblem badge={s.badgeConfig} themeId={state.room.themeId} unlocked={s.status === 'CLEARED'} size="lg" />
-                  <p className="font-bold text-sm">{s.badgeConfig.label}</p>
-                  <p className="text-xs text-[var(--ink-muted)]">{s.title}</p>
+                  <p className="font-bold text-sm"><Reading>{s.badgeConfig.label}</Reading></p>
+                  <p className="text-xs text-[var(--ink-muted)]"><Reading>{s.title}</Reading></p>
                 </div>
               ))}
             </div>
             <div className="surface-panel p-4 flex flex-col gap-2">
-              <h2 className="font-bold text-base">即時排行榜{myRank > 0 && `｜目前第 ${myRank} 名`}</h2>
+              <h2 className="font-bold text-base"><Reading>即時排行榜{myRank > 0 && `｜目前第 ${myRank} 名`}</Reading></h2>
               {state.leaderboard.slice(0, 8).map((entry, idx) => (
                 <div
                   key={entry.participantId}
@@ -684,7 +669,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                     #{idx + 1} {entry.name}
                   </span>
                   <span className="tabular-nums">
-                    {entry.clearedCount}/{entry.totalRequired} 章 · {entry.totalScore} 分
+                    <Reading>{entry.clearedCount}/{entry.totalRequired} 章 · {entry.totalScore} 分</Reading>
                   </span>
                 </div>
               ))}
@@ -694,8 +679,57 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
       </main>
 
       <div className="player-dock" style={{ bottom: keyboardInset }}>
+        {activeTab === 'stage' && activeStage?.status === 'NAVIGATING' && <div className="arrival-bar">
+          {activeStage.arrivalMode === 'QR_CODE' && (
+            <>
+            <button type="button" className="btn-primary w-full" onClick={() => setQrOpen(true)}>
+              <QrCode size={18} />
+              <Reading>掃描關卡 QR Code</Reading>
+            </button>
+            {assistance}
+            </>
+          )}
+          {activeStage.arrivalMode === 'LOCATION_CODE' && (
+            <div className="flex flex-col gap-3">
+              <CharacterSlotInput
+                id="arrival-code-input"
+                compact
+                label="輸入現場地點暗號"
+                value={arrivalCode}
+                onChange={setArrivalCode}
+                slotCount={activeStage.arrivalSlotCount ?? 4}
+                mode={activeStage.arrivalInputMode}
+                uppercase
+                placeholder="輸入現場地點暗號"
+                onEnter={() => { if (!pending && arrivalCode.trim()) void handleVerifyArrival({ locationCode: arrivalCode }); }}
+              />
+              <button
+                type="button"
+                className="btn-primary w-full"
+                disabled={pending || !arrivalCode.trim() || state.room.status !== 'PLAYING'}
+                onClick={() => handleVerifyArrival({ locationCode: arrivalCode })}
+              >
+                <Reading>送出暗號</Reading>
+              </button>
+            </div>
+          )}
+          {activeStage.arrivalMode === 'SELF_CONFIRM' && (
+            <button
+              type="button"
+              className="btn-primary w-full"
+              disabled={pending || state.room.status !== 'PLAYING'}
+              onClick={() => handleVerifyArrival({ selfConfirm: true })}
+            >
+              <Reading>我到了，開始解謎</Reading>
+            </button>
+          )}
+        </div>}
+        {activeTab === 'stage' && activeStage?.status === 'CLEARED' && nextStage && <div className="arrival-bar">
+          <button className="btn-primary" type="button" disabled={pending}
+            onClick={() => handleSelectStage(nextStage, Promise.resolve())}><Reading>前往下一關</Reading></button>
+        </div>}
         {answering && <div className="answer-bar">
-          {feedback && <p role="status" key={attempt} data-feedback={feedback.kind}>{feedback.text}</p>}
+          {feedback && <p role="status" key={attempt} data-feedback={feedback.kind}><Reading>{feedback.text}</Reading></p>}
           {activeStage.questionType === 'PASSWORD' ? (
             <CharacterSlotInput
               id="puzzle-answer-input"
@@ -709,12 +743,12 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
               disabled={answerDisabled}
               onEnter={handleSubmitAnswer}
             />
-          ) : <span className="text-sm" role="status">已選 {selectedChoices.length} 項</span>}
-          <button type="button" className="btn-primary" disabled={answerDisabled} onClick={handleSubmitAnswer}>
-            {pending ? '提交中…' : cooldownRemainingSec > 0 ? `冷卻 ${cooldownRemainingSec}s` : <>提交答案<span className="sr-only">驗證</span></>}
+          ) : <span className="text-sm" role="status"><Reading>已選 {selectedChoices.length} 項</Reading></span>}
+          <button type="button" className="btn-primary" disabled={answerDisabled || !hasAnswer} onClick={handleSubmitAnswer}>
+            <Reading>{pending ? '提交中…' : cooldownRemainingSec > 0 ? `冷卻 ${cooldownRemainingSec}s` : '提交答案'}</Reading>
           </button>
         </div>}
-        <nav hidden={answering && keyboardInset > 0} className="player-nav bg-[var(--surface)] border-t border-[var(--border)]">
+        <nav hidden={keyboardInset > 0} className="player-nav bg-[var(--surface)] border-t border-[var(--border)]">
           <div className="max-w-2xl mx-auto grid grid-cols-3">
             {[
               { id: 'map' as const, label: '選關地圖', icon: Map },
@@ -738,7 +772,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                   }`}
                 >
                   <Icon size={20} />
-                  <span>{item.label}</span>
+                  <span><Reading>{item.label}</Reading></span>
                 </button>
               );
             })}
@@ -754,8 +788,8 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
         assistance={assistance}
         manualHint={
           activeStage?.id === 'st_library'
-            ? '示範模式提示：可輸入 qr_lib_demo_03 測試掃碼通過。'
-            : '只有拿到現場代碼時才需輸入；沒有代碼請按上方按鈕通知主持人。'
+            ? '示範碼：qr_lib_demo_03'
+            : '現場驗證代碼'
         }
       />
 
@@ -767,15 +801,15 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
         {hintConfirm && (
           <div className="flex flex-col gap-4">
             <p className="text-sm">
-              確定要開啟「<strong>{hintConfirm.title}</strong>」嗎？
-              {hintConfirm.penalty > 0 ? ` 開啟後本關將扣除 ${hintConfirm.penalty} 分${state.room.playMode === 'TEAM' ? '（全隊只扣一次）' : ''}。` : ' 此提示免費。'}
+              <Reading>開啟「</Reading><strong><Reading>{hintConfirm.title}</Reading></strong><Reading>」
+              {hintConfirm.penalty > 0 ? `扣 ${hintConfirm.penalty} 分${state.room.playMode === 'TEAM' ? '（全隊只扣一次）' : ''}。` : '免費。'}</Reading>
             </p>
             <div className="flex justify-end gap-2">
               <button type="button" className="btn-outline" onClick={() => setHintConfirm(null)}>
-                取消
+                <Reading>取消</Reading>
               </button>
               <button type="button" className="btn-primary" disabled={pending || state.room.status !== 'PLAYING'} onClick={handleUnlockHint}>
-                確定開啟
+                <Reading>確定開啟</Reading>
               </button>
             </div>
           </div>

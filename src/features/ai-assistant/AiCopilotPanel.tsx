@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Check, ClipboardCopy, ShieldCheck, Sparkles, Upload, Wand2 } from 'lucide-react';
 import { backend } from '../../services/backend';
 import { buildPropImagePrompt } from '../../lib/gameLogic';
@@ -10,7 +10,6 @@ import type {
   PropAsset,
   StageBlueprint,
 } from '../../types/domain';
-import { SwitchControl } from '../../components/ui/SwitchControl';
 import { showError } from '../../lib/useAction';
 
 interface AiCopilotPanelProps {
@@ -21,6 +20,8 @@ interface AiCopilotPanelProps {
   assistResult: AiFieldAssistResult | null;
   assistLoading: boolean;
   assistError: string;
+  onAssist: (field: 'routeRiddle' | 'questionContent' | 'puzzleHints' | 'acceptedAnswers') => void;
+  preflight: ReactNode;
   onRetry: () => void;
   qaError: string;
   onApplyText: (text: string) => void;
@@ -40,6 +41,8 @@ export function AiCopilotPanel({
   assistResult,
   assistLoading,
   assistError,
+  onAssist,
+  preflight,
   onRetry,
   qaError,
   onApplyText,
@@ -52,9 +55,9 @@ export function AiCopilotPanel({
 }: AiCopilotPanelProps) {
   const [promptFormat, setPromptFormat] = useState<'natural' | 'tagged'>('natural');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [directImageToggle, setDirectImageToggle] = useState(false);
 
   const stageProps = blueprint.props.filter((p) => p.stageId === stage.id);
+  const hints = assistResult?.hintsDraft;
 
   const handlePlanProps = async () => {
     const suggested = await backend.planStageProps(blueprint, stage);
@@ -85,9 +88,7 @@ export function AiCopilotPanel({
   };
 
   return (
-    <aside className="copilot">
-      <h2 className="field-heading"><Wand2 />AI 助手</h2>
-      <p className="text-sm text-[var(--ink-muted)] mt-1">{stage.title}</p>
+    <aside className="copilot" aria-label="AI 助手">
       <div className="copilot-tabs" role="group" aria-label="AI 工具">
         {[
           { id: 'assist' as const, label: '欄位助手', icon: Sparkles },
@@ -118,23 +119,33 @@ export function AiCopilotPanel({
       <div className="copilot-body">
         {activeTab === 'assist' && (
           <div className="flex flex-col gap-3">
-            <p className="text-sm text-[var(--ink-muted)]">
-              選擇關卡欄位旁的「AI 輔助」，就能在這裡預覽符合劇本風格的草稿。選擇套用後才會更新原文。
-            </p>
+            {!assistLoading && !assistError && !assistResult && <div className="grid grid-cols-2 gap-2">
+              <button type="button" className="btn-outline" onClick={() => onAssist('routeRiddle')}>產生地點謎語</button>
+              <button type="button" className="btn-outline" onClick={() => onAssist('questionContent')}>產生題目</button>
+              <button type="button" className="btn-outline" onClick={() => onAssist('puzzleHints')}>產生提示</button>
+              {stage.questionType === 'PASSWORD' && <button type="button" className="btn-outline" onClick={() => onAssist('acceptedAnswers')}>補全答案</button>}
+            </div>}
             {assistLoading && <p className="text-sm font-medium text-[var(--primary)]">AI 生成草稿中...</p>}
             {assistError && <div role="alert" className="grid gap-2 text-sm">
               <strong>未能產生建議：{assistError}</strong>
-              <p>編輯內容沒有變動。可繼續手動編輯，或用目前內容重試，不必重新整理。</p>
               <button className="btn-outline" onClick={onRetry}>重試 AI 輔助</button>
             </div>}
             {assistResult && (
               <div className="flex flex-col gap-3">
                 <span className="text-xs text-[var(--ink-muted)]">{assistResult.providerLabel}</span>
-                {assistResult.suggestions.map((text, idx) => (
+                {hints ? <ol aria-label="即將加入的解題提示" className="grid gap-3">
+                  {hints.map((hint, index) => (
+                    <li key={index} className="grid gap-1 border-b border-[var(--border)] pb-3">
+                      <strong>{hint.title || `提示 ${stage.puzzleHints.length + index + 1}`}</strong>
+                      <p className="whitespace-pre-wrap">{hint.content}</p>
+                      <p className="text-sm text-[var(--ink-muted)] tabular-nums">抵達後等待 {hint.unlockDelaySec} 秒 · 開啟扣 {hint.penaltyPoints} 分</p>
+                    </li>
+                  ))}
+                </ol> : assistResult.suggestions.map((text, idx) => (
                   <div key={idx} className="surface-muted p-3 flex flex-col gap-2 border border-[var(--border)]">
                     <p className="text-sm whitespace-pre-wrap">{text}</p>
                     <div className="flex gap-2 justify-end">
-                      {!assistResult.hintsDraft && !assistResult.answersDraft && (
+                      {!assistResult.answersDraft && (
                         <button type="button" className="btn-primary text-xs min-h-[34px] px-3" onClick={() => onApplyText(text)}>
                           套用此版本
                         </button>
@@ -151,11 +162,11 @@ export function AiCopilotPanel({
                     一鍵補進可接受答案
                   </button>
                 )}
-                {assistResult.hintsDraft && (
+                {hints && (
                   <button
                     type="button"
                     className="btn-primary text-sm"
-                    onClick={() => onApplyHints(assistResult.hintsDraft!)}
+                    onClick={() => onApplyHints(hints)}
                   >
                     加入提示，保留手寫內容
                   </button>
@@ -166,7 +177,7 @@ export function AiCopilotPanel({
                   onClick={() => navigator.clipboard.writeText(assistResult.fallbackPrompt)}
                 >
                   <ClipboardCopy size={15} />
-                  複製完整提示詞去外部 AI 使用
+                  複製完整提示詞
                 </button>
               </div>
             )}
@@ -185,7 +196,7 @@ export function AiCopilotPanel({
 
             {stageProps.length === 0 ? (
               <div className="surface-muted p-4 text-sm text-[var(--ink-muted)] text-center">
-                本關尚未建立實體海報或線索圖。點上方按鈕由 AI 自動規劃並產出生圖 Prompt。
+                本關尚無道具
               </div>
             ) : (
               stageProps.map((prop) => {
@@ -289,7 +300,7 @@ export function AiCopilotPanel({
                     <label className="flex flex-col items-center justify-center gap-1 border-2 border-dashed border-[var(--border-strong)] rounded-[var(--radius-sm)] p-3 text-center cursor-pointer hover:bg-[var(--surface-muted)]">
                       <Upload size={18} className="text-[var(--ink-muted)]" />
                       <span className="text-xs font-medium">
-                        {prop.fileUrl ? '重新上傳成品圖片' : '拖拉或點選上傳外部生圖成品'}
+                        {prop.fileUrl ? '更換成品圖片' : '上傳成品圖片'}
                       </span>
                       <input
                         type="file"
@@ -309,18 +320,6 @@ export function AiCopilotPanel({
               })
             )}
 
-            <div className="border-t border-[var(--border)] pt-3">
-              <SwitchControl
-                checked={directImageToggle}
-                onChange={setDirectImageToggle}
-                label="直連生圖 API（預留擴充開關）"
-              />
-              {directImageToggle && (
-                <p className="text-xs text-[var(--ink-muted)] mt-1">
-                  架構已預留 `ImageProviderAdapter` 介面，待後端接通生圖金鑰即可原地產圖入庫。
-                </p>
-              )}
-            </div>
           </div>
         )}
 
@@ -330,14 +329,14 @@ export function AiCopilotPanel({
               <ShieldCheck size={16} />
               {qaLoading ? '正在檢查…' : '執行全劇本完整度檢查'}
             </button>
+            {preflight}
             {qaError && <p role="alert">{qaError}</p>}
-            <p className="text-sm">依必填欄位、答案、提示與道具檢查，不評分。每關估 9 分鐘，全程至少估 15 分鐘；未計入實際步行與排隊時間。</p>
             {qaReport && (
               <>
                 <div className="surface-muted p-3 text-sm border border-[var(--border)]">
                   <p className="font-bold">{qaReport.summary}</p>
                   <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-                    預估總時長約 {qaReport.estimatedMinutes} 分鐘 · {qaReport.providerLabel}
+                    預估 {qaReport.estimatedMinutes} 分鐘（不含走路、排隊）· {qaReport.providerLabel}
                   </p>
                 </div>
                 {qaReport.issues.map((issue) => (
