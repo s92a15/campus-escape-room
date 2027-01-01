@@ -8,6 +8,8 @@ import { Standings } from '../../components/ui/Standings';
 import { isEnded } from '../../components/ui/RoomCountdown';
 import { formatDurationMs } from '../../lib/gameLogic';
 import { effectsTier } from './effects';
+import { PlayerDisclosure } from './PlayerDisclosure';
+import { stageHeading } from './stageTitle';
 import type { PlayerSafeStageView, PlayerSessionState } from '../../types/domain';
 import type { GameUpdate } from '../../services/offlineGame';
 
@@ -31,7 +33,7 @@ function ScoreLines({ state, stage, pending }: {
       <dt><Reading>其他已通關得分</Reading></dt><dd>{previous}</dd></>}
     <dt><Reading>主持人{manual < 0 ? '扣分' : '加分'}（全場累計）</Reading></dt><dd>{manual >= 0 ? '+' : ''}{manual}</dd>
     {state.isCompleted && <><dt><Reading>完賽獎勵</Reading></dt><dd>+{completion}</dd></>}
-    <dt><Reading>{pending ? '暫計總分' : '總積分'}</Reading></dt><dd><Reading>{state.totalScore} 分</Reading></dd>
+    {stage && <><dt><Reading>{pending ? '暫計總分' : '總積分'}</Reading></dt><dd><Reading>{state.totalScore} 分</Reading></dd></>}
   </dl>;
 }
 
@@ -94,14 +96,13 @@ export function Report({ state, seconds, leave, settlement }: {
         <button className="btn-secondary" type="button" onClick={leave}><Reading>離開房間</Reading></button>
       </div>
       {state.isCompleted && <p className="whitespace-pre-wrap"><Reading>{state.room.outroSuccessContent}</Reading></p>}
-      <details className="report-details">
-        <summary><Reading>查看{settlement?.connection !== 'closed' && '計分明細與'}徽章</Reading></summary>
+      <PlayerDisclosure className="report-details" label={<Reading>{settlement?.connection !== 'closed' && '計分明細與'}徽章</Reading>}>
         {settlement?.connection !== 'closed' && <>
           <ScoreLines state={state} pending={pending}/>
           <h2 className="font-bold mt-4 mb-2"><Reading>{pending ? '各關暫計' : '各關得分'}</Reading></h2>
           <dl className="score-lines stage-scores">
             {state.stages.map(stage => <Fragment key={stage.id}>
-              <dt><ReadingTitle>{`第 ${stage.orderIndex + 1} 關 · ${stage.title}`}</ReadingTitle></dt>
+              <dt><ReadingTitle>{stageHeading(stage)}</ReadingTitle></dt>
               <dd><Reading>{stage.status === 'CLEARED' ? `${stage.earnedScore} 分` : '未過關'}</Reading></dd>
             </Fragment>)}
           </dl>
@@ -113,9 +114,10 @@ export function Report({ state, seconds, leave, settlement }: {
             <span><Reading>{stage.badgeConfig.label}</Reading></span>
           </div>)}
         </div>
-      </details>
+      </PlayerDisclosure>
     </div>
-    <Standings entries={state.leaderboard} final={ended || everyone} self={state.participantId}/>
+    <Standings entries={state.leaderboard} final={ended || everyone}
+      self={{ id: state.participantId, label: state.room.playMode === 'TEAM' ? '本隊' : '你' }}/>
   </section>;
 }
 

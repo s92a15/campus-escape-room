@@ -8,7 +8,7 @@ function badgeProgress(entry: LeaderboardEntry) {
 }
 
 export function Standings({ entries, self, podium = false, final = false }: {
-  entries: LeaderboardEntry[]; self?: string; podium?: boolean; final?: boolean;
+  entries: LeaderboardEntry[]; self?: { id: string; label: string }; podium?: boolean; final?: boolean;
 }) {
   return <section className="standings">
     <h2><Trophy size={24}/><Reading>{final ? '最終排行榜' : '即時戰況排行榜'}</Reading></h2>
@@ -24,10 +24,13 @@ export function Standings({ entries, self, podium = false, final = false }: {
     <ol start={podium ? 4 : 1}>
       {entries.slice(podium ? 3 : 0).map((entry, index) => {
         const rank = index + (podium ? 4 : 1);
-        return <li key={entry.participantId} data-place={rank} aria-current={entry.participantId === self}>
+        const current = entry.participantId === self?.id;
+        return <li key={entry.participantId} data-place={rank} aria-current={current}>
           <b className="rank-medal">{rank}</b><strong title={entry.name}><ReadingName>{entry.name}</ReadingName></strong>
-          <small><Award size={16} aria-label="徽章"/>{badgeProgress(entry)}</small>
-          <b><Reading>{`${entry.totalScore} 分`}</Reading></b>
+          {current ? <b><Reading>{self.label}</Reading></b> : <>
+            <small><Award size={16} aria-label="徽章"/>{badgeProgress(entry)}</small>
+            <b><Reading>{`${entry.totalScore} 分`}</Reading></b>
+          </>}
         </li>;
       })}
     </ol>

@@ -111,6 +111,8 @@ try {
           if (heading.scrollWidth > heading.clientWidth + 1 || getComputedStyle(heading).textOverflow === 'ellipsis') failures.push('clipped player title');
         }
         if (screen === 'lobby' || screen === 'plain lobby') {
+          const tools = visible('.lobby .sound-button,.lobby .zhuyin-button,.lobby .fullscreen-button');
+          if (tools.some(button => Math.abs(rect(button).top - rect(tools[0]).top) > 1)) failures.push('wrapped lobby controls');
           const heading = scope.querySelector('.lobby h1');
           const walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);
           const lines = [];
@@ -179,7 +181,7 @@ try {
         if (island) {
           if (scope.querySelector('.stage-choices,.map-heading button')) failures.push('non-map stage selection');
           if (innerWidth === 390 && (rect(island).width < 360 || rect(island).height < 300)) failures.push('undersized phone map');
-          if (innerWidth === 390 && screen === 'map' && (visible('.map-pages button').length !== 2 || visible('.map-pin').length !== 3)) failures.push('missing map pagination');
+          if (innerWidth === 390 && ['map', 'plain map'].includes(screen) && (visible('.map-pages button').length || visible('.map-pin').length !== 4)) failures.push('unexpected map pagination');
           if (innerWidth === 390 && scope.querySelector('.hud-row [title="已同步"]') && scope.querySelector('.sync-chip')) failures.push('redundant sync row');
           for (const pin of visible('.map-pin')) {
             const box = rect(pin);
@@ -230,7 +232,7 @@ try {
         data.progress = [];
         current.blueprintSnapshot.title = lobbyTitle;
         current.blueprintSnapshot.outroSuccessContent = `${title}。樂ㄩㄝˋ、行（ㄏㄤˊ）、音樂（ㄧㄣ ㄩㄝˋ）、銀行【ㄧㄣˊ　ㄏㄤˊ】`;
-        stages[0].title = title;
+        stages[0].title = `第1關 · ${title}`;
         current.blueprintSnapshot.introContent = '音樂快樂、銀行行走、重要重複、長大長短。';
         stages[0].choices.push('穿過長廊，繞過大操場後到音樂教室前面集合。');
         stages[1].arrivalCode = 'SCHOOL'.repeat(4);
@@ -243,10 +245,13 @@ try {
         const final = stages.pop();
         const regular = stages.filter(stage => !stage.id.startsWith('map-extra-'));
         if (next === 'crowded') {
+          data.broadcasts.unshift({ id: 'notice', roomId: current.id, createdAt: new Date().toISOString(),
+            content: '請各隊沿著走廊慢慢走，抵達圖書館後再打開地圖，找到下一關的地點線索。' });
           for (let index = 0; index < 9; index++) {
             regular.push({ ...stages[2], id: `map-extra-${index}`, orderIndex: regular.length, title: `圖書館的長廊與音樂教室之謎 ${index}` });
           }
         }
+        if (next === 'PLAYING') data.broadcasts = data.broadcasts.filter(item => item.id !== 'notice');
         current.blueprintSnapshot.stages = [...regular, { ...final, orderIndex: regular.length }];
       }
       if (next === 'complete') {
@@ -352,11 +357,24 @@ try {
   await room('crowded');
   await check('crowded map', '.map-pin .reading', ['.map-pin', '.map-pages button']);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForFunction(() => document.querySelector('.map-pages > span')?.textContent === '1 / 5');
+  await page.waitForFunction(() => document.querySelector('.map-pages > span')?.textContent === '1 / 4');
+  for (const enabled of [true, false]) {
+    await ready(`.zhuyin-button[aria-pressed=${enabled}]`);
+    assert.equal(await page.locator('.map-pages > span').textContent(), '1 / 4');
+    assert.equal(await page.locator('.map-pin small').nth(2).textContent(), '圖書館長與消失的音樂教室之謎');
+    assert.ok(await page.locator('.player-broadcast [role=status]').evaluate(async message => {
+      await document.fonts.ready;
+      const style = getComputedStyle(message);
+      return parseFloat(style.lineHeight) >= parseFloat(style.fontSize) * 1.5 && message.scrollWidth <= message.clientWidth;
+    }));
+    await press('.hud-row .zhuyin-button');
+  }
+  await press('.player-broadcast button');
+  assert.equal(await page.locator('.player-broadcast').count(), 0);
   const visited = new Set();
-  for (let index = 0; index < 5; index++) {
+  for (let index = 0; index < 4; index++) {
     for (const name of await page.locator('.map-pin').evaluateAll(pins => pins.map(pin => pin.getAttribute('aria-label')))) visited.add(name);
-    if (index < 4) await press('.map-pages > button:last-child');
+    if (index < 3) await press('.map-pages > button:last-child');
   }
   assert.equal(visited.size, 13);
   assert.equal(await page.locator('.map-pages > button:last-child').isDisabled(), true);
@@ -369,9 +387,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await press('.zhuyin-button');
   await press('.map-intro summary');
-  await press('.map-pages > button:last-child');
   await ready('.map-pin[aria-label^="最終壓軸關"]');
-  await press('.map-pages > button:first-child');
   await check('intro and final pin', '.map-intro[open] p .reading');
   const intro = page.locator('.map-intro p .reading');
   assert.equal(await intro.textContent(), '音樂快樂、銀行行走、重要重複、長大長短。');
@@ -380,13 +396,14 @@ try {
   await press('.map-pin[aria-label^="第 1 關"]');
   await check('route', '.puzzle-note .reading', ['.puzzle-note > p', '.hint-strip button']);
   await checkWords('.stage-page h1 .reading');
+  assert.equal((await page.locator('.stage-page h1').textContent()).replaceAll(' ', ''), `第1關·${title}`);
   await press('.arrival-bar .btn-primary');
-  const puzzle = ['.stage-page h1', '.puzzle-note > p', '.puzzle-choices button', '.puzzle-hints summary'];
+  const puzzle = ['.stage-page h1', '.puzzle-note > p', '.puzzle-choices button', '.puzzle-hints > button'];
   await check('choices', '.answer-bar .reading', puzzle);
   await press('.zhuyin-button');
   await check('plain choices', '.zhuyin-button[aria-pressed=false]', puzzle);
   await press('.zhuyin-button');
-  await press('.puzzle-hints summary');
+  await press('.puzzle-hints > button');
   await press('.hint-strip button');
   await check('confirm hint', 'dialog[open] .btn-primary .reading');
   await press('dialog[open] .btn-primary');
@@ -411,8 +428,14 @@ try {
   await enter('#arrival-code-input', 'SCHOOL'.repeat(4));
   await check('long code', '#arrival-code-input', ['#arrival-code-input', '.arrival-bar .btn-primary']);
   await press('.arrival-bar .btn-primary');
-  await check('password', '#puzzle-answer-input', ['.puzzle-note > p', '.puzzle-hints summary', '.answer-bar label']);
+  await check('password', '#puzzle-answer-input', ['.puzzle-note > p', '.puzzle-hints > button', '.answer-bar label']);
   assert.equal(await page.locator('.answer-bar .code-slots > div').count(), 6);
+  assert.equal(await page.locator('#puzzle-answer-input').inputValue(), '');
+  await enter('#puzzle-answer-input', 'BA');
+  await press('.player-nav button:first-child');
+  await press('.player-nav button:nth-child(2)');
+  assert.equal(await page.locator('#puzzle-answer-input').inputValue(), '');
+  assert.ok(await page.locator('.answer-bar button').isDisabled());
   assert.equal(await page.locator('.answer-bar label').textContent(), '輸入通關答案');
   await enter('#puzzle-answer-input', '樹');
   for (const [width, height, top] of [[320, 290, 36], [390, 450, 0], [390, 450, 394]]) {
@@ -466,6 +489,10 @@ try {
   await check('badges', '.player-content .grid .emblem');
   await press('.player-nav button:first-child');
   await press('.map-pin[aria-label^="第 3 關"]');
+  await press('.arrival-bar .btn-outline');
+  await check('manual QR', 'dialog[open] form .reading', ['dialog[open] input[type=text]', 'dialog[open] button[type=submit]']);
+  assert.equal(await page.locator('dialog[open] .scanner-preview').count(), 0);
+  await press('dialog[open] [aria-label="關閉視窗"]');
   await press('.arrival-bar .btn-primary');
   await check('scanner', 'dialog[open] form .reading');
   await press('dialog[open] [aria-label="關閉視窗"]');
@@ -485,11 +512,11 @@ try {
   assert.ok(await handwritten.evaluateAll(nodes => nodes.every(node => !getComputedStyle(node).fontFamily.includes('Campus Zhuyin'))));
   assert.match(await page.locator('.report-identity strong').textContent(), /超級校園探險隊/);
   await room('ENDED');
-  await press('.report-details summary');
+  await press('.report-details > button');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   assert.equal(await page.locator('.star-pool').evaluate(pool => pool.checkVisibility()), false);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await check('report', '.report-details[open] .score-lines .reading');
+  await check('report', '.report-details .score-lines .reading');
   await checkWords('.report-identity > .reading');
   await checkWords('.stage-scores dt .reading');
   assert.ok(await page.locator('.standings li strong .reading').count() > 0);

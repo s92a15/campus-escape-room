@@ -60,7 +60,7 @@ export function ZhuyinButton({ compact = false }: { compact?: boolean }) {
   const label = `注音：${controls.enabled ? '開' : '關'}`;
   return <button type="button" className={`zhuyin-button ${compact ? '' : 'btn-outline'}`}
     aria-label={label} aria-pressed={controls.enabled} onClick={controls.toggle}>
-    <Reading>{label}</Reading>
+    <Reading>{compact ? label.replace('：', '') : label}</Reading>
   </button>;
 }
 

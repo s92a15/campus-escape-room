@@ -1,8 +1,9 @@
-import { Reading, useReading } from '../../../components/ui/Reading';
+import { Reading } from '../../../components/ui/Reading';
 import { useEffect, useRef, useState } from 'react';
 import { BadgeCheck, BookOpen, Castle, ChevronLeft, ChevronRight, Flag, Lock, MapPin, Navigation, Flame, Radar, LibraryBig, RadioTower, ScrollText } from 'lucide-react';
 import { WindRose } from '../../../components/ui/Adventure';
 import { effectsTier } from '../effects';
+import { stageHeading, stageName } from '../stageTitle';
 import type { PlayerSafeStageView, PlayerSessionState, ThemeId } from '../../../types/domain';
 import { Island } from './Island';
 import { markers, perIsland, shore, type Marker } from './cartography';
@@ -20,8 +21,7 @@ interface MapProps extends Pick<PlayerSessionState, 'room' | 'stages'> {
 export function ExpeditionMap({ room, stages, pending, teamBusy, unlocked, onSelect }: MapProps) {
   const frame = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.innerWidth < 560);
-  const reading = useReading();
-  const pageSize = compact ? (reading ? 3 : 4) : perIsland;
+  const pageSize = compact ? 4 : perIsland;
   const all = markers(stages, teamBusy, pageSize);
   const [first, setFirst] = useState(() => Math.max(0, stages.findIndex(stage => room.orderMode === 'SEQUENTIAL'
     ? stage.status !== 'CLEARED' : unlocked.includes(stage.id))));
@@ -111,7 +111,7 @@ function MapViewport({ name, nodes, scene, select, pending, paused, unlocked, th
     return () => { stop(); setReady(false); };
   }, [scene, paused, reduced, theme]);
 
-  return <div className="island" data-ready={ready} ref={viewport} role="group" aria-label={name}>
+  return <div className="island" data-ready={ready} data-pins={nodes.length} ref={viewport} role="group" aria-label={name}>
     <Island nodes={nodes} theme={theme}/>
     {!paused && !reduced && <canvas key={theme} aria-hidden="true"/>}
     <WindRose/>
@@ -119,10 +119,8 @@ function MapViewport({ name, nodes, scene, select, pending, paused, unlocked, th
       const { stage, point, label, status } = node;
       const Icon = symbols[status];
       const location = stage.locationNote?.trim();
-      const place = location && Array.from(location).length <= 6 ? location : stage.title.split(/[（(]/)[0].trim() || stage.title;
-      const letters = Array.from(place);
-      const caption = letters.length <= 6 ? place : `${letters.slice(0, 5).join('')}…`;
-      const description = [stage.isFinalStage ? '最終壓軸關' : `第 ${stage.orderIndex + 1} 關`, stage.title,
+      const caption = location && Array.from(location).length <= 6 ? location : stageName(stage) || stage.title;
+      const description = [stageHeading(stage, stage.isFinalStage ? '最終壓軸關' : undefined),
         location, label, `基礎 ${stage.baseScore} 分`,
         status === 'CLEARED' && `得分 ${stage.earnedScore} 分`,
         status !== 'CLEARED' && stage.firstBloodBonus > 0 && (stage.firstClearAvailable === false ? '首通已結算' : `首通 +${stage.firstBloodBonus} 分`),

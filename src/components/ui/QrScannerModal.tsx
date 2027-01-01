@@ -8,6 +8,7 @@ interface QrScannerModalProps {
   onClose: () => void;
   onScan: (text: string) => void;
   title?: string;
+  initialMode?: 'camera' | 'manual';
   manualHint?: string;
   assistance?: React.ReactNode;
 }
@@ -36,13 +37,14 @@ function Scanner({
   onClose,
   onScan,
   title = '掃描 QR Code',
+  initialMode = 'camera',
   manualHint = 'QR Code 內容或代碼',
   assistance,
 }: QrScannerModalProps) {
   const elementId = useId().replace(/:/g, '');
   const reading = useReading();
   const preview = useRef<HTMLDivElement>(null);
-  const [source, setSource] = useState<{ kind: 'camera' } | { kind: 'image'; file: File }>({ kind: 'camera' });
+  const [source, setSource] = useState<{ kind: 'camera' | 'manual' } | { kind: 'image'; file: File }>({ kind: initialMode });
   const [status, setStatus] = useState<string | null>(openingCamera);
   const [error, setError] = useState<string>();
   const [manualValue, setManualValue] = useState('');
@@ -52,6 +54,7 @@ function Scanner({
   });
 
   useEffect(() => {
+    if (source.kind === 'manual') return;
     setError(undefined);
     setStatus(source.kind === 'image' ? '正在辨識圖片…' : openingCamera);
     let stop: (() => void) | undefined;
@@ -127,17 +130,16 @@ function Scanner({
   return (
     <ModalDialog open onClose={onClose} title={title} showCloseLabel>
       <div className="flex flex-col gap-3">
-        <div hidden={!!error || source.kind !== 'camera'} className="scanner-preview" aria-busy={status !== null}>
+        {source.kind === 'camera' && <div hidden={!!error} className="scanner-preview" aria-busy={status !== null}>
           <div ref={preview} id={elementId} />
-        </div>
+        </div>}
         <div id={`${elementId}-image`} hidden />
         {error ? <p className="entry-error flex items-start gap-2" role="alert">
           {source.kind === 'camera' && <CameraOff size={22} className="shrink-0" aria-hidden="true"/>}
           <Reading>{error}</Reading>
-        </p> : <p className="flex items-center gap-2" role="status">
+        </p> : source.kind !== 'manual' && <p className="flex items-center gap-2" role="status">
           <ScanLine size={22} className="shrink-0" aria-hidden="true"/><Reading>{status ?? '請將 QR Code 對準掃描框。'}</Reading>
         </p>}
-        {assistance}
         <form className="border-t border-[var(--border)] pt-3 flex flex-col gap-2" onSubmit={event => {
           event.preventDefault();
           if (!manualValue.trim()) return;
@@ -149,6 +151,9 @@ function Scanner({
             <input
               id={`${elementId}-manual`}
               type="text"
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
               className="field-input font-mono-code"
               placeholder={reading ? undefined : '輸入 QR 內容或代碼'}
               value={manualValue}
@@ -175,6 +180,7 @@ function Scanner({
         {error && <button type="button" className="btn-outline" onClick={() => setSource({ kind: 'camera' })}>
           <Camera size={19}/><Reading>重試相機</Reading>
         </button>}
+        {assistance}
       </div>
     </ModalDialog>
   );

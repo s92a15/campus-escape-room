@@ -166,6 +166,11 @@ async function fire(type: string, match: (element: TestElement) => boolean, valu
 const press = (text: string) => fire('click', element => element.tagName === 'BUTTON' && element.text.includes(text));
 const submit = () => fire('submit', element => element.tagName === 'FORM');
 const disclosure = (title: string) => container.find(element => element.tagName === 'DETAILS' && element.text.includes(title));
+const toggleButton = (text: string) => container.find(element => element.tagName === 'BUTTON' && element.text.includes(text) && element.attributes.has('aria-expanded'));
+function togglePanel(text: string) {
+  const panelId = toggleButton(text)?.attributes.get('aria-controls');
+  return container.find(element => element.id === panelId);
+}
 
 async function renderAnswerSlots(mode: 'BOXED' | 'TEXT' = 'BOXED') {
   const changes: string[] = [];
@@ -602,6 +607,29 @@ it('requests a reset by email and accepts a new password without redirecting to 
   }
 });
 
+it('dismisses only the current announcement and expires the next one after 30 seconds', async () => {
+  const [blueprint] = await backend.listBlueprints();
+  const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
+    allowSplitTeam: false, allowLateJoin: true });
+  const session = await backend.joinRoom({ roomCode: room.roomCode, displayName: '小溪' });
+  savePlayerSession(session);
+  await backend.updateRoomStatus(room.id, 'PLAYING');
+  await backend.sendBroadcast(room.id, '請慢走');
+  const sync = startOfflineGame(backend, session, vi.fn(), vi.fn());
+  await sync.refresh();
+  sync.stop();
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayPage))));
+  expect(container.text).toContain('廣播：請慢走');
+  await fire('click', labelled('關閉廣播通知'));
+  expect(container.text).not.toContain('請慢走');
+  await advance(1000);
+  await backend.sendBroadcast(room.id, '在圖書館集合');
+  await advance(29000);
+  expect(container.text).toContain('廣播：在圖書館集合');
+  await advance(1000);
+  expect(container.text).not.toContain('在圖書館集合');
+});
+
 it('reopens the exact puzzle screen from disk while disconnected and keeps the countdown running', async () => {
   const network = { onLine: true };
   vi.stubGlobal('navigator', network);
@@ -662,17 +690,21 @@ it.each([0, 3600000])('shows final player results instead of the map or timeout 
   }))));
   expect(container.text).toContain('遊戲已結束');
   expect(container.text).toContain(`最終分數：${state.totalScore} 分`);
+  expect(toggleButton('計分明細')?.attributes.get('aria-expanded')).toBe('false');
+  await press('計分明細');
+  expect(toggleButton('計分明細')?.attributes.get('aria-expanded')).toBe('true');
   expect(container.text).toContain(state.stages[0].badgeConfig.label);
-  expect(disclosure('計分明細')?.attributes.has('open')).toBe(false);
-  expect(disclosure('計分明細')?.text).not.toContain('排行榜');
+  expect(togglePanel('計分明細')?.text).not.toContain('排行榜');
   for (const stage of state.stages) {
     const result = stage.status === 'CLEARED' ? `${stage.earnedScore} 分` : '未過關';
-    expect(disclosure('計分明細')?.text).toContain(`第 ${stage.orderIndex + 1} 關 · ${stage.title}${result}`);
+    expect(togglePanel('計分明細')?.text).toContain(`第 ${stage.orderIndex + 1} 關 · ${stage.title}${result}`);
   }
   expect(container.text).toContain('遊戲耗時');
   expect(container.text).toContain('最終排行榜');
   expect(container.text).toContain(state.leaderboard[1].name);
   expect(container.text).toContain(delay ? '00:00' : '42:00');
+  await press('計分明細');
+  expect(togglePanel('計分明細')?.attributes.has('hidden')).toBe(true);
   expect(container.text).not.toMatch(/選關地圖|提交答案|開啟提示|確認抵達|主持人加時/);
 });
 
@@ -903,12 +935,14 @@ it('shows custom hint titles before unlocking without exposing the clue, and omi
   expect(map?.text).toContain('禮堂鐘樓');
   expect(container.text).toContain('自由選關');
   await press('目前關卡');
-  expect(disclosure('解題提示')?.attributes.has('open')).toBe(false);
-  expect(disclosure('解題提示')?.find(element => element.tagName === 'SUMMARY')?.text).toMatch(/展開.*收合/);
-  expect(disclosure('解題提示')?.text).not.toContain('提交答案');
-  expect(disclosure('解題提示')?.text).toContain('觀察書架（');
-  expect(disclosure('解題提示')?.text).toContain('提示 2（');
-  expect(disclosure('解題提示')?.find(element => element.tagName === 'IMG')).toBeUndefined();
+  expect(toggleButton('解題提示')?.attributes.get('aria-expanded')).toBe('false');
+  await press('展開');
+  expect(toggleButton('解題提示')?.text).toContain('收合');
+  expect(toggleButton('解題提示')?.attributes.get('aria-expanded')).toBe('true');
+  expect(togglePanel('解題提示')?.text).not.toContain('提交答案');
+  expect(togglePanel('解題提示')?.text).toContain('觀察書架（');
+  expect(togglePanel('解題提示')?.text).toContain('提示 2（');
+  expect(togglePanel('解題提示')?.find(element => element.tagName === 'IMG')).toBeUndefined();
   const submitAnswer = container.find(element => element.tagName === 'BUTTON' && element.text.includes('提交答案'));
   expect(submitAnswer?.attributes.has('disabled')).toBe(true);
   await press(stage.choices[0]);
@@ -920,8 +954,10 @@ it('shows custom hint titles before unlocking without exposing the clue, and omi
   await press('取消');
   stage.puzzleHints[0].unlocked = true;
   await view();
-  expect(disclosure('解題提示')?.text).toContain('謎底就在書架後方');
-  expect(disclosure('解題提示')?.find(element => element.tagName === 'IMG')?.attributes.get('alt')).toBe('觀察書架');
+  expect(togglePanel('解題提示')?.text).toContain('謎底就在書架後方');
+  expect(togglePanel('解題提示')?.find(element => element.tagName === 'IMG')?.attributes.get('alt')).toBe('觀察書架');
+  await press('收合');
+  expect(togglePanel('解題提示')?.attributes.has('hidden')).toBe(true);
   stage.puzzleHints = [];
   await view();
   expect(container.text).not.toMatch(/解題提示|已開啟 0 \/ 0/);
@@ -1150,12 +1186,17 @@ it('shows the actual finisher, separates bonuses and freezes the projector only 
   await backend.adjustParticipantScore(room.id, teams[1].id, 20);
   const state = await backend.getPlayerState(room.id, session.sessionToken);
   if (!state) throw new Error('missing results');
+  state.broadcasts = [{ id: 'recent', roomId: room.id, createdAt: new Date().toISOString(), content: '集合廣播' }];
   localStorage.setItem(`expedition:view:${room.id}:${session.playerId}`, 'stage');
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
     state, session, nowMs: Date.now() + 8000, refresh: vi.fn(), syncWarning: null,
   }))));
   expect(container.text).toMatch(/全隊通關.*完賽分數：190 分.*完賽耗時 00:12/s);
-  expect(disclosure('計分明細')?.text).toMatch(/首通獎勵\+20.*主持人加分（全場累計）\+20.*完賽獎勵\+50/s);
+  expect(container.text).not.toContain('集合廣播');
+  expect(container.text.match(/190 分/g)).toHaveLength(1);
+  expect(container.text.match(/1\s*\/\s*1/g)).toHaveLength(1);
+  await press('計分明細');
+  expect(togglePanel('計分明細')?.text).toMatch(/首通獎勵\+20.*主持人加分（全場累計）\+20.*完賽獎勵\+50/s);
   expect(container.text).not.toMatch(/全員通關|空隊|09:40|現場線索與題目|解題提示|選關地圖|目前關卡/);
   expect(container.text).toContain('即時戰況排行榜');
   await act(async () => root.render(createElement(MemoryRouter, { key: 'projector', initialEntries: [`/${room.roomCode}`] },
@@ -2192,6 +2233,25 @@ it('does not claim a blank video is ready and allows retry when playback never s
   expect(preview?.attributes.get('aria-busy')).toBe('false');
   expect(container.text).toContain('請將 QR Code 對準掃描框');
   expect(camera.stop).toHaveBeenCalledOnce();
+});
+
+it('accepts manual verification without requesting the camera', async () => {
+  const received = vi.fn();
+  const close = vi.fn();
+  await act(async () => root.render(createElement(QrScannerModal, {
+    open: true, initialMode: 'manual', onClose: close, onScan: received,
+  })));
+  await advance(1000);
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(camera.start).not.toHaveBeenCalled();
+  expect(container.text).not.toContain('請允許使用相機');
+  await fire('input', element => element.type === 'text', '   ');
+  await submit();
+  expect(received).not.toHaveBeenCalled();
+  await fire('input', element => element.type === 'text', ' 校門 ');
+  await submit();
+  expect(received).toHaveBeenCalledWith('校門');
+  expect(close).toHaveBeenCalledOnce();
 });
 
 it('offers manual entry before retrying an unavailable camera and submits the code', async () => {
