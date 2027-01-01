@@ -38,12 +38,12 @@ try {
     studio: ['.workshop-bar', '.workbench', '.editor-tabs'],
     room: ['.desk-title', '.desk-actions', '.desk-stats'],
   };
-  const measure = selectors => page.evaluate(queries => queries.map(query => {
+  const measure = (selectors, documentSpace = false) => page.evaluate(({ queries, documentSpace }) => queries.map(query => {
     const element = document.querySelector(query);
     if (!element) throw Error(`Missing layout: ${query}`);
     const { x, y, width, height } = element.getBoundingClientRect();
-    return [x, y, width, height].map(Math.round);
-  }), selectors);
+    return [x, documentSpace ? y + scrollY : y, width, height].map(Math.round);
+  }), { queries: selectors, documentSpace });
   const checkPendingRoute = async (chunk, destination, start) => {
     let release;
     const gate = new Promise(resolve => { release = resolve; });
@@ -55,6 +55,12 @@ try {
       for (const [width, height] of sizes) {
         await page.setViewportSize({ width, height });
         loadingBounds.set(`${destination}-${width}`, await measure(frames[destination]));
+        if (destination === 'room') {
+          assert.ok(await page.locator('.loading-progress .loading-row').last().isVisible());
+          assert.equal(await page.locator('.loading-rescue').isVisible(), width >= 740);
+          assert.equal(await page.locator('.loading-qr').isVisible(), width >= 1024);
+          assert.equal(await page.locator('.loading-clock').isVisible(), width < 740);
+        }
       }
     } finally {
       delayed = undefined;
@@ -109,24 +115,38 @@ try {
             errors.push('versions not side by side');
           }
         }
-        const menu = scope.querySelector('.journal-menu[open]');
-        if (menu) {
-          const card = menu.closest('article');
-          const header = card.querySelector('.journal-subtitle');
-          if (!header?.querySelector('time') || !header.textContent.includes('關')) errors.push('missing script identity');
-          else if (header.getBoundingClientRect().bottom > menu.getBoundingClientRect().top) errors.push('menu covers script identity');
+        const panel = scope.querySelector('.journal-menu[open] > div, .desk-actions:has([aria-controls="desk-more"]) > .desk-more');
+        if (panel) {
+          const bar = panel.closest('.journal-tools, .desk-actions');
+          const box = panel.getBoundingClientRect();
+          if (box.top < bar.getBoundingClientRect().bottom) errors.push('menu covers its action bar');
+          if (box.bottom > innerHeight + 1 || box.left < -1 || box.right > innerWidth + 1) errors.push('menu outside viewport');
+          const card = bar.closest('.journal');
+          if (card) {
+            const header = card.querySelector('.journal-subtitle');
+            if (!header?.querySelector('time') || !header.textContent.includes('關')) errors.push('missing script identity');
+            else if (header.getBoundingClientRect().bottom > box.top) errors.push('menu covers script identity');
+          }
+          for (const control of bar.querySelectorAll('button,summary')) {
+            const rect = control.getBoundingClientRect();
+            const covered = [0.2, 0.5, 0.8].some(fraction => !control.contains(document.elementFromPoint(
+              rect.left + rect.width * fraction, rect.top + rect.height / 2)));
+            if (covered) errors.push(`menu action obscured: ${control.textContent.trim()}`);
+          }
         }
         const rescue = scope.querySelector('.rescue');
         if (rescue && innerWidth >= 1024) {
           if (rescue.getBoundingClientRect().top > scope.querySelector('.desk-stats').getBoundingClientRect().top + 1) errors.push('rescue below stats');
           if (parseFloat(getComputedStyle(scope.querySelector('.desk-code')).fontSize) < 28) errors.push('small room code');
           const invite = scope.querySelector('.desk-invite canvas');
+          if (invite.clientWidth > 152) errors.push('oversized desk invitation');
           if (invite.clientHeight > scope.querySelector('.progress-matrix').clientHeight + 1) errors.push('QR taller than matrix');
           if (invite.clientHeight !== invite.clientWidth) errors.push('distorted QR');
           if (invite.clientHeight && invite.getBoundingClientRect().top - scope.querySelector('.progress-matrix').getBoundingClientRect().bottom > 24) errors.push('QR detached from matrix');
           if (invite.clientHeight && invite.parentElement.parentElement.getBoundingClientRect().bottom - invite.getBoundingClientRect().bottom > 12) errors.push('empty space below QR');
           for (const button of rescue.querySelectorAll('button:disabled')) {
             if (getComputedStyle(button).opacity !== '1') errors.push('faded rescue action');
+            if (button.closest('.rescue-stages') && !document.getElementById(button.getAttribute('aria-describedby'))?.innerText) errors.push('missing rescue reason');
           }
         }
         const steps = scope.querySelector('.editor-tabs');
@@ -148,6 +168,12 @@ try {
         }
         const qr = scope.querySelector('dialog[open] .desk-qr canvas,.qr-sign canvas');
         if (qr && innerWidth >= 1024 && Math.min(qr.clientWidth, qr.clientHeight) <= 240) errors.push('small QR');
+        for (const code of scope.querySelectorAll('.desk-qr canvas, .desk-invite canvas')) {
+          if (!code.clientWidth) continue;
+          const image = code.getBoundingClientRect();
+          const number = code.parentElement.querySelector('strong').getBoundingClientRect();
+          if (image.width > 288 || image.right > number.left || image.bottom < number.top || image.top > number.bottom) errors.push('QR not beside room code');
+        }
         for (const selector of targets) {
           const target = scope.querySelector(selector);
           if (!target) { errors.push(`missing ${selector}`); continue; }
@@ -196,13 +222,14 @@ try {
     const trigger = page.locator('.journal-menu summary').first();
     if (await page.locator('.journal-menu[open]').count()) await trigger.evaluate(control => control.click());
     await trigger.evaluate(control => control.scrollIntoView({ block: 'nearest' }));
-    const before = await measure(['.journal', '.journal-menu summary']);
+    const journalBounds = () => measure(['.journal', '.journal-tools', '.journal-menu summary'], true);
+    const before = await journalBounds();
     await activate(trigger);
     await page.waitForFunction(() => {
-      const menu = document.querySelector('.journal-menu[open]');
-      return menu && menu.getBoundingClientRect().bottom <= innerHeight;
+      const panel = document.querySelector('.journal-menu[open] > div');
+      return panel && panel.getBoundingClientRect().bottom <= innerHeight + 1;
     }, null, { polling: 40 });
-    assert.deepEqual(await measure(['.journal', '.journal-menu summary']), before, 'journal menu moved the card');
+    assert.deepEqual(await journalBounds(), before, 'journal menu moved the card');
   });
   const menuTrigger = page.locator('.journal-menu summary').first();
   const menuAction = page.locator('.journal-menu[open] button').first();
@@ -225,10 +252,17 @@ try {
   assert.ok(await page.locator('.journal-menu summary:focus').count(), 'focus should return to the actions menu');
   await activate(page.locator('.journal-menu summary').first());
   await checkPendingRoute('BlueprintEditorPage', 'studio', () => click('編輯'));
-  const tools = ['[aria-label="儲存劇本"]', '.editor-tabs button:last-child', '.skin-proof', '.preview-content', '.stage-index button'];
+  const tools = ['[aria-label="儲存劇本"]', '.editor-tabs button:last-child', '.skin-proof', '.skin-proof .zhuyin-button', '.preview-content', '.stage-index button'];
   for (const [tab, field] of [['劇本', '.editor-fields input'], ['關卡', '#stage-title'], ['抵達', '#route-riddle'], ['題目', '#question-content'], ['答案', '[aria-label="題型"]'], ['提示', '[aria-label="提示 1 內容"]'], ['過關', '.editor-fields textarea'], ['AI 助手', '.copilot-tabs button']]) {
     await activate(page.locator('.editor-tabs').getByRole('button', { name: tab, exact: true }));
     await check(tab, [field, ...tools]);
+    if (tab === '劇本') {
+      await click('注音：關');
+      await ready('.preview-content .reading');
+      await check('annotated preview', [field, ...tools]);
+      assert.equal(await page.locator('.editor-fields .reading').count(), 0);
+      await click('注音：開');
+    }
     if (tab === '關卡') await check('stage-score', ['#stage-place', '.stage-points label:first-child input', '.stage-points label:last-child input', ...tools]);
     if (tab === '答案') await check('choices', ['[aria-label="新選項文字"]', '.editor-fields button[aria-label^="刪除選項"]', ...tools]);
     if (tab === '提示') {
@@ -370,6 +404,7 @@ try {
   await enter('#script-description', '本機三關冒險');
   await click('新增關卡');
   await click('新增關卡');
+  assert.ok(await page.locator('.final-setting input').isChecked());
   await click('完整度檢查');
   await activate(page.locator('[aria-label="第 3 關 · 填寫題目"]'));
   assert.equal(await page.evaluate(() => document.activeElement.id), 'question-content');

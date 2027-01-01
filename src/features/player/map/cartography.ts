@@ -15,7 +15,7 @@ const locations: Point[][] = [
 ];
 export const perIsland = locations.length - 1;
 export const legends: Record<StageStatus, string> = {
-  LOCKED: '未解鎖', AVAILABLE: '可前往挑戰', CLEARED: '已獲得徽章', SOLVING: '解題中', NAVIGATING: '前往中',
+  LOCKED: '未解鎖', AVAILABLE: '可前往挑戰', CLEARED: '已過關 · 回顧', SOLVING: '解題中', NAVIGATING: '前往中',
 };
 
 export function markers(stages: PlayerSafeStageView[], teamBusy: boolean, pageSize = perIsland) {

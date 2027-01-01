@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createSupabaseAdapter } from '../supabaseAdapter';
 import { createSeedBlueprint } from '../../data/seedBlueprint';
 import { blankBlueprint } from '../../lib/blueprint';
+import type { RoomSession } from '../../types/domain';
 import { localAdapter } from '../localAdapter';
 
 const client = vi.hoisted(() => ({
@@ -194,6 +195,34 @@ it('passes the whole versioned graph to one atomic RPC and propagates rollback',
   }));
 });
 
+function mockRoomReads(room: RoomSession) {
+  const roomRow = { id: room.id, blueprint_snapshot: room.blueprintSnapshot, play_mode: room.playMode };
+  client.from.mockImplementation((name: string) => ({
+    data: name === 'room_sessions' ? roomRow : [], error: null,
+    select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), single: vi.fn().mockReturnThis(),
+    order: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+  }));
+}
+
+it('控場台和投影收到已完賽但徽章仍為零的排行時，保留分數並只補正完賽者', async () => {
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() });
+  const { room, leaderboard } = await localAdapter.getHostConsoleState('room_demo_k7m9p2');
+  mockRoomReads(room);
+  const board = [
+    { ...leaderboard[0], participantId: 'late', totalRequired: 3, clearedCount: 0, isCompleted: true,
+      totalScore: 410, completionBonusEarned: 50 },
+    { ...leaderboard[1], totalRequired: 3, clearedCount: 0, isCompleted: false,
+      totalScore: 410, scoreAdjustment: 410 },
+  ];
+  client.rpc.mockResolvedValueOnce({ data: board, error: null })
+    .mockResolvedValueOnce({ data: { room, leaderboard: board, progress: [] }, error: null });
+  const host = await remote.getHostConsoleState(room.id);
+  const projector = await remote.getProjectorState(room.roomCode);
+  const expected = [{ ...board[0], clearedCount: 3 }, board[1]];
+  expect(host.leaderboard).toEqual(expected);
+  expect(projector?.leaderboard).toEqual(expected);
+});
+
 it('uses the server ranking on every screen, not incomplete client-side progress rows', async () => {
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() });
   const state = await localAdapter.getHostConsoleState('room_demo_k7m9p2');
@@ -201,12 +230,7 @@ it('uses the server ranking on every screen, not incomplete client-side progress
   if (!player) throw new Error('missing demo player');
   const board = player.leaderboard.map((entry, index) => ({ ...entry, totalScore: 1000 - index }));
   const unfiltered = [{ ...board[0], participantId: 'empty', memberNames: [] }, ...board];
-  const roomRow = { id: state.room.id, blueprint_snapshot: state.room.blueprintSnapshot, play_mode: 'TEAM' };
-  client.from.mockImplementation((name: string) => ({
-    data: name === 'room_sessions' ? roomRow : [], error: null,
-    select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), single: vi.fn().mockReturnThis(),
-    order: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
-  }));
+  mockRoomReads(state.room);
   client.rpc.mockImplementation((name: string) => {
     if (name === 'rpc_host_leaderboard') return { data: unfiltered, error: null };
     if (name === 'rpc_get_player_state') return { data: { ...player, leaderboard: unfiltered }, error: null };

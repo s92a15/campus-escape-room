@@ -29,7 +29,7 @@ export function HintEditor({ hints, selected, onSelect, onChange }: HintEditorPr
     </div>
     {rows.map((hint, index) => <fieldset key={hint.id} hidden={index !== selected} className="hint-row surface-muted">
       <legend className="sr-only">提示 {index + 1}</legend>
-      <input className="field-input" aria-label={`提示 ${index + 1} 標題`} placeholder="標題（選填）"
+      <input className="field-input" aria-label={`提示 ${index + 1} 標題`} placeholder="標題（選填，開啟前就會顯示）"
         value={hint.title} onChange={event => change(index, { title: event.target.value })} />
       <textarea className="field-input" aria-label={`提示 ${index + 1} 內容`} rows={2} placeholder="輸入給玩家的提示內容"
         value={hint.content} onChange={event => change(index, { content: event.target.value })} />

@@ -16,6 +16,20 @@ it('creates editable, restorable drafts with no instructional copy or sample ans
   expect(() => checkPublishable(draft)).toThrow(/標題.*簡介.*關卡名稱.*題目.*答案/);
 });
 
+it('defaults only the third new stage to final without replacing a chosen final stage', () => {
+  const draft = blankBlueprint('owner');
+  const second = blankStage(draft);
+  expect(second.isFinalStage).toBe(false);
+  draft.stages.push(second);
+  const third = blankStage(draft);
+  expect(third.isFinalStage).toBe(true);
+  second.isFinalStage = true;
+  expect(blankStage(draft).isFinalStage).toBe(false);
+  second.isFinalStage = false;
+  draft.stages.push({ ...third, isFinalStage: false });
+  expect(blankStage(draft).isFinalStage).toBe(false);
+});
+
 it('rejects remaining placeholders in old scripts without requiring an unused arrival code', () => {
   const seed = createSeedBlueprint();
   expect(publishIssues(seed)).toEqual([]);

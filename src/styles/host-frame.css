@@ -61,7 +61,7 @@
 }
 .editor-tabs { display: grid; grid-template-columns: repeat(8, minmax(0,1fr)); padding: 6px; gap: 4px; border-bottom: 1px dashed var(--border-strong); }
 .desk-actions { display: grid; gap: 8px; grid-template-columns: minmax(0,1fr) clamp(180px,22%,300px) 44px 44px; }
-.desk-workspace { flex: 1; min-height: 0; gap: 10px; grid-template-rows: auto minmax(0,1fr); }
+.desk-workspace { --invite-size: clamp(112px, 16dvh, 152px); flex: 1; min-height: 0; gap: 10px; grid-template-rows: auto minmax(0,1fr); }
 .desk-stats { grid-column: 1 / -1; border-block: 3px double var(--border-strong); }
 @media (max-width: 1139px) {
   .workbench { grid-template-columns: minmax(0,1fr) minmax(230px, 33%); grid-template-rows: auto minmax(0,1fr); }

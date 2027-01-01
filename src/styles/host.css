@@ -56,8 +56,7 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .journal-status { display: inline-block; font-size: .875rem; color: var(--secondary); font-weight: 800; margin-bottom: 4px; }
 .journal-dates { display: flex; flex-wrap: wrap; gap: 2px 16px; font-size: .875rem; color: var(--ink-muted); }
 .journal-subtitle { margin-top: 4px; font-size: .875rem; font-variant-numeric: tabular-nums; color: var(--ink-muted); }
-.journal-tools > button { grid-area: 1 / 1; z-index: 1; }
-.journal-menu { grid-area: 1 / 1 / 2 / -1; min-width: 0; position: relative; }
+.journal-menu { min-width: 0; }
 .journal-menu :is(button, summary) { width: 100%; font-size: .875rem; }
 .journal-menu summary { display: flex; width: 44px; margin-left: auto; }
 .journal-menu > div, .desk-actions:has([aria-controls='desk-more']) .desk-more {
@@ -66,11 +65,10 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
   padding: 10px; background: var(--surface); border: 1px solid var(--border-strong);
   border-radius: var(--radius-md); box-shadow: 0 6px 18px var(--cast);
 }
-.journal-menu > div { display: grid; width: min(100%, 440px); grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
-.journal-menu:not([data-above='false']) > div { top: auto; bottom: calc(100% + 6px); }
+.journal-menu > div { display: grid; width: min(100%, 440px); grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; scroll-margin-bottom: 12px; }
 .journal-menu summary::-webkit-details-marker { display: none; }
 .journal-menu[open] summary { background: var(--surface-muted); border-color: var(--primary); }
-.journal-tools { align-items: start; }
+.journal-tools { position: relative; align-items: start; }
 .journal-tools .journal-menu { padding: 0; }
 .journal-tools .journal-menu :is(summary,button) { padding-inline: 4px; cursor: pointer; }
 .publish-actions { grid-template-columns: minmax(64px,1fr) minmax(max-content,2fr); }
@@ -173,14 +171,15 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .progress-filters { display: grid; grid-template-columns: .8fr 1.3fr 1fr; min-width: min(100%,340px); }
 .rescue button { justify-content: center; gap: 4px; flex-shrink: 0; }
 .command-desk :is(.rescue, .help-request) button:disabled {
-  cursor: not-allowed; color: var(--ink-muted); background: var(--surface-muted);
-  border: 1px dashed var(--border-strong); box-shadow: none; opacity: 1; transform: none;
+  cursor: not-allowed; color: var(--ink); background: var(--surface-muted);
+  border: 1px dashed var(--ink-muted); box-shadow: none; opacity: 1; transform: none;
 }
+.rescue-reason { margin-top: 4px; color: var(--ink); font-size: .875rem; font-weight: 700; }
 .rescue .text-xs { font-size: .875rem; }
 .rescue { padding: 14px; gap: 10px; }
-.desk-qr { grid-template-columns: minmax(0,1fr); }
-.desk-qr canvas { max-width: min(100%, 56dvh); height: auto !important; }
-.desk-qr strong { font-size: clamp(1.375rem, 4vw, 2.75rem); line-height: 1.25; }
+.desk-qr { grid-template-columns: minmax(0, min(58%, 288px, 52dvh)) auto; align-items: center; justify-content: center; }
+.desk-qr canvas { max-width: 100%; height: auto !important; }
+.desk-qr strong { display: block; font-size: clamp(1.375rem, 5vw, 2.75rem); line-height: 1.25; }
 .desk-invite, .desk-invite > div { display: none; }
 @media (min-width: 740px) {
   .desk-workspace .rescue { align-self: start; max-height: 100%; gap: clamp(10px, 1.8dvh, 20px); }
@@ -204,23 +203,17 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
   .desk-workspace:has(.standings) .desk-stats p + p { font-size: clamp(1.5rem,3dvh,2rem); }
   .desk-workspace:has(.standings) tbody tr { height: var(--result-row, 64px); }
   .desk-workspace .standings li { font-size: 1.125rem; }
-  .desk-invite {
-    display: block; flex: 1; container: invite / size;
-    max-height: min(384px, var(--matrix-head) + var(--rows, 4) * var(--matrix-row));
-  }
-  .progress-matrix:has(tbody tr:only-child) + .desk-invite { --rows: 1; }
-  .progress-matrix:has(tbody tr:nth-child(2):last-child) + .desk-invite { --rows: 2; }
-  .progress-matrix:has(tbody tr:nth-child(3):last-child) + .desk-invite { --rows: 3; }
-  @container invite (min-height: 132px) {
+  .desk-invite { display: block; flex: 1; container: invite / size; max-height: var(--invite-size); }
+  @container invite (min-height: 104px) {
     .desk-invite > div {
-      display: flex; align-items: center; justify-content: center; gap: clamp(16px, 4cqw, 40px);
-      text-align: center; font-size: 1.25rem;
+      display: flex; align-items: center; justify-content: center; gap: 16px;
+      text-align: center; font-size: 1rem;
     }
     .desk-invite canvas {
-      max-width: min(100cqh, 45cqw);
+      max-width: 100cqh;
       height: auto !important;
     }
-    .desk-invite strong { display: block; font-size: clamp(2.5rem, 6cqw, 4.5rem); line-height: 1.2; }
+    .desk-invite strong { display: block; font-size: clamp(2rem, 5cqw, 3rem); line-height: 1.2; }
   }
 }
 .rescue strong { min-width: 0; }
@@ -356,7 +349,9 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .stage-points { grid-template-columns: minmax(0,1.6fr) repeat(2,minmax(0,1fr)); }
 .stage-points label { display: grid; gap: 4px; min-width: 0; font-size: .9375rem; font-weight: 600; }
 .workbench .skin-proof { margin: 0; min-height: 0; max-height: 100%; grid-template-rows: auto auto minmax(0,1fr) auto; align-self: start; }
-.workbench .skin-proof figcaption { max-height: 16dvh; overflow: auto; }
+.workbench .skin-proof figcaption { max-height: 16dvh; overflow: auto; justify-content: space-between; gap: 8px; }
+.skin-proof .zhuyin-button { flex: none; font-size: .875rem; color: var(--primary); }
+.skin-proof .reading-error { position: absolute; inset: 4px 4px auto; padding: 6px; z-index: 1; }
 .workbench .skin-proof > img { height: clamp(108px, 22dvh, 240px); }
 .preview-reward {
   display: grid; justify-items: center; gap: 8px; padding-block: clamp(10px, 2dvh, 22px);
@@ -423,8 +418,7 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
   .workbench .skin-proof { align-self: stretch; padding: 8px 12px; gap: 4px 10px; grid-template-columns: 20% minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
   .workbench .skin-proof > img { grid-row: 1 / -1; align-self: center; height: 100%; min-height: 0; }
   .preview-reward { display: none; }
-  .skin-proof figcaption span { width: 100%; display: flex; align-items: center; gap: 8px; }
-  .skin-proof figcaption small { flex: none; }
+  .skin-proof figcaption small { font-size: .8125rem; line-height: 1.2; }
   .skin-proof figcaption strong { white-space: nowrap; text-overflow: ellipsis; overflow: clip; font-size: 1rem; }
   .preview-content { font-size: .875rem; }
   .editor-fields { gap: 6px; padding: 10px 12px; }

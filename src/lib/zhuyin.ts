@@ -17,18 +17,34 @@ for (const matches of corrections.values()) {
   matches.sort((left, right) => right.word.length - left.word.length || right.offset - left.offset);
 }
 
-const phonetic = /[\u3100-\u312f\u31a0-\u31bfˇˉˊˋ˙˪˫]+/u.source;
+const phonetic = /[\u3100-\u312f\u31a0-\u31bfˇˉˊˋ˙˪˫]+/gu;
+const syllable = /[ㄅ-ㄙ][ㄧ-ㄩ]?[ㄚ-ㄦ]?|[ㄧ-ㄩ][ㄚ-ㄦ]?|[ㄚ-ㄦ]|[\u312a-\u312f\u31a0-\u31bf]+/gu;
+const space = /[\p{Zs}\t]/u;
+const spelling = `${phonetic.source}(?:${space.source}+${phonetic.source})*`;
 const handwritten = new RegExp(
-  String.raw`(?:\p{Unified_Ideograph}[ \t　]*)?(?:[（(][ \t　]*${phonetic}[ \t　]*[）)]|${phonetic})`, 'gu',
+  String.raw`[（(【［\[]${space.source}*${spelling}${space.source}*[）)】］\]]|${spelling}`, 'gu',
 );
 
+function* manualRanges(text: string) {
+  for (const match of text.matchAll(handwritten)) {
+    const groups = match[0].match(phonetic) ?? [];
+    const sounds = groups.every(group => group.length === 1) ? groups.join('') : match[0];
+    const count = sounds.match(syllable)?.length ?? 1;
+    let wordEnd = match.index;
+    while (wordEnd > 0 && space.test(text[wordEnd - 1])) wordEnd--;
+    const preceding = text.slice(Math.max(0, wordEnd - count * 2), wordEnd);
+    const word = Array.from(preceding).slice(-count).join('').match(/\p{Unified_Ideograph}+$/u)?.[0];
+    yield { start: word ? wordEnd - word.length : match.index, end: match.index + match[0].length };
+  }
+}
+
 function* select(text: string) {
-  const manual = text.matchAll(handwritten);
+  const manual = manualRanges(text);
   let range = manual.next().value;
   let index = 0;
   for (const character of text) {
-    if (range && index >= range.index + range[0].length) range = manual.next().value;
-    const plain = !!range && index >= range.index;
+    if (range && index >= range.end) range = manual.next().value;
+    const plain = !!range && index >= range.start;
     const match = plain ? undefined : corrections.get(character)?.find(({ word, offset }) =>
       index >= offset && text.startsWith(word, index - offset));
     yield { character, match, plain, index };

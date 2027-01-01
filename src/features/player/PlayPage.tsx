@@ -179,13 +179,15 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
       setLightbox(null);
     }
   }, [timedOut, state.room.status]);
-  const teamStage = state.room.playMode === 'TEAM' && !state.room.allowSplitTeam
-    ? state.stages.find(stage => stage.status === 'SOLVING' || stage.status === 'NAVIGATING') : undefined;
+  const sequential = state.room.orderMode === 'SEQUENTIAL';
+  const inProgress = state.stages.find(stage => stage.status === 'SOLVING' || stage.status === 'NAVIGATING');
+  const teamStage = state.room.playMode === 'TEAM' && !state.room.allowSplitTeam ? inProgress : undefined;
+  const nextStage = inProgress
+    ?? state.stages.find(stage => !sequential && stage.status === 'AVAILABLE' && stage.isRecommendedStart)
+    ?? state.stages.find(stage => stage.status === 'AVAILABLE');
   const activeStage = state.stages.find(stage => stage.id === selectedStageId) ?? teamStage
     ?? state.stages.find(stage => stage.status === 'SOLVING') ?? state.stages[0];
-  const nextStage = teamStage ?? state.stages.find(stage => ['SOLVING', 'NAVIGATING'].includes(stage.status))
-    ?? state.stages.find(stage => stage.status === 'AVAILABLE' && stage.isRecommendedStart)
-    ?? state.stages.find(stage => stage.status === 'AVAILABLE');
+  const mapStages = sequential ? state.stages.filter(stage => stage === nextStage) : state.stages;
   const content = useRef<HTMLElement>(null);
   useEffect(() => { content.current?.scrollTo?.(0, 0); }, [activeTab, activeStage?.id, activeStage?.status]);
   useEffect(() => {
@@ -467,7 +469,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
             {teamStage && <p role="status" className="text-sm text-[var(--ink-muted)]">
               <Reading>不可分頭 · 全隊挑戰第 {teamStage.orderIndex + 1} 關</Reading>
             </p>}
-            <ExpeditionMap state={state} teamBusy={Boolean(teamStage)} pending={pending} unlocked={unlocked} onSelect={handleSelectStage}/>
+            <ExpeditionMap room={state.room} stages={mapStages} teamBusy={Boolean(teamStage)} pending={pending} unlocked={unlocked} onSelect={handleSelectStage}/>
           </section>
         )}
 
@@ -605,7 +607,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                     <ChevronDown size={18} aria-hidden="true"/>
                   </summary>
                   {activeStage.puzzleHints.map((hint, index) => {
-                    const title = hint.unlocked && hint.title ? hint.title : `提示 ${index + 1}`;
+                    const title = hint.title.trim() || `提示 ${index + 1}`;
                     const waitSec =
                       !hint.unlocked && activeStage.arrivedAt && hint.unlockDelaySec > 0
                         ? Math.max(0, Math.ceil((new Date(activeStage.arrivedAt).getTime() + hint.unlockDelaySec * 1000 - nowMs) / 1000))
@@ -613,7 +615,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                     return (
                       <div key={hint.id} className="hint-strip p-3.5">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-sm">
+                          <span className="font-semibold text-sm min-w-0 wrap-anywhere">
                             <Reading>{title}（{hint.penaltyPoints > 0 ? `-${hint.penaltyPoints} 分` : '免費'}）</Reading>
                           </span>
                           {hint.unlocked ? (
@@ -635,8 +637,8 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                           )}
                         </div>
                         {hint.unlocked && <p className="mt-2 text-sm text-[var(--ink)]"><Reading>{hint.content}</Reading></p>}
-                        {hint.unlocked && hint.imageUrl && <button type="button" className="clue-image" onClick={() => setLightbox({ src: hint.imageUrl || '', title: hint.title })}>
-                          <img src={hint.imageUrl} alt={hint.title}/><span><ZoomIn size={16}/><Reading>放大提示圖片</Reading></span>
+                        {hint.unlocked && hint.imageUrl && <button type="button" className="clue-image" onClick={() => setLightbox({ src: hint.imageUrl || '', title })}>
+                          <img src={hint.imageUrl} alt={title}/><span><ZoomIn size={16}/><Reading>放大提示圖片</Reading></span>
                         </button>}
                       </div>
                     );
@@ -666,6 +668,9 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                   <BadgeEmblem badge={s.badgeConfig} themeId={state.room.themeId} unlocked={s.status === 'CLEARED'} size={reading ? 'sm' : 'lg'} />
                   <p className="font-bold text-sm"><Reading>{s.badgeConfig.label}</Reading></p>
                   <p className="text-xs text-[var(--ink-muted)]"><ReadingTitle>{s.title}</ReadingTitle></p>
+                  {s.status === 'CLEARED' && <button type="button" className="btn-outline" disabled={pending}
+                    aria-label={`回顧第 ${s.orderIndex + 1} 關 · ${s.title}`}
+                    onClick={() => handleSelectStage(s, Promise.resolve())}><Reading>回顧</Reading></button>}
                 </div>
               ))}
             </div>
@@ -765,7 +770,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
       <nav hidden={keyboardInset > 0} className="player-nav bg-[var(--surface)] border-t border-[var(--border)]">
           <div className="max-w-2xl mx-auto grid grid-cols-3">
             {[
-              { id: 'map' as const, label: '選關地圖', icon: Map },
+              { id: 'map' as const, label: sequential ? '闖關地圖' : '選關地圖', icon: Map },
               { id: 'stage' as const, label: '目前關卡', icon: Compass },
               { id: 'badges' as const, label: `徽章牆 (${state.clearedCount}/${state.totalRequired})`, icon: Award },
             ].map((item) => {
@@ -777,9 +782,9 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                   type="button"
                   aria-current={active ? 'page' : undefined}
                   onClick={() => {
-                    if (item.id === 'stage' && activeStage?.status === 'AVAILABLE') void handleSelectStage(teamStage ?? activeStage, Promise.resolve());
-                    else if (item.id === 'stage' && activeStage?.status === 'LOCKED') setActiveTab('map');
-                    else setActiveTab(item.id);
+                    if (item.id !== 'stage' || activeStage?.status === 'SOLVING' || activeStage?.status === 'NAVIGATING') setActiveTab(item.id);
+                    else if (nextStage) void handleSelectStage(nextStage, Promise.resolve());
+                    else setActiveTab('map');
                   }}
                   className={`min-h-[58px] flex flex-col items-center justify-center gap-0.5 text-xs font-medium cursor-pointer ${
                     active ? 'bg-[var(--warning-bg)] text-[var(--primary)] font-bold' : 'text-[var(--ink-muted)]'

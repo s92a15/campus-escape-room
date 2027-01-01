@@ -85,7 +85,11 @@ const leaderboard = z.pipe(z.array(z.object({
   participantId: text, name: text, memberNames: strings, clearedCount: numeric, totalRequired: numeric,
   isCompleted: flag, totalScore: numeric, scoreAdjustment: numeric, completionBonusEarned: numeric,
   effectiveElapsedMs: numeric, lastClearedAt: nullableText, totalWrongAttempts: numeric, totalHintsUnlocked: numeric,
-})), z.transform(entries => entries.filter(entry => entry.memberNames.length > 0)));
+})), z.transform(entries => entries
+  .filter(entry => entry.memberNames.length > 0)
+  .map(entry => entry.isCompleted && entry.clearedCount < entry.totalRequired
+    ? { ...entry, clearedCount: entry.totalRequired }
+    : entry)));
 
 export function parseLeaderboard(data: unknown) {
   return leaderboard.parse(data);

@@ -70,6 +70,21 @@ it.each(['樂 ㄩㄝˋ', '行（ ㄏㄤˊ ）', '長 (ㄓㄤˇ)', '重　ㄓㄨ�
   expect(annotate(text).flatMap(unit => unit.reading ?? [])).toEqual(['ㄧㄣ', 'ㄩㄝˋ', 'ㄧㄣˊ', 'ㄏㄤˊ']);
 });
 
+it.each(['音樂（ㄧㄣ ㄩㄝˋ）', '銀行 ( ㄧㄣˊ　ㄏㄤˊ )', '校長 ㄒㄧㄠˋ ㄓㄤˇ', '樂【ㄩㄝˋ】', '行[ㄏㄤˊ]', '長\u00a0ㄓㄤˇ',
+  '音樂（ㄧㄣㄩㄝˋ）', '銀行ㄧㄣˊㄏㄤˊ', '我的（ㄨㄛˇ˙ㄉㄜ）', '樂（ㄩ ㄝ ˋ）', '西安（ㄒㄧ ㄢ）'])
+  ('keeps only the manually annotated characters in %s out of the Zhuyin font', spelling => {
+    const text = `🔎音樂${spelling}銀行`;
+    const runs = glyphRuns(text, new Set([2, 4, 5, 7]));
+    expect(runs.map(run => run.text).join('')).toBe(text);
+    expect(runs.filter(run => run.feature === 'plain').map(run => run.text).join('')).toBe(spelling);
+    expect(annotate(text).flatMap(unit => unit.reading ?? [])).toEqual(['ㄧㄣ', 'ㄩㄝˋ', 'ㄧㄣˊ', 'ㄏㄤˊ']);
+  });
+
+it('does not attach a standalone reading across a line break or punctuation', () => {
+  expect(annotate('音樂\nㄩㄝˋ銀行，ㄏㄤˊ').flatMap(unit => unit.reading ?? []))
+    .toEqual(['ㄧㄣ', 'ㄩㄝˋ', 'ㄧㄣˊ', 'ㄏㄤˊ']);
+});
+
 it.each([
   ['音樂快樂', '樂', ['ss01', 'base']], ['銀行行走', '行', ['ss01', 'base']],
   ['重要重複', '重', ['base', 'ss01']], ['長大長短', '長', ['base', 'ss01']],

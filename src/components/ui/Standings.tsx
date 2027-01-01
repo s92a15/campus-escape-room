@@ -3,6 +3,10 @@ import { Award, Trophy } from 'lucide-react';
 import type { LeaderboardEntry } from '../../types/domain';
 import './standings.css';
 
+function badgeProgress(entry: LeaderboardEntry) {
+  return `${entry.clearedCount}/${entry.totalRequired}`;
+}
+
 export function Standings({ entries, self, podium = false, final = false }: {
   entries: LeaderboardEntry[]; self?: string; podium?: boolean; final?: boolean;
 }) {
@@ -12,8 +16,8 @@ export function Standings({ entries, self, podium = false, final = false }: {
     {podium && entries.length > 0 && <div className="podium" role="list" aria-label="前三名頒獎台">
       {entries.slice(0, 3).map((entry, index) => <div key={entry.participantId} className="plinth" role="listitem" data-place={index + 1}>
         <strong title={entry.name}><ReadingName>{entry.name}</ReadingName></strong>
-        <span><Reading>{entry.totalScore} 分</Reading></span>
-        <small><Reading>徽章 {entry.clearedCount}/{entry.totalRequired}</Reading></small>
+        <span><Reading>{`${entry.totalScore} 分`}</Reading></span>
+        <small><Reading>{`徽章 ${badgeProgress(entry)}`}</Reading></small>
         <div><b className="rank-medal"><span className="sr-only">第</span>{index + 1}<span className="sr-only">名</span></b></div>
       </div>)}
     </div>}
@@ -22,8 +26,8 @@ export function Standings({ entries, self, podium = false, final = false }: {
         const rank = index + (podium ? 4 : 1);
         return <li key={entry.participantId} data-place={rank} aria-current={entry.participantId === self}>
           <b className="rank-medal">{rank}</b><strong title={entry.name}><ReadingName>{entry.name}</ReadingName></strong>
-          <small><Award size={16} aria-label="徽章"/>{entry.clearedCount}/{entry.totalRequired}</small>
-          <b><Reading>{entry.totalScore} 分</Reading></b>
+          <small><Award size={16} aria-label="徽章"/>{badgeProgress(entry)}</small>
+          <b><Reading>{`${entry.totalScore} 分`}</Reading></b>
         </li>;
       })}
     </ol>

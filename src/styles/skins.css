@@ -8,7 +8,7 @@
 }
 .skin-proof > img { width: 100%; height: 130px; object-fit: contain; }
 .skin-proof figcaption { display: flex; align-items: center; gap: 12px; }
-.skin-proof figcaption span { display: grid; min-width: 0; gap: 3px; }
+.skin-proof figcaption > span { display: grid; grid-template-columns: minmax(0,1fr); min-width: 0; gap: 3px; }
 .skin-proof small { color: var(--ink-muted); }
 .skin-proof strong { font: 800 18px/1.4 var(--font-display); }
 .projection-art { width: clamp(160px, 17vw, 310px); max-height: 15dvh; object-fit: contain; }

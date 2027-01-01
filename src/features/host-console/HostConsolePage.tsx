@@ -165,8 +165,9 @@ function RoomConsole({ roomId }: { roomId: string }) {
   const control = room.status === 'WAITING' || room.status === 'PLAYING' || room.status === 'PAUSED'
     ? clockControls[room.status] : null;
   const stages = room.blueprintSnapshot.stages;
-  const rescueBlock = hostRescueBlock(room.status);
-  const rescueDisabled = pending || !!rescueBlock || !!loadError;
+  const rescueBlock = loadError ? '同步失敗，請重新同步後再救援或調分。'
+    : pending ? '正在處理上一個操作，請稍候。' : hostRescueBlock(room.status);
+  const rescueDisabled = !!rescueBlock;
   const staleConfirmation = confirmation?.current && !confirmation.current(state);
 
   const requests = state.progress.flatMap(row => {
@@ -184,6 +185,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
     ?? leaderboard.find(entry => !entry.isCompleted) ?? leaderboard[0];
   const requiredStage = selectedEntry && room.playMode === 'TEAM' && !room.allowSplitTeam
     ? activeStages(selectedEntry)[0] : undefined;
+  const stageBlock = requiredStage && `本場不可分頭，請先完成「${requiredStage.title}」。`;
   const selectedMembers = selectedEntry
     ? room.playMode === 'TEAM'
       ? activePlayers.filter((p) => p.teamId === selectedEntry.participantId)
@@ -252,9 +254,11 @@ function RoomConsole({ roomId }: { roomId: string }) {
     <ResumeQueue roomId={roomId} />
     {requests.length > 0 && <section className="resume-queue" aria-live="polite">
       <h2>掃碼解鎖求助（{requests.length}）</h2>
+      {rescueBlock && <p id="help-block" className="rescue-reason">{rescueBlock}</p>}
       {requests.map(({ entry, stage }) => <div key={`${entry.participantId}:${stage.id}`} className="help-request">
         <strong>{entry.name} · {stage.title}</strong>
-        <button className="btn-outline" type="button" disabled={rescueDisabled} onClick={() => rescue(entry, stage, false)}>協助抵達</button>
+        <button className="btn-outline" type="button" disabled={rescueDisabled} aria-describedby={rescueDisabled ? 'help-block' : undefined}
+          onClick={() => rescue(entry, stage, false)}>協助抵達</button>
       </div>)}
     </section>}
   </>;
@@ -385,8 +389,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
               <>
                 <div>
                   <p className="text-sm">總分 {selectedEntry.totalScore} 分，含主持人調分 {selectedEntry.scoreAdjustment} 分</p>
-                  {rescueBlock ? <p className="text-sm">{rescueBlock}</p> : requiredStage &&
-                    <p className="text-sm">本場不可分頭，請先完成「{requiredStage.title}」。</p>}
+                  {(rescueBlock || stageBlock) && <p id="rescue-block" className="rescue-reason">{rescueBlock || stageBlock}</p>}
                   <div className="rescue-members flex flex-wrap gap-1.5 mt-2">
                     {selectedMembers.map((m) => (
                       <span
@@ -417,7 +420,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
 
                 {lastRescue?.participantId === selectedEntry.participantId && <div className="surface-muted p-3 grid gap-2 text-sm" role="status">
                   已為{lastRescue.label}。
-                  <button type="button" className="btn-outline" disabled={rescueDisabled} onClick={() => setConfirmation({
+                  <button type="button" className="btn-outline" disabled={rescueDisabled} aria-describedby={rescueDisabled ? 'rescue-block' : undefined} onClick={() => setConfirmation({
                     action: '復原',
                     current: rescueGuard(state, lastRescue.participantId),
                     message: `復原${lastRescue.label}？`,
@@ -431,7 +434,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                 <div className="rescue-stages flex flex-col border-t border-[var(--border)]">
                   {stages.map((s) => {
                     const pr = byParticipant.get(selectedEntry.participantId)?.get(s.id);
-                    const disabled = rescueDisabled || (!!requiredStage && requiredStage.id !== s.id);
+                    const reason = rescueBlock || (requiredStage?.id !== s.id ? stageBlock : undefined);
                     return (
                       <div key={s.id} className="flex items-center justify-between gap-2 text-sm py-1.5 border-b border-[var(--border)]">
                         <span>{s.title}{pr?.status === 'CLEARED' && ` · 已過關 ${pr.earnedScore} 分`}</span>
@@ -439,9 +442,10 @@ function RoomConsole({ roomId }: { roomId: string }) {
                           {pr?.status !== 'SOLVING' && pr?.status !== 'CLEARED' && (
                             <button
                               type="button"
-                              title="強制解鎖到達"
+                              title={reason || '強制解鎖到達'}
                               className="px-2 py-1 text-xs rounded-[var(--radius-sm)] border border-[var(--border-strong)] hover:bg-[var(--surface-muted)] cursor-pointer"
-                              disabled={disabled}
+                              disabled={!!reason}
+                              aria-describedby={reason ? 'rescue-block' : undefined}
                               onClick={() => rescue(selectedEntry, s, false)}
                             >
                               <QrCode size={14} />解鎖題目
@@ -450,9 +454,10 @@ function RoomConsole({ roomId }: { roomId: string }) {
                           {pr?.status !== 'CLEARED' && (
                             <button
                               type="button"
-                              title="直接判定過關並補發徽章"
+                              title={reason || '直接判定過關並補發徽章'}
                               className="px-2 py-1 text-xs rounded-[var(--radius-sm)] bg-[var(--secondary)] text-[var(--secondary-ink)] cursor-pointer"
-                              disabled={disabled}
+                              disabled={!!reason}
+                              aria-describedby={reason ? 'rescue-block' : undefined}
                               onClick={() => rescue(selectedEntry, s, true)}
                             >
                               <Award size={14} />判定過關
@@ -469,6 +474,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                     type="button"
                     className="btn-outline text-xs flex-1"
                     disabled={rescueDisabled}
+                    aria-describedby={rescueDisabled ? 'rescue-block' : undefined}
                     onClick={() => adjust(selectedEntry, 20)}
                   >
                     +20 分
@@ -477,6 +483,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                     type="button"
                     className="btn-outline text-xs flex-1"
                     disabled={rescueDisabled}
+                    aria-describedby={rescueDisabled ? 'rescue-block' : undefined}
                     onClick={() => adjust(selectedEntry, -20)}
                   >
                     -20 分
@@ -535,7 +542,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
           {notifications}
           <div className="desk-qr grid justify-items-center text-center gap-3">
             <QrCodeCanvas value={roomJoinUrl(room.roomCode)} size={512} />
-            <strong className="font-mono-code">房間代碼 {room.roomCode}</strong>
+            <p>房間代碼 <strong className="font-mono-code">{room.roomCode}</strong></p>
           </div>
         </>}
       </ModalDialog>

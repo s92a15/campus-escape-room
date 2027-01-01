@@ -6,6 +6,7 @@ import { backend } from '../../services/backend';
 import { errorMessage, showError, useAction } from '../../lib/useAction';
 import { applyTheme, themeArt, THEME_LIST, THEMES } from '../../themes/themes';
 import { BadgeEmblem } from '../../components/ui/BadgeEmblem';
+import { Reading, ReadingProvider, ReadingTitle, ZhuyinButton } from '../../components/ui/Reading';
 import { computeAnswerSlotCount, generateCode, generateId } from '../../lib/gameLogic';
 import { blankStage, draftKey, publishIssues, stageLabel, type PublishIssue } from '../../lib/blueprint';
 import { readDraft } from './studioDraft';
@@ -251,7 +252,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
 
   const handleAddStage = () => {
     const newStage = blankStage(bp);
-    setBp({ ...bp, stages: [...bp.stages, newStage] });
+    setBp({ ...bp, ...ordered([...bp.stages, newStage]) });
     selectStage(newStage.id);
   };
 
@@ -934,47 +935,50 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
         <figure className="skin-proof surface-panel" aria-label="玩家預覽">
           {notice && <p className="studio-toast" role="status">{notice}</p>}
           <img src={themeArt[bp.themeId]} alt=""/>
-          <figcaption>
-            <span><small>玩家預覽 · {THEMES[bp.themeId].name}</small>
-              <strong>{section === '劇本' ? bp.title || '未命名劇本' : activeStage && stageLabel(activeStage)}</strong>
-            </span>
-          </figcaption>
-          <div className="preview-content" key={`${activeStage?.id}:${section}:${section === '提示' ? selectedHint : ''}`}>
-            {section === '劇本' ? <>
-              <p>{bp.description.trim() || '填寫劇本簡介後，這裡會顯示冒險故事。'}</p>
-              <p>共 {bp.stages.length} 關 · 限時 {Math.round(bp.timeLimitSec / 60)} 分鐘</p>
-            </> : activeStage && <>
-              {(section === '關卡' || section === '抵達') && <>
-                <h3>目的地謎語</h3>
-                <p>{activeStage.routeRiddle.trim() || '尚未填寫目的地謎語'}</p>
-                <p>{arrivalInstructions[activeStage.arrivalMode]}</p>
+          <ReadingProvider preview>
+            <figcaption>
+              <span><small>玩家預覽 · {THEMES[bp.themeId].name}</small>
+                <strong><ReadingTitle>{section === '劇本' ? bp.title || '未命名劇本' : activeStage ? stageLabel(activeStage) : ''}</ReadingTitle></strong>
+              </span>
+              <ZhuyinButton compact/>
+            </figcaption>
+            <div className="preview-content" key={`${activeStage?.id}:${section}:${section === '提示' ? selectedHint : ''}`}>
+              {section === '劇本' ? <>
+                <p><Reading>{bp.description.trim() || '填寫劇本簡介後，這裡會顯示冒險故事。'}</Reading></p>
+                <p><Reading>共 {bp.stages.length} 關 · 限時 {Math.round(bp.timeLimitSec / 60)} 分鐘</Reading></p>
+              </> : activeStage && <>
+                {(section === '關卡' || section === '抵達') && <>
+                  <h3><Reading>目的地謎語</Reading></h3>
+                  <p><Reading>{activeStage.routeRiddle.trim() || '尚未填寫目的地謎語'}</Reading></p>
+                  <p><Reading>{arrivalInstructions[activeStage.arrivalMode]}</Reading></p>
+                </>}
+                {section === '提示' && (previewHint ? <p>
+                  <Reading>{previewHint.title.trim() || `提示 ${selectedHint + 1}`} · {previewHint.penaltyPoints ? `扣 ${previewHint.penaltyPoints} 分` : '免費'}</Reading>
+                  <br/><Reading>{previewHint.content}</Reading>
+                </p> : <p><Reading>本關沒有提示</Reading></p>)}
+                {section === '過關' && <><h3><Reading>挑戰成功</Reading></h3><p><Reading>{activeStage.storyFragment}</Reading></p><p><Reading>{activeStage.explanation}</Reading></p></>}
+                {['關卡', '題目', '答案', 'AI 助手'].includes(section) && <>
+                  <h3><Reading>解謎挑戰</Reading></h3>
+                  <p><Reading>{activeStage.questionContent.trim() || '尚未填寫題目'}</Reading></p>
+                  {activeStage.questionType === 'PASSWORD'
+                    ? <p><Reading>{activeStage.answerInputMode === 'BOXED' && slotInfo?.slotCount ? `輸入答案 · ${slotInfo.slotCount} 格` : '輸入答案'}</Reading></p>
+                    : activeStage.choices.map(choice => <p className="preview-option" key={choice}><Reading>{choice}</Reading></p>)}
+                </>}
               </>}
-              {section === '提示' && (previewHint ? <p>
-                {previewHint.title || `提示 ${selectedHint + 1}`} · {previewHint.penaltyPoints ? `扣 ${previewHint.penaltyPoints} 分` : '免費'}
-                <br/>{previewHint.content}
-              </p> : <p>本關沒有提示</p>)}
-              {section === '過關' && <><h3>挑戰成功</h3><p>{activeStage.storyFragment}</p><p>{activeStage.explanation}</p></>}
-              {['關卡', '題目', '答案', 'AI 助手'].includes(section) && <>
-                <h3>解謎挑戰</h3>
-                <p>{activeStage.questionContent.trim() || '尚未填寫題目'}</p>
-                {activeStage.questionType === 'PASSWORD'
-                  ? <p>{activeStage.answerInputMode === 'BOXED' && slotInfo?.slotCount ? `輸入答案 · ${slotInfo.slotCount} 格` : '輸入答案'}</p>
-                  : activeStage.choices.map(choice => <p className="preview-option" key={choice}>{choice}</p>)}
+            </div>
+            <div className="preview-reward">
+              {section === '劇本' ? <>
+                <strong><Reading>探險徽章</Reading></strong>
+                <div className="preview-badges">{bp.stages.map(stage =>
+                  <BadgeEmblem key={stage.id} badge={stage.badgeConfig} themeId={bp.themeId} size="sm" unlocked/>
+                )}</div>
+              </> : activeStage && <>
+                <BadgeEmblem badge={activeStage.badgeConfig} themeId={bp.themeId} size="lg" unlocked/>
+                <strong><Reading>{activeStage.badgeConfig.label}</Reading></strong>
+                <span><Reading>過關 {activeStage.baseScore} 分 · 首通 +{activeStage.firstBloodBonus}</Reading></span>
               </>}
-            </>}
-          </div>
-          <div className="preview-reward">
-            {section === '劇本' ? <>
-              <strong>探險徽章</strong>
-              <div className="preview-badges">{bp.stages.map(stage =>
-                <BadgeEmblem key={stage.id} badge={stage.badgeConfig} themeId={bp.themeId} size="sm" unlocked/>
-              )}</div>
-            </> : activeStage && <>
-              <BadgeEmblem badge={activeStage.badgeConfig} themeId={bp.themeId} size="lg" unlocked/>
-              <strong>{activeStage.badgeConfig.label}</strong>
-              <span>過關 {activeStage.baseScore} 分 · 首通 +{activeStage.firstBloodBonus}</span>
-            </>}
-          </div>
+            </div>
+          </ReadingProvider>
         </figure>
       </div>
     </div>

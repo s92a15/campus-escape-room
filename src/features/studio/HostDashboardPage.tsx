@@ -175,18 +175,16 @@ function Dashboard() {
 
   useLayoutEffect(() => {
     if (!openMenu) return;
-    const position = () => {
-      const { top, bottom } = openMenu.getBoundingClientRect();
-      openMenu.dataset.above = String(top > window.innerHeight - bottom);
-    };
+    const panel = openMenu.querySelector(':scope > div');
+    const reveal = () => panel?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     const closeOutside = (event: PointerEvent) => {
       if (!event.composedPath().includes(openMenu)) openMenu.open = false;
     };
-    position();
-    window.addEventListener('resize', position);
+    reveal();
+    window.addEventListener('resize', reveal);
     document.addEventListener('pointerdown', closeOutside);
     return () => {
-      window.removeEventListener('resize', position);
+      window.removeEventListener('resize', reveal);
       document.removeEventListener('pointerdown', closeOutside);
     };
   }, [openMenu]);

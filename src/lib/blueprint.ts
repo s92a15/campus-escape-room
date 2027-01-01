@@ -12,7 +12,8 @@ export function blankHint(orderIndex: number): PuzzleHint {
 
 export function blankStage(blueprint: GameBlueprint): StageBlueprint {
   return {
-    id: generateId('st'), blueprintId: blueprint.id, orderIndex: blueprint.stages.length, isFinalStage: false,
+    id: generateId('st'), blueprintId: blueprint.id, orderIndex: blueprint.stages.length,
+    isFinalStage: blueprint.stages.length === 2 && !blueprint.stages.some(stage => stage.isFinalStage),
     title: '', locationNote: '', routeRiddle: '', routeHints: [],
     badgeConfig: { label: '探索徽章', iconName: 'Star', color: THEMES[blueprint.themeId].previewPrimary },
     arrivalMode: 'QR_CODE', arrivalToken: generateArrivalToken(), arrivalCode: '', arrivalInputMode: 'BOXED',

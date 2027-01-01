@@ -27,6 +27,7 @@ try {
 
   const ready = selector => page.waitForFunction(query => Boolean(document.querySelector(query)), selector, { polling: 40 });
   const title = '音樂銀行重要長大';
+  const lobbyTitle = `${title}第十二輪音樂銀行`;
   async function checkWords(selector, expected = title) {
     const label = page.locator(selector).first();
     assert.ok((await label.textContent()).includes(expected), selector);
@@ -108,8 +109,9 @@ try {
         for (const heading of visible('.lobby h1,.map-heading h1,.stage-page h1,.stage-choice strong,.report-identity')) {
           if (heading.scrollWidth > heading.clientWidth + 1 || getComputedStyle(heading).textOverflow === 'ellipsis') failures.push('clipped player title');
         }
-        if (screen === 'lobby') {
-          const walker = document.createTreeWalker(scope.querySelector('.lobby h1'), NodeFilter.SHOW_TEXT);
+        if (screen === 'lobby' || screen === 'plain lobby') {
+          const heading = scope.querySelector('.lobby h1');
+          const walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);
           const lines = [];
           const range = document.createRange();
           while (walker.nextNode()) {
@@ -121,7 +123,11 @@ try {
             }
           }
           if (lines.some((top, index) => index % 2 && Math.abs(top - lines[index - 1]) > 1)) failures.push('lobby broke a word');
+          const round = heading.textContent.indexOf('第十二輪');
+          if (round < 0 || Math.abs(lines[round] - lines[round + 3]) > 1) failures.push('split round number');
         }
+        const ending = scope.querySelector('.report-scroll h1');
+        if (ending && parseFloat(getComputedStyle(ending).fontSize) < 24) failures.push('small result heading');
         const player = document.querySelector('.zhuyin-on .player-content');
         if (player && ['map', 'route', 'choices', 'reward', 'arrival code', 'password', 'badges'].includes(screen)) {
           if (player.scrollHeight > player.clientHeight) failures.push(`player scroll ${player.scrollHeight - player.clientHeight}px`);
@@ -198,7 +204,7 @@ try {
   }
 
   async function room(status) {
-    await page.evaluate(({ next, title }) => {
+    await page.evaluate(({ next, title, lobbyTitle }) => {
       const key = 'campus_escape_room_local_db_v1';
       const data = JSON.parse(localStorage.getItem(key));
       const current = data.rooms[0];
@@ -210,8 +216,8 @@ try {
       const stages = current.blueprintSnapshot.stages;
       if (next === 'WAITING') {
         data.progress = [];
-        current.blueprintSnapshot.title = title.repeat(2);
-        current.blueprintSnapshot.outroSuccessContent = `${title}。樂ㄩㄝˋ、行（ㄏㄤˊ）`;
+        current.blueprintSnapshot.title = lobbyTitle;
+        current.blueprintSnapshot.outroSuccessContent = `${title}。樂ㄩㄝˋ、行（ㄏㄤˊ）、音樂（ㄧㄣ ㄩㄝˋ）、銀行【ㄧㄣˊ　ㄏㄤˊ】`;
         stages[0].title = title;
         current.blueprintSnapshot.introContent = '音樂快樂、銀行行走、重要重複、長大長短。';
         stages[0].choices.push('穿過長廊，繞過大操場後到音樂教室前面集合。');
@@ -229,7 +235,7 @@ try {
       }
       localStorage.setItem(key, JSON.stringify(data));
       for (const name of Object.keys(localStorage)) if (name.startsWith('expedition:v1:')) localStorage.removeItem(name);
-    }, { next: status, title });
+    }, { next: status, title, lobbyTitle });
     await page.reload();
     await ready('.zhuyin-on .reading');
   }
@@ -303,8 +309,11 @@ try {
   const flag = page.locator('.squad-flag p:first-of-type .reading');
   assert.match(await flag.innerText(), /松果夥伴音樂銀行/);
   await checkWords('.squad-flag p:first-of-type .reading', '松果夥伴音樂銀行');
-  await checkWords('.lobby h1 .reading', title.repeat(2));
+  await checkWords('.lobby h1 .reading', lobbyTitle);
   assert.match(await flag.evaluate(name => getComputedStyle(name).fontFamily), /Campus Zhuyin/);
+  await press('.lobby .zhuyin-button');
+  await check('plain lobby', '.lobby .zhuyin-button[aria-pressed=false]', ['.lobby h1', '.lobby .zhuyin-button']);
+  await press('.lobby .zhuyin-button');
   await press('.lobby-roster summary');
   await check('roster', '.lobby-roster[open] p .reading', ['.lobby-roster summary']);
   const expected = await page.evaluate(() => {
@@ -350,6 +359,11 @@ try {
   await press('.stage-page button[aria-pressed]');
   await press('.answer-bar button');
   await check('reward', '.reward-note .reading', ['.reward-score summary', '.reward-note .font-bold']);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await press('.reward-score summary');
+  assert.equal(await page.locator('.star-pool').evaluate(pool => pool.checkVisibility()), false);
+  await press('.reward-score summary');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await press('.arrival-bar .btn-primary');
   await check('arrival code', '#arrival-code-input', ['.puzzle-note > p', '.hint-strip button', '.arrival-bar label']);
   await enter('#arrival-code-input', 'SCHOOL'.repeat(4));
@@ -383,11 +397,14 @@ try {
   await checkWords('.report-identity > .reading');
   await checkWords('.report-summary .whitespace-pre-wrap .reading');
   const handwritten = page.locator('.report-summary .whitespace-pre-wrap .reading-plain');
-  assert.deepEqual(await handwritten.allTextContents(), ['樂ㄩㄝˋ', '行（ㄏㄤˊ）']);
+  assert.deepEqual(await handwritten.allTextContents(), ['樂ㄩㄝˋ', '行（ㄏㄤˊ）', '音樂（ㄧㄣ ㄩㄝˋ）', '銀行【ㄧㄣˊ　ㄏㄤˊ】']);
   assert.ok(await handwritten.evaluateAll(nodes => nodes.every(node => !getComputedStyle(node).fontFamily.includes('Campus Zhuyin'))));
   assert.match(await page.locator('.report-identity strong').textContent(), /超級校園探險隊/);
   await room('ENDED');
   await press('.report-details summary');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  assert.equal(await page.locator('.star-pool').evaluate(pool => pool.checkVisibility()), false);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await check('report', '.report-details[open] .score-lines .reading');
   await checkWords('.report-identity > .reading');
   await checkWords('.stage-scores dt .reading');

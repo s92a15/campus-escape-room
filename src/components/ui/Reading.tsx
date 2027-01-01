@@ -1,18 +1,18 @@
 import { createContext, Fragment, memo, useContext, useEffect, useState, type ReactNode } from 'react';
 import './reading.css';
 
-const preference = 'campus-quest-zhuyin';
 type Dictionary = typeof import('../../lib/zhuyinFont');
 const ReadingContext = createContext<Dictionary | null>(null);
 const Controls = createContext<{ enabled: boolean; toggle: () => void } | null>(null);
 
-function savedPreference() {
+function savedPreference(preference: string) {
   try { return localStorage.getItem(preference) === 'on'; }
   catch { return false; }
 }
 
-export function ReadingProvider({ children }: { children: ReactNode }) {
-  const [enabled, setEnabled] = useState(savedPreference);
+export function ReadingProvider({ children, preview = false }: { children: ReactNode; preview?: boolean }) {
+  const preference = preview ? 'campus-quest-preview-zhuyin' : 'campus-quest-zhuyin';
+  const [enabled, setEnabled] = useState(() => savedPreference(preference));
   const [dictionary, setDictionary] = useState<Dictionary | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -77,16 +77,32 @@ export function Reading({ children }: { children: TextPart | TextPart[] }) {
 
 const words = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('zh-Hant', { granularity: 'word' }) : null;
 
+function titleBreaks(text: string) {
+  const breaks = new Set([0]);
+  let offset = 0;
+  const parts = text.split(/(第[零〇一二三四五六七八九十百千萬兩\d０-９]+[輪關回屆章場集])/u);
+  for (const [index, part] of parts.entries()) {
+    if (index % 2 === 1) {
+      breaks.add(offset);
+    } else if (words) {
+      for (const word of words.segment(part)) {
+        if (word.isWordLike) breaks.add(offset + word.index);
+      }
+    } else {
+      for (const character of part.matchAll(/\p{Unified_Ideograph}/gu)) breaks.add(offset + character.index);
+    }
+    offset += part.length;
+  }
+  return breaks;
+}
+
 export const ReadingTitle = memo(function ReadingTitle({ children }: { children: string }) {
   const dictionary = useContext(ReadingContext);
-  if (!words) return <Reading>{children}</Reading>;
-  const segments = Array.from(words.segment(children));
-  if (dictionary) {
-    const breaks = new Set(segments.filter(part => part.isWordLike).map(part => part.index));
-    return <AnnotatedText text={children} dictionary={dictionary} breaks={breaks}/>;
-  }
-  return <span className="reading-title">{segments.map(({ index, segment, isWordLike }) =>
-    <Fragment key={index}>{index > 0 && isWordLike && <wbr/>}{segment}</Fragment>)}</span>;
+  const breaks = titleBreaks(children);
+  if (dictionary) return <AnnotatedText text={children} dictionary={dictionary} breaks={breaks}/>;
+  const offsets = Array.from(breaks);
+  return <span className="reading-title">{offsets.map((start, index) =>
+    <Fragment key={start}>{start > 0 && <wbr/>}{children.slice(start, offsets[index + 1])}</Fragment>)}</span>;
 });
 
 const AnnotatedText = memo(function AnnotatedText({ text, dictionary, breaks }: { text: string; dictionary: Dictionary; breaks?: ReadonlySet<number> }) {

@@ -18,6 +18,10 @@ function Bars({ count }: { count: number }) {
   return Array.from({ length: count }, (_, index) => <div className="loading-bar" key={index}/>);
 }
 
+function Rows({ count, columns }: { count: number; columns: number }) {
+  return Array.from({ length: count }, (_, index) => <div className="loading-row" key={index}><Bars count={columns}/></div>);
+}
+
 function DashboardLoading() {
   const [params] = useSearchParams();
   return <>
@@ -25,7 +29,10 @@ function DashboardLoading() {
     <div className="library-main">
       <div className="auth-modes library-modes"><Bars count={2}/></div>
       <div className="flex flex-col gap-4">
-        {params.get('view') === 'rooms' ? <div className="loading-panel"><Bars count={5}/></div> : <>
+        {params.get('view') === 'rooms' ? <>
+          <div className="loading-heading loading-bar"/>
+          <div className="loading-rooms loading-table"><Rows count={5} columns={5}/></div>
+        </> : <>
           <div className="library-intro">
             <div className="loading-heading loading-bar"/>
             <div className="library-tools"><Bars count={3}/></div>
@@ -64,9 +71,19 @@ function DeskLoading() {
     </div>
     <div className="desk-workspace grid grid-cols-1">
       <div className="desk-stats grid grid-cols-4"><Bars count={4}/></div>
-      <div className="loading-panel"><Bars count={4}/></div>
-      <div className="loading-panel loading-rescue"><Bars count={3}/></div>
+      <div className="loading-progress">
+        <div className="loading-filters"><div className="loading-heading loading-bar"/><Bars count={3}/></div>
+        <div className="loading-table"><Rows count={4} columns={7}/></div>
+        <div className="loading-invite"><div className="loading-qr loading-bar"/><div><Bars count={2}/></div></div>
+      </div>
+      <div className="loading-rescue surface-panel">
+        <div className="loading-heading loading-bar"/>
+        <div className="loading-bar"/>
+        <Rows count={3} columns={3}/>
+        <div className="paired-actions"><Bars count={2}/></div>
+      </div>
     </div>
+    <div className="loading-clock paired-actions"><Bars count={2}/></div>
   </>;
 }
 

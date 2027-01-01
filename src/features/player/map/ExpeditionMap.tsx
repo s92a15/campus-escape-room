@@ -11,30 +11,31 @@ import type { IslandScene } from './scene';
 
 const symbols = { LOCKED: Lock, AVAILABLE: Flag, SOLVING: BookOpen, NAVIGATING: Navigation, CLEARED: Award };
 
-interface MapProps {
-  state: PlayerSessionState;
+interface MapProps extends Pick<PlayerSessionState, 'room' | 'stages'> {
   teamBusy: boolean;
   pending: boolean;
   unlocked: string[];
   onSelect: (stage: PlayerSafeStageView, transition: Promise<void>) => void;
 }
 
-export function ExpeditionMap({ state, pending, teamBusy, unlocked, onSelect }: MapProps) {
+export function ExpeditionMap({ room, stages, pending, teamBusy, unlocked, onSelect }: MapProps) {
   const pageSize = useReading() ? 3 : perIsland;
-  const all = markers(state.stages, teamBusy, pageSize);
+  const all = markers(stages, teamBusy, pageSize);
   const [first, setFirst] = useState(0);
   const pages = Math.ceil(all.length / pageSize);
   const page = Math.floor(first / pageSize);
   const nodes = all.slice(page * pageSize, (page + 1) * pageSize);
   const scene = useRef<IslandScene | null>(null);
   const select = ({ stage, status }: Marker) => {
-    if (pending || status === 'LOCKED' || state.room.status === 'PAUSED') return;
+    if (pending || status === 'LOCKED' || room.status === 'PAUSED') return;
     onSelect(stage, scene.current?.approach(stage.id) ?? Promise.resolve());
   };
-  if (!all.length) return <p className="empty-note"><Reading>地圖上還沒有關卡，請洽主持人。</Reading></p>;
+  if (!all.length) return <p className="empty-note"><Reading>目前沒有可挑戰的關卡，請洽主持人。</Reading></p>;
   return <>
     <div className="map-frame">
-      <MapViewport key={JSON.stringify(nodes.map(node => [node.stage.id, node.status]))} theme={state.room.themeId} nodes={nodes} scene={scene} pending={pending} paused={state.room.status === 'PAUSED'} unlocked={unlocked} select={select}/>
+      <MapViewport key={JSON.stringify(nodes.map(node => [node.stage.id, node.status]))} theme={room.themeId}
+        name={room.orderMode === 'FREE' ? '探險選關地圖' : '目前關卡地圖'} nodes={nodes} scene={scene}
+        pending={pending} paused={room.status === 'PAUSED'} unlocked={unlocked} select={select}/>
     </div>
     {pages > 1 && <div className="map-pages flex justify-center items-center gap-3">
       <button type="button" className="btn-outline" disabled={!page} onClick={() => setFirst((page - 1) * pageSize)}><ChevronLeft size={16}/><Reading>上一區</Reading></button>
@@ -47,7 +48,7 @@ export function ExpeditionMap({ state, pending, teamBusy, unlocked, onSelect }: 
         const Icon = symbols[status];
         return <button type="button" className="surface-panel stage-choice" key={stage.id} data-stage={status}
           disabled={pending || status === 'LOCKED'} onClick={() => select(node)}>
-          {status === 'CLEARED' ? <BadgeEmblem badge={stage.badgeConfig} themeId={state.room.themeId} unlocked size="sm"/> :
+          {status === 'CLEARED' ? <BadgeEmblem badge={stage.badgeConfig} themeId={room.themeId} unlocked size="sm"/> :
             <span className="route-sign"><Icon size={22}/></span>}
           <span className="stage-description">
             <strong><ReadingTitle>{`${stage.isFinalStage ? '最終壓軸關' : `第 ${stage.orderIndex + 1} 關`} · ${stage.title}`}</ReadingTitle></strong>
@@ -55,7 +56,7 @@ export function ExpeditionMap({ state, pending, teamBusy, unlocked, onSelect }: 
             <span><b><Reading>{label}</Reading></b><span><Reading>基礎 {stage.baseScore} 分</Reading></span>
               {stage.firstBloodBonus > 0 && status !== 'CLEARED' && <span><Reading>{stage.firstClearAvailable === false ? '首通已結算' : `首通 +${stage.firstBloodBonus} 分`}</Reading></span>}
               {status === 'CLEARED' && <b><Reading>得分 {stage.earnedScore} 分</Reading></b>}
-              {stage.isRecommendedStart && status !== 'LOCKED' && <b className="text-[var(--primary)]"><Reading>推薦起點</Reading></b>}
+              {room.orderMode === 'FREE' && stage.isRecommendedStart && status === 'AVAILABLE' && <b className="text-[var(--primary)]"><Reading>推薦起點</Reading></b>}
             </span>
           </span>
           {status !== 'LOCKED' && <ChevronRight size={19}/>}
@@ -65,7 +66,8 @@ export function ExpeditionMap({ state, pending, teamBusy, unlocked, onSelect }: 
   </>;
 }
 
-function MapViewport({ nodes, scene, select, pending, paused, unlocked, theme }: {
+function MapViewport({ name, nodes, scene, select, pending, paused, unlocked, theme }: {
+  name: string;
   theme: ThemeId;
   nodes: Marker[]; scene: React.RefObject<IslandScene | null>; select: (node: Marker) => void;
   pending: boolean; paused: boolean; unlocked: string[];
@@ -117,7 +119,7 @@ function MapViewport({ nodes, scene, select, pending, paused, unlocked, theme }:
     return () => { stop(); setReady(false); };
   }, [scene, paused, reduced, theme]);
 
-  return <div className="island" data-ready={ready} ref={viewport} role="group" aria-label="探險選關地圖">
+  return <div className="island" data-ready={ready} ref={viewport} role="group" aria-label={name}>
     <Island nodes={nodes} theme={theme}/>
     {!paused && !reduced && <canvas key={theme} aria-hidden="true"/>}
     <WindRose/>
@@ -137,7 +139,7 @@ function MapViewport({ nodes, scene, select, pending, paused, unlocked, theme }:
         aria-label={`${stage.title}${stage.title.includes(place) ? '' : ` · ${place}`} · ${label}`}>
         <span>
           <Landmark className="flat-landmark" size={stage.isFinalStage ? 43 : 34}/>
-          <Icon size={15}/><Reading>{stage.isFinalStage ? '終' : stage.orderIndex + 1}</Reading>
+          <Icon size={15}/><Reading>{status === 'CLEARED' ? '回顧' : stage.isFinalStage ? '終' : stage.orderIndex + 1}</Reading>
         </span>
         <small><Reading>{caption}</Reading></small>
       </button>;
