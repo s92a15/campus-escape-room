@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "bench:player": "vite-node scripts/bench-player-state.mjs",
     "test:zhuyin": "node scripts/check-zhuyin.mjs",
     "test:layout": "node scripts/check-layout.mjs",
     "test:worlds": "node scripts/check-worlds.mjs",

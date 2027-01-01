@@ -1866,6 +1866,23 @@ it('shows a stuck alert at the deadline even when there are no room events', asy
   expect(read).toHaveBeenCalledOnce();
 });
 
+it('does not stack projector requests behind a slow response', async () => {
+  const state = await backend.getHostConsoleState(SEED_ROOM_ID);
+  let finish!: () => void;
+  const read = vi.spyOn(backend, 'getProjectorState').mockResolvedValue(state)
+    .mockReturnValueOnce(new Promise(resolve => { finish = () => resolve(state); }));
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_CODE}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomCode', element: createElement(ProjectorPage) })))));
+  await advance(12000);
+  expect(read).toHaveBeenCalledOnce();
+  await act(async () => finish());
+  await advance(3000);
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => root.render(null));
+  await advance(6000);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
 it('reports joined players, including idle players but excluding kicked players, on the projector', async () => {
   const state = await backend.getHostConsoleState(SEED_ROOM_ID);
   state.players[0].isKicked = true;

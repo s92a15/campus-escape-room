@@ -1,7 +1,7 @@
 import type { BackendAdapter, PlayerSessionState } from '../types/domain';
 
 interface PlayerSyncOptions {
-  backend: Pick<BackendAdapter, 'getPlayerState' | 'subscribeRoom'>;
+  backend: Pick<BackendAdapter, 'mode' | 'getPlayerState' | 'subscribeRoom'>;
   session: { roomId: string; sessionToken: string };
   onState: (state: PlayerSessionState) => void;
   onInvalid: () => void;
@@ -19,10 +19,15 @@ export function startPlayerSync({ backend, session, onState, onInvalid, onError 
   let queued: ReturnType<typeof queuedRefresh> | undefined;
   let request: AbortController | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let notification: ReturnType<typeof setTimeout> | undefined;
+  let poll: ReturnType<typeof setTimeout> | undefined;
   let retryMs = 1000;
 
   function refresh(): Promise<void> | undefined {
     if (stopped) return;
+    clearTimeout(notification);
+    notification = undefined;
+    clearTimeout(poll);
     if (request) {
       queued ??= queuedRefresh();
       return queued.promise;
@@ -34,6 +39,8 @@ export function startPlayerSync({ backend, session, onState, onInvalid, onError 
     const failed = () => {
       if (stopped || request !== controller) return;
       request = undefined;
+      clearTimeout(notification);
+      notification = undefined;
       queued?.finish();
       queued = undefined;
       retry = setTimeout(refresh, retryMs);
@@ -58,6 +65,8 @@ export function startPlayerSync({ backend, session, onState, onInvalid, onError 
           onInvalid();
         } else {
           retryMs = 1000;
+          const jitter = backend.mode === 'supabase' ? Math.random() * 10000 : 0;
+          poll = setTimeout(refreshIfVisible, 30000 + jitter);
           onState(next);
         }
       } catch {
@@ -83,8 +92,17 @@ export function startPlayerSync({ backend, session, onState, onInvalid, onError 
     request?.abort();
   }
 
-  const unsubscribe = backend.subscribeRoom(session.roomId, () => { if (!retry) void refresh(); }, 'player', onError);
-  const poll = setInterval(() => { if (!retry) refreshIfVisible(); }, 30000);
+  function changed() {
+    if (stopped || retry || queued || notification) return;
+    if (backend.mode === 'local') return void refresh();
+    if (document.visibilityState !== 'visible') return;
+    notification = setTimeout(() => {
+      notification = undefined;
+      refreshIfVisible();
+    }, 150 + Math.random() * 250);
+  }
+
+  const unsubscribe = backend.subscribeRoom(session.roomId, changed, 'player', onError);
   window.addEventListener('focus', refresh);
   window.addEventListener('online', refresh);
   window.addEventListener('offline', cancelOfflineRead);
@@ -98,7 +116,8 @@ export function startPlayerSync({ backend, session, onState, onInvalid, onError 
     queued = undefined;
     request?.abort();
     clearTimeout(retry);
-    clearInterval(poll);
+    clearTimeout(notification);
+    clearTimeout(poll);
     window.removeEventListener('focus', refresh);
     window.removeEventListener('online', refresh);
     window.removeEventListener('offline', cancelOfflineRead);

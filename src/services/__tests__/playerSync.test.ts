@@ -54,18 +54,49 @@ async function setup() {
   const onError = vi.fn();
   const onInvalid = vi.fn();
   const sync = startPlayerSync({
-    backend: { getPlayerState: read, subscribeRoom: remote.subscribeRoom }, session, onState, onError, onInvalid,
+    backend: { mode: remote.mode, getPlayerState: read, subscribeRoom: remote.subscribeRoom }, session, onState, onError, onInvalid,
   });
   await vi.advanceTimersByTimeAsync(0);
   return { ...sync, room, teammate, channel, read, onState, onError, onInvalid };
 }
 
 describe('player room sync', () => {
+  it('merges 50 notifications, resets idle polling, and gives a manual refresh priority', async () => {
+    const { channel, read, refresh, stop } = await setup();
+    await vi.advanceTimersByTimeAsync(29000);
+    for (let index = 0; index < 50; index++) channel.emit();
+    await vi.advanceTimersByTimeAsync(149);
+    expect(read).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(251);
+    expect(read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(read).toHaveBeenCalledTimes(2);
+    channel.emit();
+    await refresh();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(read).toHaveBeenCalledTimes(3);
+    stop();
+  });
+
+  it('skips background notifications and polling until the tab becomes visible', async () => {
+    const { channel, read, stop } = await setup();
+    Object.assign(document, { visibilityState: 'hidden' });
+    channel.emit();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(read).toHaveBeenCalledOnce();
+    Object.assign(document, { visibilityState: 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
   it('does not treat a late null response from a timed-out request as invalidation', async () => {
     const { channel, read, onState, onInvalid, onError, stop } = await setup();
     let late!: () => void;
     read.mockReturnValueOnce(new Promise(resolve => { late = () => resolve(null); }));
     channel.emit();
+    await vi.advanceTimersToNextTimerAsync();
     await vi.advanceTimersByTimeAsync(16000);
     late();
     await vi.advanceTimersByTimeAsync(0);
@@ -79,6 +110,7 @@ describe('player room sync', () => {
     const { channel, read, onState, onInvalid, onError, stop } = await setup();
     read.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('503'));
     channel.emit();
+    await vi.advanceTimersToNextTimerAsync();
     await vi.advanceTimersByTimeAsync(999);
     expect(read).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(2000);
@@ -90,7 +122,7 @@ describe('player room sync', () => {
     expect(onState).toHaveBeenCalledTimes(2);
     read.mockRejectedValueOnce(new Error('offline'));
     channel.emit();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersToNextTimerAsync();
     stop();
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -104,16 +136,16 @@ describe('player room sync', () => {
     for (const status of ['PLAYING', 'PAUSED', 'PLAYING'] as const) {
       await localAdapter.updateRoomStatus(room.id, status);
       channel.emit();
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(400);
       expect(onState).toHaveBeenLastCalledWith(expect.objectContaining({ room: expect.objectContaining({ status }) }));
     }
     await localAdapter.sendBroadcast(room.id, '集合');
     channel.emit();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(400);
     expect(onState.mock.lastCall?.[0].broadcasts[0].content).toBe('集合');
     await localAdapter.selectStage(room.id, teammate.sessionToken, room.blueprintSnapshot.stages[0].id);
     channel.emit();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(400);
     expect(onState.mock.lastCall?.[0].stages[0].status).toBe('NAVIGATING');
     stop();
     expect(client.removeChannel).toHaveBeenCalledWith(channel);
@@ -123,7 +155,7 @@ describe('player room sync', () => {
     const { channel, read, onState, onInvalid, onError, stop } = await setup();
     read.mockRejectedValueOnce(new Error('offline'));
     channel.emit();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(400);
     expect(onError).toHaveBeenCalledOnce();
     expect(onInvalid).not.toHaveBeenCalled();
     const next = fakeChannel();
@@ -134,7 +166,7 @@ describe('player room sync', () => {
     expect(client.channel).toHaveBeenCalledTimes(2);
     const beforeReconnect = onState.mock.calls.length;
     next.changeStatus('SUBSCRIBED');
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(400);
     expect(onState).toHaveBeenCalledTimes(beforeReconnect + 1);
     for (const event of ['focus', 'online', 'visibilitychange']) {
       read.mockClear();
@@ -143,7 +175,7 @@ describe('player room sync', () => {
       expect(read).toHaveBeenCalledOnce();
     }
     read.mockClear();
-    await vi.advanceTimersByTimeAsync(30000);
+    await vi.advanceTimersByTimeAsync(40000);
     expect(read).toHaveBeenCalledOnce();
     next.changeStatus('CHANNEL_ERROR');
     stop();
@@ -165,6 +197,7 @@ describe('player room sync', () => {
     read.mockReturnValueOnce(new Promise(resolve => { finishOld = () => resolve(previous); }))
       .mockReturnValueOnce(new Promise(resolve => { finishNew = () => resolve({ ...previous, totalScore: 120 }); }));
     channel.emit();
+    await vi.advanceTimersByTimeAsync(400);
     const enableSubmit = vi.fn();
     const action = Promise.resolve(refresh()).then(enableSubmit);
     finishOld();
@@ -183,9 +216,11 @@ describe('player room sync', () => {
     let complete!: () => void;
     read.mockReturnValueOnce(new Promise(resolve => { complete = () => resolve(previous); }));
     channel.emit();
+    await vi.advanceTimersByTimeAsync(400);
     await localAdapter.updateRoomStatus(room.id, 'PLAYING');
     channel.emit();
     channel.emit();
+    await vi.advanceTimersByTimeAsync(400);
     expect(read).toHaveBeenCalledTimes(2);
     complete();
     await vi.advanceTimersByTimeAsync(0);
@@ -199,6 +234,7 @@ describe('player room sync', () => {
     let resolveRead!: (value: null) => void;
     read.mockReturnValueOnce(new Promise(resolve => { resolveRead = resolve; }));
     channel.emit();
+    await vi.advanceTimersByTimeAsync(400);
     channel.emit();
     channel.emit();
     const pending = refresh();

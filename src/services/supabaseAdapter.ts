@@ -36,6 +36,8 @@ const resumeResult = z.union([
   z.object({ status: z.literal(['pending', 'expired', 'denied']) }),
   z.object({ status: z.literal('approved'), session: playerSession }),
 ]);
+const stateMetadata = z.object({ revision: z.optional(z.string().check(z.minLength(1))), unchanged: z.optional(z.literal(true)) });
+const stateClock = z.object({ serverNowMs: z.number(), effectiveElapsedMs: z.number() });
 
 function checkError({ error }: { error: unknown }) {
   if (error) throw error;
@@ -45,6 +47,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
   const supabase: SupabaseClient = createClient(url, anonKey);
   const emailReturnUrl = () => window.location.origin + window.location.pathname;
   let recoveryUserId: string | undefined;
+  let snapshot: { roomId: string; sessionToken: string; revision: string; payload: unknown } | undefined;
 
   async function rescue(roomId: string, participantId: string, stageId: string, action: 'arrive' | 'clear') {
     const { data, error } = await supabase.rpc('rpc_host_rescue', {
@@ -419,15 +422,40 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
     },
 
     async getPlayerState(roomId: string, sessionToken: string, signal?: AbortSignal): Promise<PlayerSessionState | null> {
+      const cached = snapshot?.roomId === roomId && snapshot.sessionToken === sessionToken ? snapshot : undefined;
       const request = supabase.rpc('rpc_get_player_state', {
         p_room_id: roomId,
         p_session_token: sessionToken,
+        ...(cached && { p_known_revision: cached.revision }),
       });
       if (signal) request.abortSignal(signal);
       const { data, error, status } = await request;
+      signal?.throwIfAborted();
+      if (error?.code === 'PGRST202' && cached && snapshot === cached) {
+        snapshot = undefined;
+        return this.getPlayerState(roomId, sessionToken, signal);
+      }
       if (error) throw error;
       if (status !== undefined && status !== 200) throw new Error('未收到玩家狀態，請稍後重試。');
-      return data === null ? null : parsePlayerState(data);
+      if (data === null) {
+        if (snapshot === cached) snapshot = undefined;
+        return null;
+      }
+      const { revision, unchanged } = stateMetadata.parse(data);
+      if (unchanged) {
+        if (!cached || cached.revision !== revision) throw new Error('玩家狀態版本不符，請重新同步。');
+        const clock = stateClock.parse(data);
+        const state = parsePlayerState(cached.payload);
+        state.serverNowMs = clock.serverNowMs;
+        for (const entry of state.leaderboard) {
+          if (!entry.isCompleted) entry.effectiveElapsedMs = clock.effectiveElapsedMs;
+        }
+        return state;
+      }
+      const state = parsePlayerState(data);
+      if (state.room.id !== roomId) throw new Error('玩家狀態與房間不符。');
+      snapshot = revision ? { roomId, sessionToken, revision, payload: data } : undefined;
+      return state;
     },
 
     async getOfflineKit(session, signal) {

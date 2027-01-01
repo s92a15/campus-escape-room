@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import { HostLoading } from '../../components/ui/HostLoading';
 import { GameBackdrop } from '../player/GameBackdrop';
@@ -19,23 +19,28 @@ export function ProjectorPage() {
   const [state, setState] = useState<HostConsoleState | null>();
   const [error, setError] = useState('');
 
-  const refresh = useCallback(async () => {
-    if (!roomCode) return;
-    try {
-      const next = await backend.getProjectorState(roomCode);
-      setError('');
-      setState(next);
-      if (next) applyTheme(next.room.blueprintSnapshot.themeId);
-    } catch (failure) {
-      setError(errorMessage(failure));
-    }
-  }, [roomCode]);
-
   useEffect(() => {
-    refresh();
-    const poll = setInterval(refresh, 3000);
-    return () => clearInterval(poll);
-  }, [refresh]);
+    if (!roomCode) return;
+    let stopped = false;
+    let poll: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async () => {
+      try {
+        const next = await backend.getProjectorState(roomCode);
+        if (stopped) return;
+        setError('');
+        setState(next);
+        if (next) applyTheme(next.room.blueprintSnapshot.themeId);
+      } catch (failure) {
+        if (!stopped) setError(errorMessage(failure));
+      }
+      if (!stopped) poll = setTimeout(refresh, 3000);
+    };
+    void refresh();
+    return () => {
+      stopped = true;
+      clearTimeout(poll);
+    };
+  }, [roomCode]);
 
   if (state === undefined && !error) return <HostLoading page="projector"/>;
   if (!state) {

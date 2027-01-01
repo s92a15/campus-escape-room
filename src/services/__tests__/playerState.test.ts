@@ -44,6 +44,59 @@ async function startGame() {
 }
 
 describe('player state RPC contract', () => {
+  it('reuses only a server-confirmed snapshot, preserving finished times and isolating offline edits', async () => {
+    const { room, session, readLocal, readRemote } = await startGame();
+    const state = await readLocal();
+    if (!state) throw new Error('Missing fixture');
+    const finished = { ...state.leaderboard[0], participantId: 'done', isCompleted: true, effectiveElapsedMs: 321 };
+    rpc.mockResolvedValueOnce({ data: { ...state, leaderboard: [finished, ...state.leaderboard], revision: 'first' } });
+    const initial = await readRemote();
+    if (!initial) throw new Error('Missing snapshot');
+    initial.stages[0].status = 'CLEARED';
+    rpc.mockResolvedValueOnce({ data: { unchanged: true, revision: 'first', serverNowMs: 9000, effectiveElapsedMs: 8000 } });
+    const next = await readRemote();
+    expect(rpc).toHaveBeenLastCalledWith('rpc_get_player_state', {
+      p_room_id: room.id, p_session_token: session.sessionToken, p_known_revision: 'first',
+    });
+    expect(next?.stages).toEqual(state.stages);
+    expect(next?.serverNowMs).toBe(9000);
+    expect(next?.leaderboard.map(entry => entry.effectiveElapsedMs)).toEqual([321, 8000]);
+    rpc.mockResolvedValueOnce({ data: { ...state, revision: 'second', totalScore: 150 } });
+    expect((await readRemote())?.totalScore).toBe(150);
+    rpc.mockResolvedValueOnce({ data: null });
+    expect(await readRemote()).toBeNull();
+    expect(rpc.mock.lastCall?.[1].p_known_revision).toBe('second');
+    rpc.mockResolvedValueOnce({ data: state });
+    await readRemote();
+    expect(rpc.mock.lastCall?.[1]).not.toHaveProperty('p_known_revision');
+  });
+
+  it('rejects unmatched clocks and never sends another session’s revision', async () => {
+    const { room, readLocal, readRemote } = await startGame();
+    rpc.mockResolvedValueOnce({ data: { ...await readLocal(), revision: 'one' } });
+    await readRemote();
+    const unchanged = { unchanged: true, revision: 'one', serverNowMs: 1, effectiveElapsedMs: 0 };
+    rpc.mockResolvedValueOnce({ data: unchanged });
+    await expect(remote.getPlayerState(room.id, 'other')).rejects.toThrow(/版本/);
+    expect(rpc.mock.lastCall?.[1]).not.toHaveProperty('p_known_revision');
+    rpc.mockResolvedValueOnce({ data: { ...unchanged, revision: 'other' } });
+    await expect(readRemote()).rejects.toThrow(/版本/);
+    rpc.mockResolvedValueOnce({ data: { ...unchanged, serverNowMs: undefined } });
+    await expect(readRemote()).rejects.toThrow();
+  });
+
+  it('falls back once to the full RPC if the conditional overload is removed', async () => {
+    const { readLocal, readRemote } = await startGame();
+    const state = await readLocal();
+    rpc.mockResolvedValueOnce({ data: { ...state, revision: 'old' } })
+      .mockResolvedValueOnce({ error: { code: 'PGRST202' } })
+      .mockResolvedValueOnce({ data: state });
+    await readRemote();
+    expect(await readRemote()).toEqual(state);
+    expect(rpc).toHaveBeenCalledTimes(3);
+    expect(rpc.mock.lastCall?.[1]).not.toHaveProperty('p_known_revision');
+  });
+
   it('keeps the map, navigation, puzzle, badges and completion data through the adapter', async () => {
     const { room, session, stage, readBoth } = await startGame();
     const map = await readBoth();

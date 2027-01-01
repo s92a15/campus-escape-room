@@ -105,6 +105,7 @@ export function startOfflineGame(backend: BackendAdapter, session: PlayerSession
   publish(navigator.onLine === false ? 'offline' : 'sending');
   const sync = startPlayerSync({
     backend: {
+      mode: backend.mode,
       subscribeRoom: backend.subscribeRoom,
       async getPlayerState(roomId, token, signal) {
         clearTimeout(retry);
