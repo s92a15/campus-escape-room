@@ -167,13 +167,13 @@ const press = (text: string) => fire('click', element => element.tagName === 'BU
 const submit = () => fire('submit', element => element.tagName === 'FORM');
 const disclosure = (title: string) => container.find(element => element.tagName === 'DETAILS' && element.text.includes(title));
 
-async function renderAnswerSlots() {
+async function renderAnswerSlots(mode: 'BOXED' | 'TEXT' = 'BOXED') {
   const changes: string[] = [];
   const onEnter = vi.fn();
   function Answer() {
     const [value, setValue] = useState('');
     return createElement(CharacterSlotInput, {
-      compact: true, slotCount: 2, value, onEnter,
+      compact: true, slotCount: 2, value, onEnter, mode,
       onChange: next => { changes.push(next); setValue(next); },
     });
   }
@@ -240,6 +240,62 @@ it('preserves the prefix for a candidate-only commit but honors an explicit repl
   await send('compositionstart');
   await send('compositionend', '重', { data: '重' });
   expect(slots()).toEqual(['重', '']);
+});
+
+it.each([['BOXED', 'insertFromComposition'], ['TEXT', 'insertText'], ['BOXED', '']] as const)('keeps the previous %s answer when a keyboard omits compositionstart and echoes only the candidate (%s)', async (mode, inputType) => {
+  const { input, send, changes, onEnter } = await renderAnswerSlots(mode);
+  await send('input', '重');
+  input.setSelectionRange(1, 1);
+  await send('input', 'ㄈㄨˋ', { inputType: 'insertCompositionText', isComposing: true });
+  await send('keydown', undefined, { key: 'Enter' });
+  expect(onEnter).not.toHaveBeenCalled();
+  expect(changes).toEqual(['重']);
+  await send('compositionend', '複', { data: '複' });
+  expect(input.value).toBe('重複');
+  await send('input', '複', { inputType, data: '複', isComposing: false });
+  expect(input.value).toBe('重複');
+  expect(changes).toEqual(['重', '重複']);
+  await send('input', '重', { inputType: 'deleteContentBackward' });
+  expect(input.value).toBe('重');
+});
+
+it('accepts a candidate-only final input before compositionend without duplicating a repeated character', async () => {
+  const { input, send, slots, changes } = await renderAnswerSlots();
+  await send('input', '好');
+  input.setSelectionRange(1, 1);
+  await send('compositionstart');
+  await send('input', 'ㄏㄠˇ', { isComposing: true });
+  await send('input', '好', { inputType: 'insertFromComposition', data: '好', isComposing: false });
+  await send('compositionend', '好', { data: '好' });
+  expect(slots()).toEqual(['好', '好']);
+  expect(changes).toEqual(['好', '好好']);
+});
+
+it('accepts an entire phrase as the candidate and preserves a cancelled prefix', async () => {
+  const { input, send, changes } = await renderAnswerSlots('TEXT');
+  await send('input', '校');
+  input.setSelectionRange(1, 1);
+  await send('compositionstart');
+  await send('input', '校ㄩㄢˊ', { isComposing: true });
+  await send('compositionend', '校園', { data: '校園' });
+  expect(input.value).toBe('校園');
+  input.setSelectionRange(2, 2);
+  await send('compositionstart');
+  await send('input', 'ㄇㄣˊ', { isComposing: true });
+  await send('compositionend', '', { data: '' });
+  expect(input.value).toBe('校園');
+  expect(changes).toEqual(['校', '校園']);
+});
+
+it('keeps both sides of a marked range and handles a final input with no candidate data', async () => {
+  const { input, send, changes } = await renderAnswerSlots('TEXT');
+  await send('input', '校門口');
+  input.setSelectionRange(1, 2);
+  await send('compositionstart');
+  await send('input', 'ㄩㄢˊ', { isComposing: true });
+  await send('input', '園', { inputType: 'insertFromComposition', data: null });
+  expect(input.value).toBe('校園口');
+  expect(changes).toEqual(['校門口', '校園口']);
 });
 
 it('accepts a whole phrase on a final native input and resumes ordinary editing', async () => {
@@ -642,12 +698,18 @@ it('includes first clear and hint deductions before and after reconnecting witho
   localStorage.setItem(`expedition:view:${room.id}:${session.playerId}`, 'stage');
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayPage))));
   expect(container.text).toMatch(/首通獎勵\+20.*本關暫計115 分.*連線後確認/s);
+  expect(container.text).toContain('離線 · 已存本機');
   network.onLine = true;
   await act(async () => { window.dispatchEvent(new Event('online')); });
   expect(container.text).toMatch(/第 1 關.*基礎分100.*提示扣分−5.*首通獎勵\+20.*本關總分115 分.*已獲得「/s);
   expect(container.text).not.toContain('校正');
   expect(container.text).not.toContain('本關暫計');
-  await press('前往下一關');
+  expect(container.find(element => element.attributes.get('class') === 'sync-chip')).toBeUndefined();
+  expect(container.find(element => element.attributes.get('title') === '已同步')?.text).toBe('已同步');
+  await press('繼續冒險');
+  expect(container.find(labelled('探險選關地圖'))).toBeDefined();
+  expect(container.text).not.toContain(blueprint.stages[1].routeRiddle);
+  await press(blueprint.stages[1].title);
   expect(container.text).toContain(blueprint.stages[1].routeRiddle);
 });
 
@@ -758,8 +820,10 @@ it.each(['SEQUENTIAL', 'FREE'] as const)('shows the correct map and keeps cleare
   sync.stop();
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayPage))));
   expect(container.text).toContain(orderMode === 'SEQUENTIAL' ? '依序闖關' : '自由選關');
-  const choice = (title: string) => container.find(element => element.tagName === 'BUTTON' && element.text.includes(title) && element.text.includes('基礎'));
+  const choice = (title: string) => container.find(element => element.tagName === 'BUTTON' && Boolean(element.attributes.get('aria-label')?.includes(title)));
   expect(choice(current.title)).toBeDefined();
+  expect(choice(current.title)?.attributes.get('aria-label')).toContain(`基礎 ${current.baseScore} 分`);
+  expect(container.find(element => element.attributes.get('class') === 'stage-choices')).toBeUndefined();
   if (orderMode === 'SEQUENTIAL') {
     expect(container.text).not.toContain(cleared.title);
     expect(container.text).not.toContain(later.title);
@@ -769,7 +833,7 @@ it.each(['SEQUENTIAL', 'FREE'] as const)('shows the correct map and keeps cleare
   } else {
     expect(choice(later.title)?.attributes.has('disabled')).toBe(false);
     expect(choice(cleared.title)?.text).toContain('回顧');
-    expect(choice(cleared.title)?.text).not.toContain('推薦起點');
+    expect(choice(cleared.title)?.attributes.get('aria-label')).not.toContain('推薦起點');
     expect(container.find(labelled('探險選關地圖'))?.text).toContain('回顧');
     await press(cleared.title);
   }
@@ -777,6 +841,8 @@ it.each(['SEQUENTIAL', 'FREE'] as const)('shows the correct map and keeps cleare
   expect(container.text).toContain(cleared.questionContent);
   expect(container.text).not.toContain('提交答案');
   await press('目前關卡');
+  expect(choice(current.title)).toBeDefined();
+  await press(current.title);
   expect(container.text).toContain(current.routeRiddle);
 });
 
@@ -799,8 +865,8 @@ it('shows custom hint titles before unlocking without exposing the clue, and omi
   stage.puzzleHints[0].imageUrl = 'clue.png';
   stage.puzzleHints[1].title = '  ';
   await view();
-  expect(container.text).toContain(blueprint.stages[0].locationNote);
   const map = container.find(labelled('探險選關地圖'));
+  expect(map?.find(element => element.tagName === 'BUTTON')?.attributes.get('aria-label')).toContain(blueprint.stages[0].locationNote);
   expect(map?.text).toContain('校門石碑');
   expect(map?.text).toContain('禮堂鐘樓');
   expect(container.text).toContain('自由選關');

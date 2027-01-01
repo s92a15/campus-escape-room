@@ -1,5 +1,5 @@
 import { Reading, useReading } from './Reading';
-import { useRef, useState } from 'react';
+import { useRef, useState, type InputHTMLAttributes } from 'react';
 import type { AnswerInputMode } from '../../types/domain';
 
 interface CharacterSlotInputProps {
@@ -47,46 +47,20 @@ export function CharacterSlotInput({
   const inputRef = useRef<HTMLInputElement>(null);
   const reading = useReading();
   const [focused, setFocused] = useState(false);
-  const compositionStart = useRef<number | null>(null);
+  const composition = useRef<{ prefix: string; suffix: string; explicit: boolean } | null>(null);
+  const lastCommit = useRef<{ candidate: string; answer: string } | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
-
-  if (mode === 'TEXT') {
-    return (
-      <div className="flex flex-col gap-1.5">
-        {label && (
-          <label htmlFor={id} className="text-sm font-medium text-[var(--ink-muted)]">
-            <Reading>{label}</Reading>
-          </label>
-        )}
-        <input
-          ref={inputRef}
-          id={id}
-          type="text"
-          className="field-input"
-          value={value}
-          placeholder={reading ? undefined : placeholder}
-          disabled={disabled}
-          onChange={(e) => onChange(uppercase ? e.target.value.toUpperCase() : e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing && onEnter) {
-              e.preventDefault();
-              onEnter();
-            }
-          }}
-        />
-      </div>
-    );
-  }
-
   const chars = Array.from(value);
-  const continuous = compact && (slotCount > 6 || allowOverflow);
+  const continuous = mode === 'TEXT' || (compact && (slotCount > 6 || allowOverflow));
   const visibleSlots = Math.max(slotCount, allowOverflow ? chars.length : slotCount);
   const activeIndex = Math.min(chars.length, Math.max(0, visibleSlots - 1));
 
   const commit = (raw: string) => {
     setDraft(null);
     let next: string;
-    if (filterInput) {
+    if (mode === 'TEXT') {
+      next = uppercase ? raw.toUpperCase() : raw;
+    } else if (filterInput) {
       next = filterInput(raw);
     } else {
       const clean = (uppercase ? raw.toUpperCase() : raw).replace(/\s+/g, '');
@@ -97,15 +71,80 @@ export function CharacterSlotInput({
   };
 
   const finishComposition = (input: HTMLInputElement, candidate = '') => {
-    const appending = compositionStart.current === value.length;
-    compositionStart.current = null;
+    const range = composition.current;
+    composition.current = null;
     const raw = input.value;
-    const hasFullAnswer = raw.startsWith(value) && raw.endsWith(candidate);
-    const answer = commit(appending && candidate && !hasFullAnswer ? value + candidate : raw);
+    const previous = lastCommit.current;
+    const echo = !range && previous?.answer === value && raw === previous.candidate;
+    let text = raw;
+    if (echo) text = value;
+    else if (range) {
+      const { prefix, suffix } = range;
+      const hasContext = raw.startsWith(prefix) && raw.endsWith(suffix);
+      const hasCandidate = raw === candidate || raw.endsWith(candidate + suffix);
+      if (!candidate && !raw) text = value;
+      else if (!hasContext || (candidate && (!hasCandidate || raw === prefix + suffix))) {
+        text = prefix + (candidate || raw) + suffix;
+      }
+    }
+    const answer = commit(text);
+    lastCommit.current = !echo && candidate ? { candidate, answer } : null;
+    if (input.value !== answer) input.value = answer;
     if (!continuous && input.selectionStart !== answer.length) {
       input.setSelectionRange(answer.length, answer.length);
     }
   };
+
+  const editing = {
+    value: draft ?? value,
+    onCompositionStart({ currentTarget }) {
+      lastCommit.current = null;
+      composition.current = {
+        prefix: value.slice(0, currentTarget.selectionStart ?? value.length),
+        suffix: value.slice(currentTarget.selectionEnd ?? value.length),
+        explicit: true,
+      };
+      setDraft(currentTarget.value);
+    },
+    onCompositionEnd: ({ currentTarget, data }) => finishComposition(currentTarget, data),
+    onChange({ currentTarget, nativeEvent }) {
+      const inputType = 'inputType' in nativeEvent ? nativeEvent.inputType : undefined;
+      const composing = 'isComposing' in nativeEvent && nativeEvent.isComposing;
+      const candidate = 'data' in nativeEvent && typeof nativeEvent.data === 'string' ? nativeEvent.data : '';
+      const echo = lastCommit.current?.answer === value && lastCommit.current.candidate === currentTarget.value
+        && (inputType === 'insertText' || inputType === 'insertCompositionText' || (!inputType && candidate === currentTarget.value));
+      if (!composing && (inputType === 'insertFromComposition' || echo)) {
+        finishComposition(currentTarget, candidate);
+      } else if (composing || (inputType === 'insertCompositionText' && currentTarget.value !== value) || composition.current?.explicit) {
+        lastCommit.current = null;
+        composition.current ??= { prefix: value, suffix: '', explicit: false };
+        setDraft(currentTarget.value);
+      } else if (composition.current) {
+        finishComposition(currentTarget, candidate);
+      } else {
+        lastCommit.current = null;
+        commit(currentTarget.value);
+      }
+    },
+    onKeyDown(event) {
+      if (composition.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+      lastCommit.current = null;
+      if (event.key === 'Enter' && onEnter) {
+        event.preventDefault();
+        onEnter();
+      }
+    },
+  } satisfies InputHTMLAttributes<HTMLInputElement>;
+
+  if (mode === 'TEXT') {
+    return (
+      <div className="flex flex-col gap-1.5">
+        {label && <label htmlFor={id} className="text-sm font-medium text-[var(--ink-muted)]"><Reading>{label}</Reading></label>}
+        <input id={id} type="text" className="field-input" placeholder={reading ? undefined : placeholder}
+          disabled={disabled} {...editing}/>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col items-center gap-2">
@@ -122,7 +161,7 @@ export function CharacterSlotInput({
           ref={inputRef}
           id={id}
           type="text"
-          value={draft ?? value}
+          {...editing}
           disabled={disabled}
           autoComplete="off"
           autoCapitalize={uppercase ? 'characters' : 'off'}
@@ -134,31 +173,6 @@ export function CharacterSlotInput({
           className={continuous ? 'field-input' : 'absolute inset-0 w-full h-full opacity-0 cursor-text z-10'}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          onCompositionStart={({ currentTarget }) => {
-            compositionStart.current = currentTarget.selectionStart ?? currentTarget.value.length;
-            setDraft(currentTarget.value);
-          }}
-          onCompositionEnd={({ currentTarget, data }) => finishComposition(currentTarget, data)}
-          onChange={({ currentTarget, nativeEvent }) => {
-            const inputType = 'inputType' in nativeEvent ? nativeEvent.inputType : undefined;
-            const composing = 'isComposing' in nativeEvent && nativeEvent.isComposing;
-            const nativeDraft = (composing || inputType === 'insertCompositionText') && currentTarget.value !== value;
-            if (inputType === 'insertFromComposition' && !composing) {
-              const candidate = 'data' in nativeEvent && typeof nativeEvent.data === 'string' ? nativeEvent.data : '';
-              finishComposition(currentTarget, candidate);
-            } else if (compositionStart.current !== null || nativeDraft) {
-              setDraft(currentTarget.value);
-            } else {
-              commit(currentTarget.value);
-            }
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && compositionStart.current === null && draft === null
-              && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 && onEnter) {
-              e.preventDefault();
-              onEnter();
-            }
-          }}
         />
         {!continuous && Array.from({ length: visibleSlots }).map((_, idx) => {
           const ch = chars[idx] ?? '';

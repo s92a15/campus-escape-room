@@ -64,6 +64,7 @@ try {
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
       await toggleFullscreen(page, name, true);
+      if (name.includes('map')) await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const errors = await page.evaluate(async ({ primary, screen }) => {
         await document.fonts.ready;
         const failures = [];
@@ -106,7 +107,7 @@ try {
           if (bounds.bottom - rect(label).bottom < 6 || rect(label).left - bounds.left < 4 || bounds.right - rect(label).right < 4) failures.push(`label against button edge: ${label.textContent}`);
         }
         if (document.querySelector('.player-shell') && document.documentElement.scrollHeight > innerHeight + 1) failures.push('page scroll');
-        for (const heading of visible('.lobby h1,.map-heading h1,.stage-page h1,.stage-choice strong,.report-identity')) {
+        for (const heading of visible('.lobby h1,.map-heading h1,.stage-page h1,.report-identity')) {
           if (heading.scrollWidth > heading.clientWidth + 1 || getComputedStyle(heading).textOverflow === 'ellipsis') failures.push('clipped player title');
         }
         if (screen === 'lobby' || screen === 'plain lobby') {
@@ -162,7 +163,6 @@ try {
           if (box.left < -1 || box.right > innerWidth + 1) failures.push(`${label} outside viewport`);
           if (element.matches('button,summary,input') && (box.height < 43.9 || box.width < 43.9)) failures.push(`${label} touch ${box.width}×${box.height}`);
           if (element.matches('button,summary,.code-slots') && element.scrollWidth > element.clientWidth + 2) failures.push(`${label} overflow ${element.scrollWidth}/${element.clientWidth}`);
-          if (element.matches('.stage-choice') && element.scrollHeight > element.clientHeight + 2) failures.push('stage description taller than button');
           if (element.matches('button') && parseFloat(getComputedStyle(element).fontSize) < 14) failures.push(`${label} font`);
           const button = element.matches('.reading') && element.closest('button:not(.map-pin)');
           if (button) {
@@ -173,6 +173,18 @@ try {
             const bounds = rect(element.closest('.island'));
             if (box.bottom > bounds.bottom || box.left < bounds.left || box.right > bounds.right) failures.push(`${label} clipped pin`);
             if (element.scrollWidth > element.clientWidth + 1) failures.push('truncated pin label');
+          }
+        }
+        const island = scope.querySelector('.island');
+        if (island) {
+          if (scope.querySelector('.stage-choices,.map-heading button')) failures.push('non-map stage selection');
+          if (innerWidth === 390 && (rect(island).width < 360 || rect(island).height < 300)) failures.push('undersized phone map');
+          if (innerWidth === 390 && screen === 'map' && (visible('.map-pages button').length !== 2 || visible('.map-pin').length !== 3)) failures.push('missing map pagination');
+          if (innerWidth === 390 && scope.querySelector('.hud-row [title="已同步"]') && scope.querySelector('.sync-chip')) failures.push('redundant sync row');
+          for (const pin of visible('.map-pin')) {
+            const box = rect(pin);
+            const bounds = rect(island);
+            if (box.left < bounds.left || box.right > bounds.right || box.top < bounds.top || box.bottom > bounds.bottom) failures.push('clipped pin target');
           }
         }
         const pins = visible('.map-pin small,.map-pin > span,.map-pin .flat-landmark').map(rect);
@@ -208,7 +220,7 @@ try {
       const key = 'campus_escape_room_local_db_v1';
       const data = JSON.parse(localStorage.getItem(key));
       const current = data.rooms[0];
-      current.status = ['timeout', 'complete'].includes(next) ? 'PLAYING' : next;
+      current.status = ['timeout', 'complete', 'crowded'].includes(next) ? 'PLAYING' : next;
       current.startedAt = next === 'WAITING' ? null : new Date(Date.now() - 90000).toISOString();
       current.pausedAt = next === 'PAUSED' ? new Date().toISOString() : null;
       current.endedAt = next === 'ENDED' ? new Date().toISOString() : null;
@@ -226,7 +238,17 @@ try {
         stages[2].title = '圖書館長與消失的音樂教室之謎';
         stages[2].locationNote = '穿過圖書館二樓的長廊，在音樂教室旁尋找 QR Code。';
       }
-      if (next === 'PLAYING') current.blueprintSnapshot.title = title;
+      if (next === 'crowded' || next === 'PLAYING') {
+        current.blueprintSnapshot.title = title;
+        const final = stages.pop();
+        const regular = stages.filter(stage => !stage.id.startsWith('map-extra-'));
+        if (next === 'crowded') {
+          for (let index = 0; index < 9; index++) {
+            regular.push({ ...stages[2], id: `map-extra-${index}`, orderIndex: regular.length, title: `圖書館的長廊與音樂教室之謎 ${index}` });
+          }
+        }
+        current.blueprintSnapshot.stages = [...regular, { ...final, orderIndex: regular.length }];
+      }
       if (next === 'complete') {
         for (const team of data.teams) team.name += '圖書館與音樂教室的超級校園探險隊'.repeat(2);
         const cleared = data.progress.find(item => item.status === 'CLEARED');
@@ -327,22 +349,35 @@ try {
   await check('return', '.join-resume button:nth-child(2) .reading', ['.join-resume button', '.enter-button']);
   await press('.join-resume button:first-child');
   await ready('.lobby .reading');
+  await room('crowded');
+  await check('crowded map', '.map-pin .reading', ['.map-pin', '.map-pages button']);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => document.querySelector('.map-pages > span')?.textContent === '1 / 5');
+  const visited = new Set();
+  for (let index = 0; index < 5; index++) {
+    for (const name of await page.locator('.map-pin').evaluateAll(pins => pins.map(pin => pin.getAttribute('aria-label')))) visited.add(name);
+    if (index < 4) await press('.map-pages > button:last-child');
+  }
+  assert.equal(visited.size, 13);
+  assert.equal(await page.locator('.map-pages > button:last-child').isDisabled(), true);
   await room('PLAYING');
-  await check('map', '.stage-choice .reading', ['.map-heading button', '.map-pages button', '.map-pin', '.player-nav button']);
+  await check('map', '.map-pin .reading', ['.map-heading h1', '.map-pin', '.player-nav button']);
   await checkWords('.map-heading h1 .reading');
-  await checkWords('.stage-choice strong .reading');
-  assert.ok((await page.locator('.stage-choice strong').nth(2).textContent()).includes('圖書館長與消失的音樂教室之謎'));
+  assert.match(await page.locator('.map-pin').nth(2).getAttribute('aria-label'), /圖書館長與消失的音樂教室之謎/);
   await press('.zhuyin-button');
-  await check('plain map', '.zhuyin-button[aria-pressed=false]', ['.map-heading button', '.map-pin', '.player-nav button']);
+  await check('plain map', '.zhuyin-button[aria-pressed=false]', ['.map-heading h1', '.map-pin', '.player-nav button']);
+  await page.setViewportSize({ width: 390, height: 844 });
   await press('.zhuyin-button');
   await press('.map-intro summary');
   await press('.map-pages > button:last-child');
+  await ready('.map-pin[aria-label^="最終壓軸關"]');
+  await press('.map-pages > button:first-child');
   await check('intro and final pin', '.map-intro[open] p .reading');
   const intro = page.locator('.map-intro p .reading');
   assert.equal(await intro.textContent(), '音樂快樂、銀行行走、重要重複、長大長短。');
   assert.deepEqual(await intro.locator('bdi').evaluateAll(nodes => nodes.map(node => [node.textContent, getComputedStyle(node).fontFeatureSettings])),
     ['樂', '行', '重', '長'].map(char => [char, '"ss01"']));
-  await press('.map-heading button');
+  await press('.map-pin[aria-label^="第 1 關"]');
   await check('route', '.puzzle-note .reading', ['.puzzle-note > p', '.hint-strip button']);
   await checkWords('.stage-page h1 .reading');
   await press('.arrival-bar .btn-primary');
@@ -364,13 +399,30 @@ try {
   assert.equal(await page.locator('.star-pool').evaluate(pool => pool.checkVisibility()), false);
   await press('.reward-score summary');
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await page.locator('.arrival-bar .btn-primary').innerText(), '繼續冒險');
   await press('.arrival-bar .btn-primary');
+  await ready('.map-pin[data-stage="CLEARED"]');
+  assert.equal(await page.locator('.map-pin[data-stage="NAVIGATING"], #arrival-code-input').count(), 0);
+  await press('.map-pin[aria-label^="第 2 關"]');
   await check('arrival code', '#arrival-code-input', ['.puzzle-note > p', '.hint-strip button', '.arrival-bar label']);
   await enter('#arrival-code-input', 'SCHOOL'.repeat(4));
   await check('long code', '#arrival-code-input', ['#arrival-code-input', '.arrival-bar .btn-primary']);
   await press('.arrival-bar .btn-primary');
   await check('password', '#puzzle-answer-input', ['.puzzle-note > p', '.puzzle-hints summary', '.answer-bar label']);
   assert.equal(await page.locator('.answer-bar .code-slots > div').count(), 6);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await enter('#puzzle-answer-input', '樹');
+  const compose = (value, type, options) => page.locator('#puzzle-answer-input').evaluate((input, { value, type, options }) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+    const NativeEvent = type === 'input' ? InputEvent : CompositionEvent;
+    input.dispatchEvent(new NativeEvent(type, { bubbles: true, ...options }));
+  }, { value, type, options });
+  await compose('ㄧㄝˋ', 'input', { inputType: 'insertCompositionText', isComposing: true });
+  await compose('葉', 'compositionend', { data: '葉' });
+  assert.equal(await page.locator('#puzzle-answer-input').inputValue(), '樹葉');
+  await compose('葉', 'input', { inputType: 'insertFromComposition', data: '葉' });
+  assert.equal(await page.locator('#puzzle-answer-input').inputValue(), '樹葉');
+  assert.deepEqual((await page.locator('.answer-bar .code-slots > div').allTextContents()).slice(0, 2), ['樹', '葉']);
   await enter('#puzzle-answer-input', '樹葉樹葉樹葉');
   await press('.zhuyin-button');
   assert.equal(await page.locator('.reading').count(), 0);
@@ -381,7 +433,7 @@ try {
   await press('.player-nav button:last-child');
   await check('badges', '.player-content .grid .emblem');
   await press('.player-nav button:first-child');
-  await press('.stage-choice:nth-child(3)');
+  await press('.map-pin[aria-label^="第 3 關"]');
   await press('.arrival-bar .btn-primary');
   await check('scanner', 'dialog[open] form .reading');
   await press('dialog[open] [aria-label="關閉視窗"]');

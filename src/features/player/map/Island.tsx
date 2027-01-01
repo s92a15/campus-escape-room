@@ -12,7 +12,7 @@ export function Island({ nodes, theme = 'campus' }: { nodes: Marker[]; theme?: T
     const line = dossier ? wood : brass;
     const track = terminal ? nodes.map(({ point: [left, top] }, index) => index
       ? `H${left - 52}L${left} ${top}` : `M${left} ${top}`).join(' ') : route;
-    return <svg className="island-art" aria-hidden="true" viewBox="0 0 640 440" xmlns="http://www.w3.org/2000/svg" width="1280" height="880" strokeLinejoin="round" strokeLinecap="round">
+    return <svg className="island-art" aria-hidden="true" viewBox="0 0 640 440" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" width="1280" height="880" strokeLinejoin="round" strokeLinecap="round">
       <defs>
         <polygon id="coast" points={coast}/>
         <clipPath id="coastline"><use href="#coast"/></clipPath>
@@ -47,7 +47,7 @@ export function Island({ nodes, theme = 'campus' }: { nodes: Marker[]; theme?: T
       </g>
     </svg>;
   }
-  return <svg className="island-art" aria-hidden="true" viewBox="0 0 640 440" xmlns="http://www.w3.org/2000/svg" width="1280" height="880" strokeLinejoin="round" strokeLinecap="round">
+  return <svg className="island-art" aria-hidden="true" viewBox="0 0 640 440" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" width="1280" height="880" strokeLinejoin="round" strokeLinecap="round">
     <defs>
       <polygon id="coast" points={coast}/>
       <clipPath id="coastline"><use href="#coast"/></clipPath>

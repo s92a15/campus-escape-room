@@ -64,12 +64,11 @@
     }
     .lobby > .wind-rose { display: none; }
     .report-scroll::after { display: none; }
-    .map-pin > span, .route-sign { border-color: var(--border-strong); box-shadow: 0 3px 5px var(--cast); color: var(--primary-ink); background: var(--sign); }
+    .map-pin > span { border-color: var(--border-strong); box-shadow: 0 3px 5px var(--cast); color: var(--primary-ink); background: var(--sign); }
     [data-stage] { --sign: var(--primary); }
     [data-stage='LOCKED'] { --sign: var(--ink-muted); }
     [data-stage='NAVIGATING'], [data-stage='SOLVING'] { --sign: var(--secondary); }
     .map-pin .flat-landmark { fill: var(--surface); stroke: var(--sign); filter: drop-shadow(0 1px 3px var(--cast)); }
-    .stage-choice .stage-description strong { font-family: var(--font-display); }
     .projection header { padding: clamp(12px,2vw,30px); background: var(--grain),var(--surface); border: 1px solid var(--border-strong); }
     .projection .clock-plaque { background: var(--surface-muted); border-color: var(--primary); color: var(--primary); box-shadow: none; }
     .projection .qr-sign { gap: 20px; }
@@ -93,8 +92,6 @@
     :is(.btn-primary,.btn-secondary,.btn-danger,.btn-outline) { border-radius: 4px; font-family: var(--font-display); border: 1px solid var(--border-strong); box-shadow: inset 0 0 0 2px var(--surface), inset 0 0 0 3px var(--border-strong), 0 3px 4px var(--cast); }
     .btn-primary { background-image: var(--paper), linear-gradient(115deg, var(--border-strong),var(--primary) 42%,var(--glint) 58%,var(--primary)); }
     .btn-secondary { background: var(--paper),var(--seal); color: var(--ink); }
-    .stage-choice .route-sign { background: var(--seal); color: var(--primary); border: 4px double currentColor; }
-    .stage-choice[data-stage='LOCKED'] .route-sign { background: var(--surface); color: var(--ink-muted); }
     .clock-plaque, .station-code { border-radius: 9px; border: 4px double var(--primary); }
     .hint-strip { clip-path: none; border-block: 3px double var(--border-strong); }
     .player-shell .map-pin > span { border-radius: 50% / 30%; }
@@ -114,7 +111,7 @@
     }
     .game-logo h1 span, .ribbon { transform: none; }
     .game-logo h1 { font-style: italic; letter-spacing: .08em; text-shadow: 3px 3px var(--ink-line), -2px 0 var(--surface); }
-    .ribbon span, .squad-flag, .player-shell .route-sign { clip-path: var(--notch); border: 0; border-radius: 0; box-shadow: none; }
+    .ribbon span, .squad-flag { clip-path: var(--notch); border: 0; border-radius: 0; box-shadow: none; }
     .ribbon::before,.ribbon::after,.join-sheet .wax,.report-scroll .wax { display: none; }
     .join-sheet::before,.report-scroll::before { outline: none; border: 0; border-block: 1px dashed var(--ink-line); }
     .squad-flag { padding: 14px; color: var(--primary); background: var(--grain),var(--seal); }
@@ -124,7 +121,7 @@
     .btn-outline { border-color: var(--ink-line); color: var(--primary); }
     .hint-strip { clip-path: none; border-block: 1px solid var(--ink-line); border-inline-start: 3px solid var(--secondary); }
     .puzzle-note > p { background: none; }
-    .field-heading, .stage-description strong, .clock-plaque, .ornament-title { color: var(--primary); letter-spacing: .055em; }
+    .field-heading, .clock-plaque, .ornament-title { color: var(--primary); letter-spacing: .055em; }
     .island .wind-rose { rotate: 0deg; }
     .player-nav button[aria-current] { background: var(--seal); }
     .star-pool i { background: var(--primary); border-radius: 0; clip-path: var(--notch); }
@@ -146,9 +143,7 @@
     .ribbon::before,.ribbon::after,.wax { display: none; }
     :is(.btn-primary,.btn-secondary,.btn-outline,.btn-danger) { border-radius: 2px; background-image: var(--paper); box-shadow: 2px 2px var(--ink-line); }
     .btn-outline { background-color: var(--surface-raised); border: 1px solid var(--ink-line); }
-    .stage-choice { border-inline-start: 5px solid var(--secondary); }
-    .stage-choice[data-stage='LOCKED'] { border-inline-start-color: var(--ink-muted); }
-    .player-shell .route-sign, .player-shell .map-pin > span { border-radius: 0; border: 3px double var(--surface); rotate: -4deg; }
+    .player-shell .map-pin > span { border-radius: 0; border: 3px double var(--surface); rotate: -4deg; }
     .squad-flag, .station-code { clip-path: none; color: var(--secondary); border: 4px double currentColor; background: var(--surface); padding: 15px; }
     .puzzle-note { border-top: 5px double var(--primary); }
     .hint-strip { border-inline-start: 3px solid var(--secondary); }

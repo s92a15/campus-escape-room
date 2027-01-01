@@ -103,10 +103,11 @@ export function PlayPage() {
   }
 
   const { connection, state } = game;
-  const Icon = connection === 'synced' ? CheckCheck : connection === 'offline' ? CloudOff : CloudUpload;
-  const labels = { synced: '已同步', offline: '離線 · 已存本機', sending: '同步中', pending: '已存本機 · 等待同步', limited: '儲存空間不足 · 請保持連線', preparing: '準備離線資料 · 請保持連線', closed: '徽章已存 · 分數以主持台為準' };
+  const Icon = connection === 'offline' ? CloudOff : CloudUpload;
+  const labels = { offline: '離線 · 已存本機', sending: '同步中', pending: '已存本機 · 等待同步', limited: '儲存空間不足 · 請保持連線', preparing: '準備離線資料 · 請保持連線', closed: '徽章已存 · 分數以主持台為準' };
   const manual = state.leaderboard.find(entry => entry.participantId === state.participantId)?.scoreAdjustment ?? 0;
-  const syncWarning = <div role="status" className="sync-chip"><Icon size={14}/><Reading>{labels[connection]}</Reading>
+  const syncWarning = (connection !== 'synced' || manual !== 0) && <div role="status" className="sync-chip">
+    {connection !== 'synced' && <><Icon size={14}/><Reading>{labels[connection]}</Reading></>}
     {manual !== 0 && <span><Reading>主持人調分 {manual > 0 ? '+' : ''}{manual}</Reading></span>}
   </div>;
   return <>
@@ -182,9 +183,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
   const sequential = state.room.orderMode === 'SEQUENTIAL';
   const inProgress = state.stages.find(stage => stage.status === 'SOLVING' || stage.status === 'NAVIGATING');
   const teamStage = state.room.playMode === 'TEAM' && !state.room.allowSplitTeam ? inProgress : undefined;
-  const nextStage = inProgress
-    ?? state.stages.find(stage => !sequential && stage.status === 'AVAILABLE' && stage.isRecommendedStart)
-    ?? state.stages.find(stage => stage.status === 'AVAILABLE');
+  const nextStage = inProgress ?? state.stages.find(stage => stage.status === 'AVAILABLE');
   const activeStage = state.stages.find(stage => stage.id === selectedStageId) ?? teamStage
     ?? state.stages.find(stage => stage.status === 'SOLVING') ?? state.stages[0];
   const mapStages = sequential ? state.stages.filter(stage => stage === nextStage) : state.stages;
@@ -413,6 +412,9 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
             <span className="font-mono-code font-bold text-base">
               {formatDurationMs(remainingSec * 1000)}
             </span>
+            {settlement?.connection === 'synced' && <span role="status" title="已同步" className="inline-flex shrink-0 text-[var(--success)]">
+              <CheckCheck size={16} aria-hidden="true"/><span className="sr-only">已同步</span>
+            </span>}
           </div>
           <div className="flex items-center gap-1.5 text-sm font-semibold tabular-nums">
             <Sparkles size={15} className="text-[var(--secondary)]" />
@@ -445,17 +447,11 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
         )}
         {activeTab === 'map' && (
           <section className="map-section flex flex-col gap-4">
-            <div className="map-heading flex items-center justify-between gap-2">
-              <div>
-                <h1 className="text-xl font-bold"><ReadingTitle>{state.room.title}</ReadingTitle></h1>
-                <p className="text-sm text-[var(--ink-muted)]">
-                  <ReadingName>{state.player.teamName || state.player.displayName}</ReadingName>
-                </p>
-              </div>
-              {nextStage && <button type="button" className="btn-primary shrink-0" disabled={pending}
-                onClick={() => handleSelectStage(nextStage, Promise.resolve())}>
-                <Reading>{nextStage.status === 'AVAILABLE' ? '出發' : '繼續'}第 {nextStage.orderIndex + 1} 關</Reading>
-              </button>}
+            <div className="map-heading flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <h1 className="text-xl font-bold"><ReadingTitle>{state.room.title}</ReadingTitle></h1>
+              <p className="text-sm text-[var(--ink-muted)]">
+                <ReadingName>{state.player.teamName || state.player.displayName}</ReadingName>
+              </p>
             </div>
 
             <div className="map-rules">
@@ -739,9 +735,9 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
             </button>
           )}
         </div>}
-        {activeTab === 'stage' && activeStage?.status === 'CLEARED' && nextStage && <div className="arrival-bar">
+        {activeTab === 'stage' && activeStage?.status === 'CLEARED' && <div className="arrival-bar">
           <button className="btn-primary" type="button" disabled={pending}
-            onClick={() => handleSelectStage(nextStage, Promise.resolve())}><Reading>前往下一關</Reading></button>
+            onClick={() => setActiveTab('map')}><Reading>繼續冒險</Reading></button>
         </div>}
       </main>
 
@@ -783,7 +779,10 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                   aria-current={active ? 'page' : undefined}
                   onClick={() => {
                     if (item.id !== 'stage' || activeStage?.status === 'SOLVING' || activeStage?.status === 'NAVIGATING') setActiveTab(item.id);
-                    else if (nextStage) void handleSelectStage(nextStage, Promise.resolve());
+                    else if (inProgress) {
+                      setSelectedStageId(inProgress.id);
+                      setActiveTab('stage');
+                    }
                     else setActiveTab('map');
                   }}
                   className={`min-h-[58px] flex flex-col items-center justify-center gap-0.5 text-xs font-medium cursor-pointer ${
