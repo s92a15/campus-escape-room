@@ -487,6 +487,14 @@ function rescueStage(roomId: string, participantId: string, stageId: string, cle
   return id;
 }
 
+const updateLastSeen = serialized(async (roomId: string, sessionToken: string) => {
+  const db = loadDb();
+  const player = db.players.find(item => item.roomId === roomId && item.sessionToken === sessionToken && !item.isKicked);
+  if (!player || Date.now() - Date.parse(player.lastSeenAt) < 20000) return;
+  player.lastSeenAt = new Date().toISOString();
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+});
+
 const local: BackendAdapter = {
   mode: 'local',
 
@@ -551,7 +559,7 @@ const local: BackendAdapter = {
     const db = loadDb();
     const idx = db.blueprints.findIndex((b) => b.id === bp.id);
     if (mode === 'insert' && idx >= 0) throw new Error('劇本 ID 已存在，請重新匯入。');
-    if (mode === 'update' && db.blueprints[idx]?.updatedAt !== bp.updatedAt) throw new Error('劇本已更新或已刪除，請重新載入後再合併變更。');
+    if (mode === 'update' && db.blueprints[idx]?.updatedAt !== bp.updatedAt) throw new Error('劇本已更新或已刪除，請比對版本。');
     const ids = new Set(bp.stages.map(stage => stage.id));
     if (ids.size !== bp.stages.length || new Set(bp.props.map(prop => prop.id)).size !== bp.props.length
       || bp.props.some(prop => !ids.has(prop.stageId))) throw new Error('關卡或道具關聯無效。');
@@ -964,10 +972,7 @@ const local: BackendAdapter = {
     const player = db.players.find((p) => p.roomId === roomId && p.sessionToken === sessionToken && !p.isKicked);
     if (!player) return null;
 
-    if (Date.now() - Date.parse(player.lastSeenAt) >= 20000) {
-      player.lastSeenAt = new Date().toISOString();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
-    }
+    if (Date.now() - Date.parse(player.lastSeenAt) >= 20000) await updateLastSeen(roomId, sessionToken);
     const participantId = room.playMode === 'TEAM' && player.teamId ? player.teamId : player.id;
     const team = player.teamId ? db.teams.find((t) => t.id === player.teamId) : null;
     const teamMembers = team

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
@@ -25,6 +25,7 @@ import { blankBlueprint, blueprintDescription, draftKey, publishIssues } from '.
 import type { GameBlueprint, HostAccount, HostAiSettings, PlayMode, RoomSession, TeamRule } from '../../types/domain';
 import { HostSession } from '../auth/HostSession';
 import { ModelSettings } from './ModelSettings';
+import { extraDrafts, readDraft, sameContent } from './studioDraft';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { SwitchControl } from '../../components/ui/SwitchControl';
 import { WindRose } from '../../components/ui/Adventure';
@@ -40,8 +41,11 @@ let lastLibrary: Library | null = null;
 
 const displayTime = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'short', timeStyle: 'medium', hour12: false });
 
-function hasDraft(blueprint: GameBlueprint) {
-  try { return Boolean(localStorage.getItem(draftKey(blueprint))); } catch { return false; }
+function libraryCard(saved: GameBlueprint) {
+  try {
+    const draft = readDraft(saved)?.draft;
+    return { saved, preview: draft && !sameContent(draft, saved) ? draft : saved };
+  } catch { return { saved, preview: saved }; }
 }
 
 function libraryTitle(blueprint: GameBlueprint) {
@@ -62,6 +66,8 @@ function Dashboard() {
   const showRooms = params.get('view') === 'rooms';
   const { pending, run } = useAction();
   const [library, setLibrary] = useState<Library | null>(null);
+  const recoverable = useMemo(() => library ? extraDrafts(library.owner.id, library.blueprints) : [], [library]);
+  const cards = useMemo(() => library?.blueprints.map(libraryCard) ?? [], [library]);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -155,11 +161,12 @@ function Dashboard() {
   }
   const { owner: { id: ownerId }, blueprints, rooms } = library;
   const search = query.trim().toLocaleLowerCase();
-  const visible = blueprints.filter(blueprint => `${libraryTitle(blueprint)} ${blueprintDescription(blueprint)}`.toLocaleLowerCase().includes(search))
+  const visible = cards.filter(({ saved, preview }) => [preview, saved].some(blueprint =>
+    `${libraryTitle(blueprint)} ${blueprintDescription(blueprint)}`.toLocaleLowerCase().includes(search)))
     .sort((first, second) => {
-      if (sort === 'title') return libraryTitle(first).localeCompare(libraryTitle(second), 'zh-TW');
+      if (sort === 'title') return libraryTitle(first.preview).localeCompare(libraryTitle(second.preview), 'zh-TW');
       const date = sort === 'createdAt' ? 'createdAt' : 'updatedAt';
-      return Date.parse(second[date]) - Date.parse(first[date]);
+      return Date.parse(second.saved[date]) - Date.parse(first.saved[date]);
     });
 
   const handleImportDemoBlueprint = async () => {
@@ -275,6 +282,10 @@ function Dashboard() {
             </div>
           </div>
 
+          {recoverable.map(({ key, draft, branch }) => <div className="flex flex-wrap items-center gap-3" key={key}>
+            <strong>{libraryTitle(draft)} · 共 {draft.stages.length} 關</strong>
+            <button className="btn-outline" onClick={() => navigate(`/host/studio/${draft.id}${branch ? `?draft=${encodeURIComponent(branch)}` : ''}`)}>還原本機草稿</button>
+          </div>)}
           {blueprints.length > 0 && <div className="library-filters">
             <input type="search" className="field-input" aria-label="搜尋劇本" placeholder="搜尋標題或簡介" value={query} onChange={event => setQuery(event.target.value)} />
             <select className="field-input" aria-label="劇本排序" value={sort} onChange={event => setSort(event.target.value)}>
@@ -283,13 +294,14 @@ function Dashboard() {
               <option value="title">依標題</option>
             </select>
           </div>}
-          {!loading && !loadError && !blueprints.length && <p className="empty-note">劇本庫還是空的。</p>}
+          {!loading && !loadError && !blueprints.length && !recoverable.length && <p className="empty-note">劇本庫還是空的。</p>}
           {!loading && !loadError && blueprints.length > 0 && !visible.length && <p role="status">找不到符合的劇本。<button className="btn-outline" onClick={() => setQuery('')}>清除搜尋</button></p>}
           <div className="journal-shelf">
-            {visible.map((bp) => {
+            {visible.map(({ saved, preview: bp }) => {
               const theme = THEMES[bp.themeId];
               const missing = publishIssues(bp);
-              const localDraft = hasDraft(bp);
+              const localDraft = bp !== saved;
+              const description = blueprintDescription(bp);
               const draft = missing.length > 0 || localDraft;
               const published = rooms.some(room => room.blueprintId === bp.id && room.blueprintSnapshot.updatedAt === bp.updatedAt);
               const edit = () => navigate(`/host/studio/${bp.id}`);
@@ -311,11 +323,11 @@ function Dashboard() {
                   </div>
                   <div className="journal-dates">
                     <time dateTime={bp.createdAt}>建立 {displayTime.format(new Date(bp.createdAt))}</time>
-                    <time dateTime={bp.updatedAt}>修改 {displayTime.format(new Date(bp.updatedAt))}</time>
+                    <time dateTime={saved.updatedAt}>{localDraft ? '上次儲存' : '修改'} {displayTime.format(new Date(saved.updatedAt))}</time>
                   </div>
-                  <p className="text-sm text-[var(--ink-muted)] line-clamp-2 flex-1">{blueprintDescription(bp) || '尚未填寫簡介'}</p>
-                  <div className="journal-tools">
-                    {draft ? <button className="btn-primary" onClick={edit}><BookOpen size={16}/>繼續編輯</button> : <>
+                  {description && <p className="text-sm text-[var(--ink-muted)] line-clamp-2">{description}</p>}
+                  <div className="journal-tools mt-auto">
+                    {draft ? <button className="btn-primary" onClick={edit}><BookOpen size={16}/>{localDraft ? '還原本機草稿' : '繼續編輯'}</button> : <>
                     <button
                       type="button"
                       className="btn-primary text-sm"
@@ -341,14 +353,14 @@ function Dashboard() {
                     <button
                       type="button"
                       className="btn-outline text-sm"
-                      aria-label="複製劇本"
+                      aria-label={localDraft ? '複製已儲存的劇本' : '複製劇本'}
                       disabled={pending}
                       onClick={() => run(async () => {
                         await backend.duplicateBlueprint(bp.id);
                         reload();
                       })}
                     >
-                      <Copy size={15} />複製
+                      <Copy size={15} />{localDraft ? '複製已存版' : '複製'}
                     </button>
                     <button
                       type="button"
@@ -356,7 +368,7 @@ function Dashboard() {
                       aria-label="匯出 JSON"
                       onClick={() => downloadTextFile(`${libraryTitle(bp)}.json`, JSON.stringify(bp, null, 2), 'application/json')}
                     >
-                      <Download size={15} />匯出
+                      <Download size={15} />{localDraft ? '匯出草稿' : '匯出'}
                     </button>
                     <button
                       type="button"
@@ -364,7 +376,7 @@ function Dashboard() {
                       aria-label="刪除劇本"
                       disabled={pending}
                       onClick={() => run(async () => {
-                        if (confirm(`刪除「${libraryTitle(bp)}」與本機草稿？無法復原。`)) {
+                        if (confirm(`刪除「${libraryTitle(saved)}」與本機草稿？無法復原。`)) {
                           await backend.deleteBlueprint(bp.id);
                           localStorage.removeItem(draftKey(bp));
                           reload();

@@ -8,10 +8,11 @@ const files = new Set(readdirSync('dist', { recursive: true }));
 const problems = new Set();
 let checks = 0;
 try {
-  const page = await browser.newPage({ reducedMotion: 'reduce', serviceWorkers: 'block' });
-  page.setDefaultTimeout(5000);
-  page.on('pageerror', error => problems.add(error.message));
-  await page.route('**/*', route => {
+  const context = await browser.newContext({ reducedMotion: 'reduce', serviceWorkers: 'block' });
+  context.setDefaultTimeout(5000);
+  context.on('page', tab => tab.on('pageerror', error => problems.add(error.message)));
+  const page = await context.newPage();
+  await context.route('**/*', route => {
     const url = new URL(route.request().url());
     const file = url.pathname.slice(1) || 'index.html';
     return url.origin === 'https://game.test' && files.has(file) ? route.fulfill({ path: `dist/${file}` }) : route.abort();
@@ -27,8 +28,9 @@ try {
   };
   const click = name => activate(page.getByRole('button', { name, exact: true }).first());
   const ready = selector => page.locator(selector).first().waitFor({ state: 'visible' });
-  const enter = (selector, text) => page.locator(selector).evaluate((input, value) => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, value);
+  const enter = (selector, text, tab = page) => tab.locator(selector).evaluate((input, value) => {
+    if (!input.checkVisibility() || input.matches(':disabled, :read-only')) throw Error(`Unavailable: ${input.id}`);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }, text);
   const check = async (name, selectors) => {
@@ -41,6 +43,13 @@ try {
         const scope = document.querySelector('dialog[open]') ?? document;
         if (document.documentElement.scrollWidth > innerWidth) errors.push('horizontal page scroll');
         if (document.querySelector('.workshop,.command-desk,.player-shell,.projection') && document.documentElement.scrollHeight > innerHeight + 1) errors.push('vertical page scroll');
+        const comparison = scope.querySelector('.draft-compare');
+        if (comparison) {
+          const [local, latest] = [...comparison.querySelectorAll('thead th')].map(cell => cell.getBoundingClientRect());
+          if (local.top !== latest.top || local.right > latest.left + 1 || comparison.scrollWidth > comparison.clientWidth + 1) {
+            errors.push('versions not side by side');
+          }
+        }
         for (const selector of targets) {
           const target = scope.querySelector(selector);
           if (!target) { errors.push(`missing ${selector}`); continue; }
@@ -161,6 +170,55 @@ try {
   await check('more', [...clock, '.desk-more button:last-child']);
   await click('投影大螢幕看板');
   await check('projector', ['.clock-plaque', '.qr-sign canvas', '.standings h2']);
+  await page.goto('https://game.test/#/host/dashboard');
+  await click('新增劇本');
+  await ready('#script-title');
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await other.locator('#script-title').waitFor({ state: 'visible' });
+  await enter('#script-description', '本機三關冒險');
+  await click('新增關卡');
+  await click('新增關卡');
+  await click('完整度檢查');
+  await activate(page.locator('[aria-label="第 3 關 · 填寫題目"]'));
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'question-content');
+  await enter('#question-content', '最後的線索');
+  await click('答案');
+  await enter('#script-title', '另一分頁的標題', other);
+  await activate(other.getByRole('button', { name: '儲存劇本' }));
+  await other.locator('.studio-toast').waitFor();
+  await other.close();
+  await click('儲存劇本');
+  await check('conflict', ['.draft-compare', '.paired-actions .btn-primary', '.paired-actions .btn-outline', '.paired-actions + div > button:last-child']);
+  await page.reload();
+  await ready('.draft-compare');
+  assert.match(await page.innerText('.draft-compare'), /另一分頁的標題[\s\S]*最後的線索/);
+  await click('保留草稿並返回');
+  await ready('[aria-label="搜尋劇本"]');
+  await enter('[aria-label="搜尋劇本"]', '本機三關冒險');
+  await ready('.journal');
+  assert.match(await page.innerText('.journal'), /本機草稿待還原[\s\S]*共 3 關/);
+  await check('recoverable', ['.journal .btn-primary', '.journal-menu summary']);
+  await click('還原本機草稿');
+  await click('合併變更');
+  await click('答案');
+  await click('儲存劇本');
+  await ready('.studio-toast');
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    assert.ok(await page.evaluate(() => {
+      const toast = document.querySelector('.studio-toast').getBoundingClientRect();
+      const preview = document.querySelector('.skin-proof').getBoundingClientRect();
+      const tabs = document.querySelector('.editor-tabs').getBoundingClientRect();
+      return toast.top >= preview.top && toast.right <= preview.right && toast.left >= preview.left
+        && (toast.top >= tabs.bottom || toast.left >= tabs.right);
+    }), `toast overlaps tabs or leaves preview at ${width}`);
+  }
+  assert.deepEqual(await page.evaluate(() => {
+    const data = JSON.parse(localStorage.getItem('campus_escape_room_local_db_v1'));
+    const script = data.blueprints.find(item => item.id === location.hash.split('/').at(-1));
+    return [script.title, script.stages.length, script.stages[2].questionContent];
+  }), ['另一分頁的標題', 3, '最後的線索']);
   console.log(`${checks} screens × ${sizes.length} viewports`);
   assert.deepEqual([...problems], []);
 } finally {

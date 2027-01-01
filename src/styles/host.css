@@ -37,7 +37,15 @@
   box-shadow: 0 4px 14px var(--cast);
   font-weight: 650;
 }
-.studio-toast { top: 108px; background: var(--secondary); color: var(--secondary-ink); pointer-events: none; }
+.draft-compare { min-width: 0; max-height: 38dvh; overflow-y: auto; overscroll-behavior: contain; }
+.draft-compare table { width: 100%; table-layout: fixed; text-align: left; overflow-wrap: anywhere; }
+.draft-compare :is(th, td) { padding: 6px 8px; vertical-align: top; white-space: pre-wrap; }
+.draft-compare :is(th, td) + :is(th, td) { border-inline-start: 1px solid var(--border); }
+.draft-compare thead { position: sticky; top: 0; background: var(--surface); color: var(--secondary); }
+.draft-compare tbody th { background: var(--surface-muted); }
+.draft-compare small { display: block; color: var(--ink-muted); font-size: .875rem; font-weight: 500; }
+.workbench .skin-proof { position: relative; }
+.studio-toast { position: absolute; inset: 8px 8px auto auto; transform: none; background: var(--secondary); color: var(--secondary-ink); pointer-events: none; }
 .undo-strip { bottom: max(12px, env(safe-area-inset-bottom)); background: var(--surface); border: 1px solid var(--border-strong); }
 .undo-strip button { flex: none; }
 .workshop .undo-strip { position: static; transform: none; width: 100%; padding-block: 2px; }
@@ -346,6 +354,10 @@
 }
 .copilot-tabs button[aria-pressed='true'] { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
 .copilot-body { font-size: .9rem; }
+.qa-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; border-bottom: 1px solid var(--border); padding-block: 4px; }
+.qa-row strong { display: flex; gap: 6px; align-items: center; min-height: 36px; }
+.qa-row button { min-width: 44px; min-height: 44px; padding-inline: 6px; color: var(--secondary); font-weight: 650; text-decoration: underline; text-underline-offset: 4px; }
+.qa-row button:hover { background: var(--surface-muted); }
 .copilot-body pre { overflow-wrap: anywhere; max-height: 14rem; overflow-y: auto; }
 .prop-sheet { border-top: 1px dashed var(--border-strong); padding-top: 16px; }
 .prompt-format .paired-actions { margin-top: 5px; gap: 5px; border: 1px solid var(--border); border-radius: var(--radius-sm); }

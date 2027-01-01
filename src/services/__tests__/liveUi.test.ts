@@ -9,6 +9,7 @@ import { HostConsolePage } from '../../features/host-console/HostConsolePage';
 import { HostLoginPage } from '../../features/auth/HostLoginPage';
 import { HostDashboardPage } from '../../features/studio/HostDashboardPage';
 import { BlueprintEditorPage } from '../../features/studio/BlueprintEditorPage';
+import { PrintableKitPage } from '../../features/printable-kit/PrintableKitPage';
 import { blankBlueprint, blankStage, draftKey } from '../../lib/blueprint';
 import { PlayPage, PlayerGame } from '../../features/player/PlayPage';
 import { JoinPage } from '../../features/player/JoinPage';
@@ -102,6 +103,8 @@ beforeEach(async () => {
   const { createRoot } = await import('react-dom/client');
   const store = new Map<string, string>();
   vi.stubGlobal('localStorage', {
+    get length() { return store.size; },
+    key: (index: number) => [...store.keys()][index] ?? null,
     getItem: (key: string) => store.get(key) ?? null,
     setItem: (key: string, value: string) => store.set(key, value),
     removeItem: (key: string) => store.delete(key),
@@ -144,24 +147,30 @@ const submit = () => fire('submit', element => element.tagName === 'FORM');
 const disclosure = (title: string) => container.find(element => element.tagName === 'DETAILS' && element.text.includes(title));
 
 it('defaults to plain text and restores the player reading preference on either side of a reload', async () => {
+  const download = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('FontFace', class { load = download; });
+  Object.assign(document, { fonts: new Set() });
   const mount = (key: string) => act(async () => root.render(createElement(MemoryRouter, { key },
     createElement(ReadingProvider, { children: createElement(JoinPage) }))));
   const toggle = (label: string) => fire('click', element => element.attributes.get('aria-label') === label);
-  const reading = () => container.find(element => element.tagName === 'RT' && element.text === 'ㄓㄨˋ');
+  const reading = () => container.find(element => element.attributes.get('class') === 'reading' && element.text === '加入遊戲');
   await mount('plain');
   expect(container.text).toContain('注音：關');
   expect(reading()).toBeUndefined();
+  expect(download).not.toHaveBeenCalled();
   await toggle('注音：關');
   await act(async () => { await vi.dynamicImportSettled(); });
   expect(reading()).toBeDefined();
+  expect(container.find(element => element.tagName === 'RUBY' || element.tagName === 'RT')).toBeUndefined();
+  expect(download).toHaveBeenCalledOnce();
   await mount('on');
   await act(async () => { await vi.dynamicImportSettled(); });
   expect(reading()).toBeDefined();
   await toggle('注音：開');
-  expect(container.find(element => element.tagName === 'RUBY')).toBeUndefined();
+  expect(reading()).toBeUndefined();
   await mount('off');
   expect(container.text).toContain('注音：關');
-  expect(container.find(element => element.tagName === 'RUBY')).toBeUndefined();
+  expect(reading()).toBeUndefined();
 });
 
 it('prefills a room link without querying until the player submits', async () => {
@@ -473,6 +482,26 @@ it('explains the rules and roster, confirms leaving and keeps same-device resume
   expect(loadPlayerSession(room.id)).toEqual(session);
 });
 
+it('shows a lone player without an empty roster and hides resume for a finished session', async () => {
+  const [blueprint] = await backend.listBlueprints();
+  const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
+    allowLateJoin: true, allowSplitTeam: false, timeLimitSec: 600 });
+  const session = await backend.joinRoom({ roomCode: room.roomCode, displayName: '小溪' });
+  savePlayerSession(session);
+  const state = await backend.getPlayerState(room.id, session.sessionToken);
+  if (!state) throw new Error('Missing lobby');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
+    state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null,
+  }))));
+  expect(container.text).toMatch(/小溪.*已加入 1 人/s);
+  expect(disclosure('已加入')).toBeUndefined();
+  await backend.updateRoomStatus(room.id, 'PLAYING');
+  await backend.updateRoomStatus(room.id, 'ENDED');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(JoinPage))));
+  expect(container.text).not.toContain('回到遊戲');
+  expect(loadPlayerSession(room.id)).toEqual(session);
+});
+
 it('lists the player, teammates and other entrants once each in a team lobby', async () => {
   const [blueprint] = await backend.listBlueprints();
   const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'TEAM', teamRule: 'PRESET_SELECT',
@@ -488,6 +517,7 @@ it('lists the player, teammates and other entrants once each in a team lobby', a
   }))));
   expect(container.text).toMatch(/晨光隊｜小溪.*隊友：小雨.*團隊賽.*15:00.*已加入 3 人.*藍天隊：小樹/s);
   expect(container.text.match(/小溪|小雨|小樹/g)).toHaveLength(3);
+  expect(disclosure('已加入 3 人')?.text).toContain('藍天隊：小樹');
 });
 
 it('hides locked hint titles including the confirmation and omits empty hint sections', async () => {
@@ -690,14 +720,47 @@ it('opens the missing field on its own stage from the publication checklist', as
   await openEditor(blueprint.id);
   await fire('click', labelled('完整度檢查'));
   await act(async () => { await vi.dynamicImportSettled(); });
-  await press('第 2 關 · 填寫題目');
+  expect(container.text).not.toContain('第 2 關 · 填寫題目');
+  expect(container.text).toContain('第 2 關 · 5 項');
+  await fire('click', labelled('第 2 關 · 填寫題目'));
   await fire('input', element => element.id === 'question-content', '第 2 關的問題');
   await exactButton('AI 助手');
-  expect(container.text).not.toContain('第 2 關 · 填寫題目');
-  await press('第 1 關 · 設定正確答案');
+  expect(container.find(labelled('第 2 關 · 填寫題目'))).toBeUndefined();
+  await fire('click', labelled('第 1 關 · 設定正確答案'));
   expect(container.find(labelled('新增可接受答案'))).toBeDefined();
   await exactButton('題目');
   expect(container.find(element => element.id === 'question-content')?.value).toBe('');
+});
+
+it('remembers the selected AI tool across editor visits and honors the explicit check shortcut', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  const activeTool = () => container.find(labelled('AI 工具'))?.find(element => element.attributes.get('aria-pressed') === 'true')?.text;
+  await openEditor(blueprint.id);
+  await exactButton('AI 助手');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(activeTool()).toBe('欄位助手');
+  await exactButton('道具工坊');
+  await act(async () => root.render(null));
+  await openEditor(blueprint.id);
+  await exactButton('AI 助手');
+  expect(activeTool()).toBe('道具工坊');
+  await fire('click', labelled('完整度檢查'));
+  expect(activeTool()).toBe('完整度檢查');
+});
+
+it('omits self-confirmation station sheets while retaining numbering and the setup checklist', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const original = blankBlueprint(host.id);
+  const blueprint = await backend.saveBlueprint({ ...original, stages: [
+    { ...original.stages[0], title: '入口', arrivalMode: 'SELF_CONFIRM' },
+    { ...blankStage(original), title: '圖書館', arrivalMode: 'LOCATION_CODE', arrivalCode: 'LIBRARY' },
+    { ...blankStage(original), title: '操場' },
+  ] }, 'insert');
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${blueprint.id}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:blueprintId', element: createElement(PrintableKitPage) })))));
+  expect(container.text).not.toContain('第 1 關 · 入口');
+  expect(container.text).toMatch(/第 2 關 · 圖書館.*LIBRARY.*第 3 關 · 操場.*場地張貼檢核表.*入口（自行確認）/s);
 });
 const hostConfirmation = (action: string) => container.find(element => element.tagName === 'DIALOG' && element.text.includes(action));
 const cancelConfirmation = (action: string) => {
@@ -863,6 +926,170 @@ it('keeps edits made while a save is in flight and ignores AI suggestions from t
   expect(localStorage.getItem(draftKey(blueprint))).toBeNull();
 });
 
+it('saves a new three-stage script even when only its server revision changed', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const original = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  await openEditor(original.id);
+  await press('新增關卡');
+  await press('新增關卡');
+  await fire('input', element => element.id === 'stage-title', '終點');
+  await backend.saveBlueprint(original);
+  await fire('click', labelled('儲存劇本'));
+  expect((await backend.getBlueprint(original.id))?.stages[2]?.title).toBe('終點');
+  expect(localStorage.getItem(draftKey(original))).toBeNull();
+});
+
+it('recognizes an already committed draft after a reload interrupted the save response', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const base = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  const draft = { ...base, title: '儲存完成但尚未收到回覆' };
+  localStorage.setItem(draftKey(base), JSON.stringify({ draft, base }));
+  const saved = await backend.saveBlueprint(draft);
+  await openEditor(base.id);
+  expect(container.text).not.toContain('版本衝突');
+  expect(container.text).not.toContain('找到未儲存');
+  expect(container.text).toContain(draft.title);
+  expect(localStorage.getItem(draftKey(base))).toBeNull();
+  expect(await backend.getBlueprint(base.id)).toEqual(saved);
+});
+
+it('rechecks the three-stage backup at conflict and before leaving if another tab changes it', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const original = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  const key = draftKey(original);
+  await openEditor(original.id);
+  await press('新增關卡');
+  await press('新增關卡');
+  await fire('input', element => element.id === 'stage-title', '本機終點');
+  const remote = await backend.saveBlueprint({ ...original, title: '另一分頁已儲存' });
+  localStorage.removeItem(key);
+  await fire('click', labelled('儲存劇本'));
+  expect(container.text).toContain('版本衝突');
+  expect(localStorage.getItem(key)).toContain('本機終點');
+  const other = JSON.stringify({ ...remote, title: '另一分頁仍在編輯' });
+  localStorage.setItem(key, other);
+  await exactButton('保留草稿並返回');
+  expect(container.text).toContain('回到劇本庫');
+  expect(localStorage.getItem(key)).toBe(other);
+  const branch = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
+    .find(name => name?.startsWith(`${key}:`));
+  expect(branch).toBeTruthy();
+  await openEditor(`${original.id}?draft=${branch?.slice(key.length + 1)}`);
+  expect(container.text).toContain('本機終點');
+  await exactButton('保留本機');
+  expect(await backend.getBlueprint(original.id)).toEqual(remote);
+  await fire('click', labelled('儲存劇本'));
+  expect((await backend.getBlueprint(original.id))?.stages[2]?.title).toBe('本機終點');
+  expect(localStorage.getItem(key)).toBe(other);
+  expect(branch && localStorage.getItem(branch)).toBeNull();
+});
+
+it('compares stage settings and merges independent answer rules without replacing either edit', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const base = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  const stage = base.stages[0];
+  const draft = { ...base, stages: [{ ...stage, locationNote: '本機圖書館',
+    matchOptions: { ...stage.matchOptions, ignoreWhitespace: false } }] };
+  localStorage.setItem(draftKey(base), JSON.stringify({ draft, base }));
+  await backend.saveBlueprint({ ...base, stages: [{ ...stage, locationNote: '新版操場',
+    matchOptions: { ...stage.matchOptions, ignoreCase: false } }] });
+  await openEditor(base.id);
+  const dialog = hostConfirmation('版本衝突');
+  expect(dialog?.text).toContain('本機圖書館');
+  expect(dialog?.text).toContain('新版操場');
+  await exactButton('合併變更');
+  await fire('click', labelled('儲存劇本'));
+  expect((await backend.getBlueprint(base.id))?.stages[0]).toMatchObject({
+    locationNote: '本機圖書館', matchOptions: { ignoreCase: false, ignoreWhitespace: false },
+  });
+});
+
+it('protects a conflicting draft if a second tab clears the shared backup before reload', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const base = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  await openEditor(base.id);
+  await fire('input', element => element.id === 'script-title', '分頁內的變更');
+  await backend.saveBlueprint({ ...base, title: '儲存的新版' });
+  await fire('click', labelled('儲存劇本'));
+  const key = draftKey(base);
+  localStorage.removeItem(key);
+  act(() => { window.dispatchEvent(Object.assign(new Event('storage'), { key, newValue: null })); });
+  await act(async () => root.render(null));
+  await openEditor(base.id);
+  expect(hostConfirmation('版本衝突')?.text).toMatch(/分頁內的變更.*儲存的新版/s);
+});
+
+it('compares conflicting versions, survives reload, and merges independent fields and new stages', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const original = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  await openEditor(original.id);
+  await exactButton('關卡');
+  await fire('input', element => element.id === 'stage-title', '本機起點');
+  await press('新增關卡');
+  await press('新增關卡');
+  await exactButton('提示');
+  await fire('input', labelled('提示 1 內容'), '第三關提示');
+  const remote = await backend.saveBlueprint({ ...original, title: '遠端標題',
+    stages: [{ ...original.stages[0], questionContent: '遠端題目' }, blankStage(original)] });
+  await exactButton('返回');
+  await press('儲存並離開');
+  expect(container.text).toContain('版本衝突');
+  expect(container.text).toContain('遠端標題');
+  expect(container.text).toContain('本機起點');
+  expect(await backend.getBlueprint(original.id)).toEqual(remote);
+  await act(async () => root.render(null));
+  await openEditor(original.id);
+  await exactButton('合併變更');
+  expect(localStorage.getItem(draftKey(original))).toContain('第三關提示');
+  await fire('click', labelled('儲存劇本'));
+  const saved = await backend.getBlueprint(original.id);
+  expect(saved?.title).toBe('遠端標題');
+  expect(saved?.stages).toHaveLength(4);
+  expect(saved?.stages[0]).toMatchObject({ title: '本機起點', questionContent: '遠端題目' });
+  expect(saved?.stages[2].puzzleHints[0].content).toBe('第三關提示');
+  expect(localStorage.getItem(draftKey(original))).toBeNull();
+});
+
+it('requires another comparison after a second edit and discards only on confirmation', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const original = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  await openEditor(original.id);
+  await fire('input', element => element.id === 'script-title', '保留的本機版');
+  const first = await backend.saveBlueprint({ ...original, title: '第一次變更' });
+  await fire('click', labelled('儲存劇本'));
+  await exactButton('保留本機');
+  expect(container.find(element => element.id === 'script-title')?.value).toBe('保留的本機版');
+  expect((await backend.getBlueprint(original.id))?.title).toBe('第一次變更');
+  const second = await backend.saveBlueprint({ ...first, title: '第二次變更' });
+  await fire('click', labelled('儲存劇本'));
+  expect(container.text).toContain('第二次變更');
+  vi.stubGlobal('confirm', vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true));
+  await exactButton('放棄本機草稿');
+  expect(localStorage.getItem(draftKey(original))).toContain('保留的本機版');
+  await exactButton('放棄本機草稿');
+  expect(container.find(element => element.id === 'script-title')?.value).toBe('第二次變更');
+  expect(localStorage.getItem(draftKey(original))).toBeNull();
+  expect(await backend.getBlueprint(original.id)).toEqual(second);
+});
+
+it('keeps a missing script discoverable from the library and restores all stages without an update', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const original = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  await openEditor(original.id);
+  await press('新增關卡');
+  await press('新增關卡');
+  await fire('input', element => element.id === 'stage-title', '失而復得');
+  await backend.deleteBlueprint(original.id);
+  await fire('click', labelled('儲存劇本'));
+  expect(container.text).toContain('還原並另存');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+  expect(container.text).toContain('還原本機草稿');
+  await openEditor(original.id);
+  await exactButton('還原並另存');
+  expect((await backend.getBlueprint(original.id))?.stages[2].title).toBe('失而復得');
+  expect(localStorage.getItem(draftKey(original))).toBeNull();
+});
+
 it('keeps another tab’s draft and never silently overwrites a newer saved version', async () => {
   const host = await backend.signInHostWithEmail('', '');
   const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
@@ -872,7 +1099,10 @@ it('keeps another tab’s draft and never silently overwrites a newer saved vers
   const otherTab = JSON.stringify({ ...blueprint, title: '其他分頁的草稿' });
   localStorage.setItem(key, otherTab);
   await fire('input', element => element.id === 'stage-title', '未同步草稿');
-  expect(container.text).toContain('暫停自動儲存');
+  expect(container.text).toContain('已另存一份本機草稿');
+  const branch = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
+    .find(name => name?.startsWith(`${key}:`));
+  expect(branch && localStorage.getItem(branch)).toContain('未同步草稿');
   await exactButton('返回');
   await exactButton('不儲存');
   expect(localStorage.getItem(key)).toBe(otherTab);
@@ -885,6 +1115,20 @@ it('keeps another tab’s draft and never silently overwrites a newer saved vers
   expect(localStorage.getItem(key)).toBe(otherTab);
 });
 
+it('finds the local title and stage count even when the library still has a blank first revision', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const base = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  await openEditor(base.id);
+  await fire('input', element => element.id === 'script-title', '三關校園尋寶');
+  await press('新增關卡');
+  await press('新增關卡');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+  await fire('input', labelled('搜尋劇本'), '校園尋寶');
+  expect(container.text).toMatch(/本機草稿待還原.*三關校園尋寶.*共 3 關.*還原本機草稿/s);
+  expect(container.text).not.toContain('找不到符合的劇本');
+  expect(await backend.getBlueprint(base.id)).toEqual(base);
+});
+
 it('keeps empty scripts editable and filters them separately from publishable scripts', async () => {
   const host = await backend.signInHostWithEmail('library@example.test', '');
   const [sample] = await backend.listBlueprints();
@@ -892,7 +1136,7 @@ it('keeps empty scripts editable and filters them separately from publishable sc
   await backend.saveBlueprint({ ...blankBlueprint(host.id), title: '舊測試劇本', description: '請填寫劇本簡介與背景故事。' }, 'insert');
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
   expect(container.text).toContain('繼續編輯');
-  expect(container.text.match(/尚未填寫簡介/g)).toHaveLength(2);
+  expect(container.text).not.toContain('尚未填寫簡介');
   expect(container.text).not.toContain('請填寫劇本簡介');
   expect(container.text).toContain('發布並建立房間');
   await fire('input', labelled('搜尋劇本'), '未命名');

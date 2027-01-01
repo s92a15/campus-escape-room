@@ -2,7 +2,7 @@ import { createContext, memo, useContext, useEffect, useState, type ReactNode } 
 import './reading.css';
 
 const preference = 'campus-quest-zhuyin';
-type Dictionary = typeof import('../../lib/zhuyin');
+type Dictionary = typeof import('../../lib/zhuyinFont');
 const ReadingContext = createContext<Dictionary | null>(null);
 const Controls = createContext<{ enabled: boolean; toggle: () => void } | null>(null);
 
@@ -20,13 +20,14 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     const worker = import.meta.env.PROD && navigator.serviceWorker;
     const uncontrolled = worker && !worker.controller;
-    void import('../../lib/zhuyin').then(loaded => {
+    void import('../../lib/zhuyinFont').then(async loaded => {
       if (cancelled) return;
-      setDictionary(loaded);
+      await loaded.loadFont();
       if (worker && uncontrolled) {
         void worker.ready.then(registration => registration.active?.postMessage({ type: 'zhuyin' }));
       }
-    }, () => {
+      if (!cancelled) setDictionary(loaded);
+    }).catch(() => {
       if (!cancelled) setFailed(true);
     });
     return () => { cancelled = true; };
@@ -42,7 +43,7 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
   return <Controls.Provider value={{ enabled, toggle }}>
     <ReadingContext.Provider value={enabled ? dictionary : null}>
       <div className={enabled && dictionary ? 'reading-scope zhuyin-on' : 'reading-scope'}>
-        {failed && <div className="reading-error" role="alert">注音尚未下載。請連線後重新開啟。<button type="button" onClick={toggle}>先關閉注音</button></div>}
+        {failed && <div className="reading-error" role="alert">注音字型載入失敗，暫用一般字型。請連線後重新開啟。<button type="button" onClick={toggle}>先關閉注音</button></div>}
         {children}
       </div>
     </ReadingContext.Provider>
@@ -74,14 +75,7 @@ export function Reading({ children }: { children: TextPart | TextPart[] }) {
 
 const AnnotatedText = memo(function AnnotatedText({ text, dictionary }: { text: string; dictionary: Dictionary }) {
   if (!/\p{Unified_Ideograph}/u.test(text)) return text;
-  return <bdi className="reading">{dictionary.annotate(text).map(({ character, reading }, index) => {
-    if (!reading) return character;
-    const neutral = reading.startsWith('˙');
-    const tone = reading.match(/[ˊˇˋ]$/)?.[0];
-    return <ruby key={index}>{character}<rt aria-hidden="true">
-      {neutral && <bdi className="neutral">˙</bdi>}
-      {reading.replace(/[˙ˊˇˋ]/, '')}
-      {tone && <bdi>{tone}</bdi>}
-    </rt></ruby>;
-  })}</bdi>;
+  return <bdi className="reading">{dictionary.glyphRuns(text).map(({ text: run, feature }, index) =>
+    feature === 'base' ? run : <bdi key={index} style={{ fontFeatureSettings: `"${feature}"` }}>{run}</bdi>
+  )}</bdi>;
 });

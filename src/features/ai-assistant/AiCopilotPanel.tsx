@@ -1,9 +1,11 @@
-import { useState, type ReactNode } from 'react';
-import { Check, ClipboardCopy, ShieldCheck, Sparkles, Upload, Wand2 } from 'lucide-react';
+import { useState } from 'react';
+import { Check, CircleAlert, CircleCheck, ClipboardCopy, ShieldCheck, Sparkles, TriangleAlert, Upload, Wand2 } from 'lucide-react';
+import type { PublishIssue } from '../../lib/blueprint';
 import { backend } from '../../services/backend';
 import { buildPropImagePrompt } from '../../lib/gameLogic';
 import type {
   AiFieldAssistResult,
+  AiQaIssue,
   AiQaReport,
   AspectRatioOption,
   GameBlueprint,
@@ -21,7 +23,9 @@ interface AiCopilotPanelProps {
   assistLoading: boolean;
   assistError: string;
   onAssist: (field: 'routeRiddle' | 'questionContent' | 'puzzleHints' | 'acceptedAnswers') => void;
-  preflight: ReactNode;
+  preflight: PublishIssue[];
+  onJump: (issue: PublishIssue | AiQaIssue) => void;
+  onPublish: () => void;
   onRetry: () => void;
   qaError: string;
   onApplyText: (text: string) => void;
@@ -43,6 +47,8 @@ export function AiCopilotPanel({
   assistError,
   onAssist,
   preflight,
+  onJump,
+  onPublish,
   onRetry,
   qaError,
   onApplyText,
@@ -329,7 +335,27 @@ export function AiCopilotPanel({
               <ShieldCheck size={16} />
               {qaLoading ? '正在檢查…' : '執行全劇本完整度檢查'}
             </button>
-            {preflight}
+            <strong>{preflight.length ? `發布前待完成 ${preflight.length} 項` : '發布欄位已填妥'}</strong>
+            <div className="qa-list">
+              {[null, ...blueprint.stages].map(item => {
+                const missing = preflight.filter(issue => issue.stage?.id === item?.id);
+                const suggestions = qaReport?.issues.filter(issue => issue.stageId === (item?.id ?? null) && issue.severity !== 'pass') ?? [];
+                const count = missing.length + suggestions.length;
+                const Status = missing.length ? CircleAlert : count ? TriangleAlert : CircleCheck;
+                return <div className="qa-row" key={item?.id ?? 'script'}>
+                  <strong><Status size={17} aria-hidden="true" />{item ? `第 ${item.orderIndex + 1} 關` : '劇本'} · {count ? `${count} 項` : '完成'}</strong>
+                  <div className="flex flex-wrap gap-x-1">
+                    {missing.map(issue => <button type="button" key={issue.message} aria-label={issue.message} title={issue.message}
+                      onClick={() => onJump(issue)}>{issue.field}</button>)}
+                    {suggestions.map(issue => <button type="button" key={issue.id} title={issue.detail}
+                      aria-label={`${item ? `第 ${item.orderIndex + 1} 關` : '劇本'} · ${issue.title}`} onClick={() => onJump(issue)}>
+                      {issue.category === 'hints' ? '補提示' : issue.category === 'preflight' ? '道具' : issue.category === 'pacing' ? '限時' : issue.title}
+                    </button>)}
+                  </div>
+                </div>;
+              })}
+            </div>
+            {!preflight.length && <button type="button" className="btn-outline" onClick={onPublish}>回劇本庫發布</button>}
             {qaError && <p role="alert">{qaError}</p>}
             {qaReport && (
               <>
@@ -339,23 +365,6 @@ export function AiCopilotPanel({
                     預估 {qaReport.estimatedMinutes} 分鐘（不含走路、排隊）· {qaReport.providerLabel}
                   </p>
                 </div>
-                {qaReport.issues.map((issue) => (
-                  <div
-                    key={issue.id}
-                    className={`p-3 rounded-[var(--radius-sm)] border text-sm ${
-                      issue.severity === 'error'
-                        ? 'bg-[var(--danger-bg)] border-[var(--danger)]'
-                        : issue.severity === 'warning'
-                        ? 'bg-[var(--warning-bg)] border-[var(--warning)]'
-                        : 'bg-[var(--success-bg)] border-[var(--success)]'
-                    }`}
-                  >
-                    <p className="font-bold">
-                      [{issue.severity === 'error' ? '必改' : issue.severity === 'warning' ? '建議' : '通過'}] {issue.stageTitle} · {issue.title}
-                    </p>
-                    <p className="text-xs mt-1">{issue.detail}</p>
-                  </div>
-                ))}
               </>
             )}
           </div>

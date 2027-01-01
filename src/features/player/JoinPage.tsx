@@ -70,6 +70,7 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
   const [showPlayers, setShowPlayers] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [canReturn, setCanReturn] = useState(false);
   const [waiting, setWaiting] = useState(() => {
     try { return pendingResume(roomCode); } catch { return null; }
   });
@@ -87,6 +88,28 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
     draftField('room', roomCode);
     draftField('name', limitPlayerName(displayName));
   }, [roomCode, displayName]);
+
+  useEffect(() => {
+    const saved = loadPlayerSession();
+    if (!saved || linkCode || waiting || roomInfo) return;
+    const request = new AbortController();
+    async function checkSession(session: PlayerSession) {
+      const [{ backend }, { computeRemainingSeconds }] = await Promise.all([
+        import('../../services/backend'), import('../../lib/gameLogic'),
+      ]);
+      const state = await backend.getPlayerState(session.roomId, session.sessionToken, request.signal)
+        .catch(async () => {
+          if (request.signal.aborted) return null;
+          const cached = (await import('../../services/offlineGame')).restoreGame(session);
+          return cached && !cached.closed ? { ...cached.state, serverNowMs: Date.now() + cached.offset } : null;
+        });
+      if (!request.signal.aborted) setCanReturn(!!state && state.player.id === session.playerId && state.room.id === session.roomId
+        && !state.isCompleted && !['ENDED', 'ARCHIVED'].includes(state.room.status)
+        && computeRemainingSeconds(state.room, state.serverNowMs) > 0);
+    }
+    void checkSession(saved).catch(() => {});
+    return () => request.abort();
+  }, [linkCode, waiting, roomInfo]);
 
   useEffect(() => {
     applyTheme('campus');
@@ -259,7 +282,6 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
       : teamRequired && !teamError ? 'team-prompt' : null;
     if (target) document.getElementById?.(target)?.scrollIntoView({ block: 'nearest' });
   }, [busy, waiting, roomError, nameError, teamError, showPlayers, teamRequired]);
-  const saved = loadPlayerSession();
 
   return (
     <div className="expedition-join" data-room={!!roomInfo || !!waiting}>
@@ -282,9 +304,6 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
           <header className="join-intro">
             <h2 className="ornament-title"><Reading>{waiting || showPlayers ? '接續遊戲' : teamRequired ? '選擇小隊' : '加入遊戲'}</Reading></h2>
           </header>
-          {saved && !waiting && (
-            <button type="button" className="btn-secondary" onClick={() => navigate('/play')}><Reading>回到遊戲</Reading><ArrowRight size={19}/></button>
-          )}
 
           {!waiting && <form noValidate onSubmit={event => { event.preventDefault(); if (joining) void handleJoin(); }}>
           <fieldset disabled={busy} className="join-form">
@@ -418,9 +437,10 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
                 </button>
               </div>
             )}
-            {joining && <button type="button" className="entry-link" onClick={() => handleJoin(true)}>
-              <Reading>用房碼找回進度</Reading>
-            </button>}
+            {joining && <div className="join-resume">
+              {canReturn && !roomInfo && <button type="button" className="entry-link" onClick={() => navigate('/play')}><Reading>回到遊戲</Reading></button>}
+              <button type="button" className="entry-link" onClick={() => handleJoin(true)}><Reading>{canReturn && !roomInfo ? '用其他房碼' : '用房碼找回進度'}</Reading></button>
+            </div>}
           </fieldset>
           </form>}
 

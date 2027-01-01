@@ -2,20 +2,22 @@ const prefix = `expedition:${self.registration.scope}:`;
 const shell = prefix + version;
 const clues = prefix + 'clues';
 const paths = new Set(files.map(file => new URL(file, self.registration.scope).href));
-const dictionary = [...paths].find(url => /\/zhuyin-[^/]+\.js$/.test(url));
+const readingAssets = new Set([...paths].filter(url => /\/(zhuyinFont-[^/]+\.js|campus-zhuyin-[^/]+\.woff2)$/.test(url)));
 
-async function loadDictionary() {
+async function loadReadingAsset(url) {
   const cache = await caches.open(shell);
-  const hit = await cache.match(dictionary);
+  const hit = await cache.match(url);
   if (hit) return hit;
-  const response = await fetch(dictionary);
-  if (response.ok) await cache.put(dictionary, response.clone()).catch(() => {});
+  const response = await fetch(url);
+  if (response.ok && !response.headers.get('Content-Type')?.includes('text/html')) {
+    await cache.put(url, response.clone()).catch(() => {});
+  }
   return response;
 }
 
 self.addEventListener('install', event => {
   self.skipWaiting();
-  event.waitUntil(caches.open(shell).then(cache => cache.addAll([...paths].filter(url => url !== dictionary).map(url => new Request(url, { cache: 'reload' })))));
+  event.waitUntil(caches.open(shell).then(cache => cache.addAll([...paths].filter(url => !readingAssets.has(url)).map(url => new Request(url, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', event => {
@@ -27,8 +29,10 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('message', event => {
-  if (event.data?.type === 'zhuyin' && dictionary) {
-    event.waitUntil(loadDictionary());
+  if (event.data?.type === 'zhuyin') {
+    const requested = [...readingAssets].filter(url => event.data.url ? url === event.data.url :
+      url.endsWith('.js') || url.includes('/campus-zhuyin-core-'));
+    event.waitUntil(Promise.allSettled(requested.map(loadReadingAsset)));
     return;
   }
   if (event.data?.type !== 'clues' || !Array.isArray(event.data.urls)) return;
@@ -53,8 +57,8 @@ self.addEventListener('fetch', event => {
       if (!response.ok) throw new Error();
       return response;
     }).catch(cached));
-  } else if (request.url === dictionary) {
-    event.respondWith(loadDictionary());
+  } else if (readingAssets.has(request.url)) {
+    event.respondWith(loadReadingAsset(request.url));
   } else if (paths.has(request.url)) {
     event.respondWith(caches.match(request, { cacheName: shell }).then(hit => hit || fetch(request)));
   } else if (['image', 'audio', 'document'].includes(request.destination)) {

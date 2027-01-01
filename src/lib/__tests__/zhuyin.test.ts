@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { createSeedBlueprint } from '../../data/seedBlueprint';
-import { annotate } from '../zhuyin';
+import { annotate, glyphRuns } from '../zhuyin';
 
 it.each([
   ['音樂', 'ㄧㄣ ㄩㄝˋ'], ['快樂', 'ㄎㄨㄞˋ ㄌㄜˋ'], ['樂曲', 'ㄩㄝˋ ㄑㄩˇ'],
@@ -30,6 +30,18 @@ it('resolves adjacent words independently, including overlapping syllable correc
   expect(annotate(text).filter(unit => unit.character === '長' || unit.character === '樂').map(unit => unit.reading))
     .toEqual(['ㄓㄤˇ', 'ㄓㄤˇ', 'ㄔㄤˊ', 'ㄩㄝˋ', 'ㄌㄜˋ']);
   expect(annotate('數一數').map(unit => unit.reading)).toEqual(['ㄕㄨˇ', 'ㄧ', 'ㄕㄨˇ']);
+});
+
+it.each([
+  ['音樂快樂', '樂', ['ss01', 'base']], ['銀行行走', '行', ['ss01', 'base']],
+  ['重要重複', '重', ['base', 'ss01']], ['長大長短', '長', ['base', 'ss01']],
+  ['得分記得還得', '得', ['base', 'ss01', 'ss02']],
+  ['看著睡著的著名畫家著色', '著', ['base', 'ss01', 'ss02', 'ss03']],
+] as const)('selects native glyphs in %s without changing the copied text', (phrase, target, features) => {
+  const text = `🔍「${phrase}」QR 123\n`;
+  const runs = glyphRuns(text);
+  expect(runs.map(run => run.text).join('')).toBe(text);
+  expect(runs.flatMap(run => Array.from(run.text).filter(char => char === target).map(() => run.feature))).toEqual(features);
 });
 
 it('keeps digits, Latin letters, punctuation and unsupported glyphs intact without readings', () => {

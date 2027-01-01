@@ -19,7 +19,7 @@ it('keeps non-join routes, AI and the camera out of the initial production JS gr
   expect(loaded.some(id => id.endsWith('/JoinPage.tsx'))).toBe(true);
   expect(loaded.some(id => id.endsWith('/backend.ts') || id.endsWith('/seedBlueprint.ts'))).toBe(false);
   for (const name of ['HostLoginPage', 'HostDashboardPage', 'BlueprintEditorPage', 'HostConsolePage',
-    'PrintableKitPage', 'ProjectorPage', 'PlayPage', 'AiCopilotPanel', 'html5-qrcode', '/map/scene.js', '/lib/zhuyin.ts']) {
+    'PrintableKitPage', 'ProjectorPage', 'PlayPage', 'AiCopilotPanel', 'html5-qrcode', '/map/scene.js', '/lib/zhuyinFont.ts']) {
     expect(chunks.some(chunk => chunk.isDynamicEntry && chunk.moduleIds.some(id => id.includes(name))), name).toBe(true);
     expect(loaded.some(id => id.includes(name)), name).toBe(false);
   }
@@ -72,17 +72,35 @@ it('keeps non-join routes, AI and the camera out of the initial production JS gr
     expect(await load(scope + chunk.fileName, 'cors')).toBe(scope + chunk.fileName);
   }
   expect(fetch).toHaveBeenCalledOnce();
-  const dictionary = chunks.find(chunk => chunk.moduleIds.some(id => id.includes('unihan-zhuyin.txt')));
+  const dictionary = chunks.find(chunk => chunk.moduleIds.some(id => id.includes('zhuyin-words.txt')));
   if (!dictionary) throw new Error('Missing Zhuyin dictionary');
-  const url = scope + dictionary.fileName;
-  expect(cached.has(url)).toBe(false);
+  const fonts = result.output.filter(file => file.fileName.endsWith('.woff2'));
+  const core = fonts.find(file => file.fileName.includes('campus-zhuyin-core-'));
+  if (!core) throw new Error('Missing core Zhuyin font');
+  expect(fonts.length).toBeGreaterThan(1);
+  expect([dictionary, ...fonts].every(file => !cached.has(scope + file.fileName))).toBe(true);
   network.onLine = true;
-  const response = new Response(dictionary.code);
+  fetch.mockResolvedValueOnce(new Response(dictionary.code)).mockResolvedValueOnce(new Response('core'));
+  await new Promise<void>(resolve => listeners.get('message')?.({ data: { type: 'zhuyin' }, waitUntil: resolve }));
+  expect(fonts.filter(file => cached.has(scope + file.fileName))).toEqual([core]);
+  const extra = fonts.find(file => file.fileName.includes('campus-zhuyin-9000-9FFF-'));
+  if (!extra) throw new Error('Missing extended Zhuyin font');
+  const response = new Response('extra');
   fetch.mockResolvedValueOnce(response);
-  expect(await load(url, 'cors')).toBe(response);
+  expect(await load(scope + extra.fileName, 'cors')).toBe(response);
+  const common = fonts.find(file => file.fileName.includes('campus-zhuyin-common-'));
+  if (!common) throw new Error('Missing common Zhuyin font');
+  const commonUrl = scope + common.fileName;
+  fetch.mockResolvedValueOnce(new Response('fallback page', { headers: { 'Content-Type': 'text/html' } }));
+  await load(commonUrl, 'cors');
+  expect(cached.has(commonUrl)).toBe(false);
+  fetch.mockResolvedValueOnce(new Response('common'));
+  await new Promise<void>(resolve => listeners.get('message')?.({ data: { type: 'zhuyin', url: commonUrl }, waitUntil: resolve }));
   network.onLine = false;
-  expect(await load(url, 'cors')).toBe(url);
-  expect(fetch).toHaveBeenCalledTimes(2);
+  for (const asset of [dictionary, core, extra, common]) {
+    expect(await load(scope + asset.fileName, 'cors')).toBe(scope + asset.fileName);
+  }
+  expect(fetch).toHaveBeenCalledTimes(6);
   const respondWith = vi.fn();
   listeners.get('fetch')?.({ request: { method: 'GET', headers: new Headers({ Authorization: 'fixture' }) }, respondWith });
   expect(respondWith).not.toHaveBeenCalled();

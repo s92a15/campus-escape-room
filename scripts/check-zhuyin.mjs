@@ -11,18 +11,15 @@ let screens = 0;
 try {
   const page = await browser.newPage({ reducedMotion: 'reduce', serviceWorkers: 'block', hasTouch: true });
   page.setDefaultTimeout(6000);
-  await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
-    const mask = document.createElement('style');
-    mask.textContent = '.entry-hint,.game-rules p,.lobby-roster p,.player-content .map-rules p,.reward-note > p,.report-summary .whitespace-pre-wrap,.app-dialog p:not([role]) {visibility:hidden}';
-    document.head.append(mask);
-  }));
   page.on('pageerror', error => problems.add(error.message));
-  let dictionaries = 0;
+  const downloads = [];
+  let rejectFont = false;
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     const file = url.pathname.slice(1) || 'index.html';
     if (url.origin !== 'https://game.test' || !files.has(file)) return route.abort();
-    if (file.startsWith('assets/zhuyin-')) dictionaries++;
+    if (file.startsWith('assets/zhuyinFont-') || file.endsWith('.woff2')) downloads.push(file);
+    if (rejectFont && file.endsWith('.woff2')) return route.abort();
     return route.fulfill({ path: `dist/${file}` });
   });
 
@@ -44,14 +41,35 @@ try {
     await ready(selector);
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
-      const errors = await page.evaluate(async primary => {
+      const errors = await page.evaluate(async ({ primary, screen }) => {
         await document.fonts.ready;
         const failures = [];
         const scope = document.querySelector('dialog[open]') ?? document;
         const rect = element => element.getBoundingClientRect();
         const visible = selector => [...scope.querySelectorAll(selector)].filter(element => rect(element).width > 0);
+        if (document.querySelector('ruby,rt')) failures.push('external annotation');
         if (document.documentElement.scrollWidth > innerWidth) failures.push('page overflow');
+        if (['default', 'join', 'return'].includes(screen)) {
+          if (document.documentElement.scrollHeight > innerHeight) failures.push(`join page scroll ${document.documentElement.scrollHeight - innerHeight}px`);
+          const title = scope.querySelector('.ornament-title');
+          if (rect(title).height > parseFloat(getComputedStyle(title).lineHeight) * 1.25 || title.scrollWidth > title.clientWidth) failures.push('wrapped join title');
+          const submit = scope.querySelector('.join-submit');
+          if (innerWidth <= 860 && rect(scope.querySelector('.join-sample')).bottom > rect(submit).top) failures.push('sample behind submit');
+        }
+        for (const label of visible('.player-nav .reading, .enter-button .reading')) {
+          const bounds = rect(label.closest('button'));
+          if (bounds.bottom - rect(label).bottom < 6 || rect(label).left - bounds.left < 4 || bounds.right - rect(label).right < 4) failures.push(`label against button edge: ${label.textContent}`);
+        }
         if (document.querySelector('.player-shell') && document.documentElement.scrollHeight > innerHeight + 1) failures.push('page scroll');
+        const player = document.querySelector('.zhuyin-on .player-content');
+        if (player && ['map', 'route', 'choices', 'reward', 'arrival code', 'password', 'badges'].includes(screen)) {
+          if (player.scrollHeight > player.clientHeight) failures.push(`player scroll ${player.scrollHeight - player.clientHeight}px`);
+        }
+        if (innerWidth >= 1024) {
+          for (const heading of visible('.game-logo h1,.map-heading h1,.stage-page h1,.report-scroll h1')) {
+            if (heading.clientHeight > parseFloat(getComputedStyle(heading).lineHeight) * 1.25) failures.push('wrapped desktop title');
+          }
+        }
         for (const query of primary) {
           const items = visible(query);
           if (!items.length) failures.push(`missing ${query}`);
@@ -69,12 +87,12 @@ try {
           const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
           while (walker.nextNode()) {
             const node = walker.currentNode;
-            if (!/\p{Unified_Ideograph}/u.test(node.data) || node.parentElement.closest('ruby,.sr-only,.code-slots,svg')) continue;
+            if (!/\p{Unified_Ideograph}/u.test(node.data) || node.parentElement.closest('.reading,.sr-only,.code-slots,svg')) continue;
             const text = names.reduce((value, name) => value.replaceAll(name, ''), node.data);
             if (/\p{Unified_Ideograph}/u.test(text) && rect(node.parentElement).width) failures.push(`unannotated: ${text.slice(0, 24)}`);
           }
         }
-        for (const element of visible('button,summary,input,.code-slots,ruby,.map-pin small,.player-dock')) {
+        for (const element of visible('button,summary,input,.code-slots,.reading,.map-pin small,.player-dock')) {
           const box = rect(element);
           const label = element.className || element.textContent.slice(0, 12);
           if (box.left < -1 || box.right > innerWidth + 1) failures.push(`${label} outside viewport`);
@@ -82,7 +100,7 @@ try {
           if (element.matches('button,summary,.code-slots') && element.scrollWidth > element.clientWidth + 2) failures.push(`${label} overflow ${element.scrollWidth}/${element.clientWidth}`);
           if (element.matches('.stage-choice') && element.scrollHeight > element.clientHeight + 2) failures.push('stage description taller than button');
           if (element.matches('button') && parseFloat(getComputedStyle(element).fontSize) < 14) failures.push(`${label} font`);
-          const button = element.matches('ruby') && element.closest('button:not(.map-pin)');
+          const button = element.matches('.reading') && element.closest('button:not(.map-pin)');
           if (button) {
             const bounds = rect(button);
             if (box.left < bounds.left - 1 || box.right > bounds.right + 1 || box.top < bounds.top - 1 || box.bottom > bounds.bottom + 1) failures.push(`${label} outside button`);
@@ -104,7 +122,7 @@ try {
           if (dock && rect(dock).height > innerHeight / 3) failures.push('answer dock too tall');
         }
         return failures;
-      }, targets);
+      }, { primary: targets, screen: name });
       for (const error of errors) problems.add(`${width} ${name}: ${error}`);
     }
     screens++;
@@ -123,6 +141,7 @@ try {
       const stages = current.blueprintSnapshot.stages;
       if (next === 'WAITING') {
         data.progress = [];
+        current.blueprintSnapshot.introContent = '音樂快樂、銀行行走、重要重複、長大長短。';
         stages[0].choices.push('穿過長廊，繞過大操場後到音樂教室前面集合。');
         stages[1].arrivalCode = 'SCHOOL'.repeat(4);
         stages[1].acceptedAnswers = ['校園音樂教室'];
@@ -138,56 +157,89 @@ try {
       for (const name of Object.keys(localStorage)) if (name.startsWith('expedition:v1:')) localStorage.removeItem(name);
     }, status);
     await page.reload();
-    await ready('.zhuyin-on ruby');
+    await ready('.zhuyin-on .reading');
   }
 
   await page.goto('https://game.test/');
   await check('default', '.zhuyin-button[aria-pressed=false]');
-  assert.equal(dictionaries, 0);
+  assert.deepEqual(downloads, []);
+  rejectFont = true;
   await press('.zhuyin-button');
-  await check('join', '.join-intro rt', ['.scan-button', '#player-name', '.join-form .entry-link']);
+  await ready('.reading-error');
+  assert.equal(await page.locator('.reading, .zhuyin-on').count(), 0);
+  assert.equal(await page.locator('.ornament-title').innerText(), '加入遊戲');
+  await press('.reading-error button');
+  rejectFont = false;
+  downloads.length = 0;
+  await press('.zhuyin-button');
+  await check('join', '.join-intro .reading', ['.scan-button', '#player-name', '.join-form .entry-link']);
+  assert.equal(downloads.length, 1, downloads.join(', '));
+  assert.match(downloads[0], /campus-zhuyin-core-.*\.woff2/);
+  const client = await page.context().newCDPSession(page);
+  await client.send('DOM.enable');
+  await client.send('CSS.enable');
+  const { root } = await client.send('DOM.getDocument');
+  const { nodeId } = await client.send('DOM.querySelector', { nodeId: root.nodeId, selector: '.ornament-title .reading' });
+  const { fonts } = await client.send('CSS.getPlatformFontsForNode', { nodeId });
+  assert.ok(fonts.some(font => font.isCustomFont && font.glyphCount === 4 && font.familyName.startsWith('Campus Zhuyin')), JSON.stringify(fonts));
+  await client.detach();
+  await page.evaluate(async () => {
+    await document.fonts.load('20px "Campus Zhuyin Common"', '貓');
+    await document.fonts.load('20px "Campus Zhuyin Extended"', '龘');
+  });
+  assert.equal(downloads.length, 3, downloads.join(', '));
+  assert.match(downloads[1], /campus-zhuyin-common-/);
+  assert.match(downloads[2], /campus-zhuyin-9000-9FFF-/);
   await page.reload();
-  await ready('.zhuyin-button[aria-pressed=true] rt');
+  await ready('.zhuyin-button[aria-pressed=true] .reading');
   await press('.join-sample button');
-  await check('sample', '.sample-script rt');
+  await check('sample', '.sample-script .reading');
   await press('dialog[open] [aria-label="關閉視窗"]');
   await press('.code-heading button');
   await press('.join-form .entry-link');
-  await check('resume', '#resume-list summary rt', ['#resume-list summary', '#resume-list button:first-child', '.join-form .entry-link']);
+  await check('resume', '#resume-list summary .reading', ['#resume-list summary', '#resume-list button:first-child', '.join-form .entry-link']);
   assert.equal(await page.locator('#player-name,.enter-button').count(), 0);
   await press('.join-form .entry-link');
   await enter('#player-name', '松果夥伴');
-  await check('team', '#team-prompt rt', ['#team-prompt', '.team-options button']);
+  await check('team', '#team-prompt .reading', ['#team-prompt', '.team-options button']);
   await room('WAITING');
   await press('.enter-button');
   await press('.join-form button[aria-pressed]');
   await press('.enter-button');
-  await check('lobby', '.lobby rt', ['.lobby > strong', '.lobby .zhuyin-button', '.lobby > button']);
-  assert.equal(await page.locator('.squad-flag p:first-of-type rt').count(), 0);
+  await check('lobby', '.lobby .reading', ['.lobby > strong', '.lobby .zhuyin-button', '.lobby > button']);
+  assert.equal(await page.locator('.squad-flag p:first-of-type .reading').count(), 0);
+  await page.goto('https://game.test/');
+  await check('return', '.join-resume button:nth-child(2) .reading', ['.join-resume button', '.enter-button']);
+  await press('.join-resume button:first-child');
+  await ready('.lobby .reading');
   await room('PLAYING');
-  await check('map', '.stage-choice rt', ['.map-heading button', '.map-pages button', '.map-pin', '.player-nav button']);
+  await check('map', '.stage-choice .reading', ['.map-heading button', '.map-pages button', '.map-pin', '.player-nav button']);
   await press('.zhuyin-button');
   await check('plain map', '.zhuyin-button[aria-pressed=false]', ['.map-heading button', '.map-pin', '.player-nav button']);
   await press('.zhuyin-button');
   await press('.map-intro summary');
   await press('.map-pages > button:last-child');
-  await check('intro and final pin', '.map-intro[open] p rt');
+  await check('intro and final pin', '.map-intro[open] p .reading');
+  const intro = page.locator('.map-intro p .reading');
+  assert.equal(await intro.textContent(), '音樂快樂、銀行行走、重要重複、長大長短。');
+  assert.deepEqual(await intro.locator('bdi').evaluateAll(nodes => nodes.map(node => [node.textContent, getComputedStyle(node).fontFeatureSettings])),
+    ['樂', '行', '重', '長'].map(char => [char, '"ss01"']));
   await press('.map-heading button');
-  await check('route', '.puzzle-note rt', ['.puzzle-note > p', '.hint-strip button']);
+  await check('route', '.puzzle-note .reading', ['.puzzle-note > p', '.hint-strip button']);
   await press('.arrival-bar .btn-primary');
   const puzzle = ['.stage-page h1', '.puzzle-note > p', '.puzzle-choices button', '.puzzle-hints summary'];
-  await check('choices', '.answer-bar rt', puzzle);
+  await check('choices', '.answer-bar .reading', puzzle);
   await press('.zhuyin-button');
   await check('plain choices', '.zhuyin-button[aria-pressed=false]', puzzle);
   await press('.zhuyin-button');
   await press('.puzzle-hints summary');
   await press('.hint-strip button');
-  await check('confirm hint', 'dialog[open] .btn-primary rt');
+  await check('confirm hint', 'dialog[open] .btn-primary .reading');
   await press('dialog[open] .btn-primary');
-  await check('hint', '.hint-strip p rt');
+  await check('hint', '.hint-strip p .reading');
   await press('.stage-page button[aria-pressed]');
   await press('.answer-bar button');
-  await check('reward', '.reward-note rt', ['.reward-score summary', '.reward-note .font-bold']);
+  await check('reward', '.reward-note .reading', ['.reward-score summary', '.reward-note .font-bold']);
   await press('.arrival-bar .btn-primary');
   await check('arrival code', '#arrival-code-input', ['.puzzle-note > p', '.hint-strip button', '.arrival-bar label']);
   await enter('#arrival-code-input', 'SCHOOL'.repeat(4));
@@ -197,35 +249,35 @@ try {
   assert.equal(await page.locator('.answer-bar .code-slots > div').count(), 6);
   await enter('#puzzle-answer-input', '樹葉樹葉樹葉');
   await press('.zhuyin-button');
-  assert.equal(await page.locator('ruby').count(), 0);
+  assert.equal(await page.locator('.reading').count(), 0);
   assert.equal(await page.locator('#puzzle-answer-input').inputValue(), '樹葉樹葉樹葉');
   await press('.zhuyin-button');
   await press('.answer-bar button');
-  await check('feedback', '.answer-bar [data-feedback] rt', ['.answer-bar [data-feedback]', '.answer-bar label']);
+  await check('feedback', '.answer-bar [data-feedback] .reading', ['.answer-bar [data-feedback]', '.answer-bar label']);
   await press('.player-nav button:last-child');
   await check('badges', '.player-content .grid .emblem');
   await press('.player-nav button:first-child');
   await press('.stage-choice:nth-child(3)');
   await press('.arrival-bar .btn-primary');
-  await check('scanner', 'dialog[open] form rt');
+  await check('scanner', 'dialog[open] form .reading');
   await press('dialog[open] [aria-label="關閉視窗"]');
   await press('.hud-row button[aria-label="離開房間"]');
-  await check('leave', 'dialog[open] .btn-primary rt');
+  await check('leave', 'dialog[open] .btn-primary .reading');
   await room('PAUSED');
-  await check('paused', '.fixed .surface-panel rt', ['.fixed h1', '.fixed .entry-link']);
+  await check('paused', '.fixed .surface-panel .reading', ['.fixed h1', '.fixed .entry-link']);
   assert.equal(await page.locator('.answer-bar, .arrival-bar').count(), 0);
   await room('timeout');
-  await check('timeout', 'main section[role=status] rt', ['.timeout-page h1', '.timeout-page .btn-outline']);
+  await check('timeout', 'main section[role=status] .reading', ['.timeout-page h1', '.timeout-page .btn-outline']);
   await room('complete');
-  await check('success', '.report-summary .whitespace-pre-wrap rt', ['.final-score', '.report-summary .btn-secondary']);
+  await check('success', '.report-summary .whitespace-pre-wrap .reading', ['.final-score', '.report-summary .btn-secondary']);
   await room('ENDED');
   await press('.report-details summary');
-  await check('report', '.report-details[open] .score-lines rt');
-  assert.equal(await page.locator('.standings li strong rt').count(), 0);
+  await check('report', '.report-details[open] .score-lines .reading');
+  assert.equal(await page.locator('.standings li strong .reading').count(), 0);
   await press('.zhuyin-button');
   await page.reload();
   await ready('.report-scroll .zhuyin-button[aria-pressed=false]');
-  assert.equal(await page.locator('ruby').count(), 0);
+  assert.equal(await page.locator('.reading').count(), 0);
   console.log(`${screens} screens × ${sizes.map(size => size.join('×')).join(', ')} px`);
   assert.deepEqual([...problems], []);
 } finally {

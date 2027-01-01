@@ -352,4 +352,22 @@ describe('game rules', () => {
     await expect(game.saveBlueprint({ ...latest, props: [{ ...original.props[0], stageId: 'missing' }] })).rejects.toThrow();
     expect(await game.getBlueprint(original.id)).toEqual(latest);
   });
+
+  it.runIf(Boolean(globalThis.navigator?.locks))('refreshes player presence without overwriting a concurrent script insert', async () => {
+    const { room, join, host } = await fixture();
+    const session = await join('小溪');
+    const [original] = await game.listBlueprints();
+    const before = (await host()).players[0].lastSeenAt;
+    vi.advanceTimersByTime(21000);
+    let save!: Promise<GameBlueprint>;
+    let heartbeat!: ReturnType<typeof game.getPlayerState>;
+    await navigator.locks.request('campus_escape_room_local_db_v1', async () => {
+      save = game.saveBlueprint({ ...original, id: 'new-script' }, 'insert');
+      heartbeat = game.getPlayerState(room.id, session.sessionToken);
+      expect((await host()).players[0].lastSeenAt).toBe(before);
+    });
+    const [created] = await Promise.all([save, heartbeat]);
+    expect(await game.getBlueprint(created.id)).toEqual(created);
+    expect((await host()).players[0].lastSeenAt).not.toBe(before);
+  });
 });

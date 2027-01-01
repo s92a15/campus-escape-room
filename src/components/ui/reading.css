@@ -1,30 +1,26 @@
 .reading-scope { display: contents; }
 .reading-error { text-align: center; background: var(--warning-bg); color: var(--warning); }
-.reading-error button { text-decoration: underline; font-weight: 700; }
+.reading-error button { min-height: 44px; text-decoration: underline; font-weight: 700; }
 .zhuyin-button { min-height: 44px; font-size: 1rem; font-weight: 700; white-space: nowrap; }
 .zhuyin-button[aria-pressed='true'] { color: var(--primary); box-shadow: inset 0 -3px var(--primary); }
 .join-tools .zhuyin-button { margin-right: auto; }
 .player-hud .hud-row > .zhuyin-button { flex-basis: auto; padding-inline: 5px; }
 
 .zhuyin-on { overflow-wrap: anywhere; }
-.reading { min-width: 0; white-space: inherit; letter-spacing: normal; }
-.reading ruby {
-  display: inline-flex; align-items: center; vertical-align: middle;
-  height: max(2.08em, 32px); line-height: 1; white-space: nowrap;
+.reading {
+  min-width: 0; white-space: inherit; letter-spacing: normal;
+  font-family: var(--font-zhuyin), var(--font-body);
+  font-size: max(16px, 1.1em); font-synthesis: none;
+  text-shadow: none; -webkit-text-stroke: 0;
 }
-.reading rt {
-  display: block; position: relative; writing-mode: vertical-rl; text-orientation: upright;
-  font: 500 max(.56em, 9px)/1 var(--font-body); margin: 0 .64em 0 .08em;
-  text-shadow: none; -webkit-text-stroke: 0; user-select: none;
-}
-.reading rt > bdi {
-  position: absolute; writing-mode: horizontal-tb; top: 60%; left: 100%;
-  translate: 0 -50%; font-weight: 700; text-align: center; width: .68em;
-}
-.reading rt > .neutral { top: -.25em; left: 0; width: 1em; }
 .zhuyin-on :is(.btn-outline,.btn-primary,.btn-secondary) { white-space: normal; padding-block: 6px; }
 .zhuyin-on .field-input { min-width: 0; }
 .zhuyin-on .join-tools { flex-wrap: wrap; }
+.zhuyin-on .join-tools .btn-outline { min-height: 46px; white-space: nowrap; }
+.zhuyin-on .ornament-title { font-size: clamp(23px, 2vw, 27px); gap: 8px; }
+.zhuyin-on .ornament-title .reading { flex: none; white-space: nowrap; }
+.zhuyin-on .join-sample { font-size: 14px; }
+.zhuyin-on .join-submit .enter-button { min-height: 52px; }
 .zhuyin-on .game-logo h1 { font-size: clamp(32px, 9vw, 60px); }
 .zhuyin-on .ribbon { margin-top: .55em; }
 .zhuyin-on .ribbon span { padding: .25em .75em; }
@@ -32,12 +28,23 @@
 .zhuyin-on .app-dialog { max-height: 90dvh; overflow-y: auto; }
 .zhuyin-on .app-dialog > :last-child { max-height: none; overflow: visible; }
 .zhuyin-on .app-dialog button { min-height: 44px; }
+.zhuyin-on .app-dialog label:has(> input[type='file']) { min-height: 48px; }
 
+@media (min-width: 861px) and (max-height: 800px) {
+  .zhuyin-on .expedition-join { padding-block: 18px 24px; }
+  .zhuyin-on .join-world { padding-block: 8px; }
+  .zhuyin-on .join-sheet { gap: 8px; padding-block: 20px; }
+  .zhuyin-on .join-form { gap: 9px; }
+}
+@media (min-width: 540px) and (max-width: 860px) {
+  .zhuyin-on .join-tools .btn-outline { font-size: 15px; padding-inline: 8px; }
+}
 @media (max-width: 539px) {
   .reading-scope .join-tools .btn-outline { padding-inline: 6px; font-size: 14px; gap: 4px; }
-  .zhuyin-on .join-tools { justify-content: center; }
+  .zhuyin-on .join-tools { justify-content: center; gap: 4px; }
+  .zhuyin-on .join-tools .btn-outline { padding-inline: 3px; }
   .zhuyin-on .join-tools .zhuyin-button { margin-right: 0; }
-  .zhuyin-on .join-tools > :last-child svg { display: none; }
+  .zhuyin-on .join-tools svg { display: none; }
   .zhuyin-on .join-form .scan-button { font-size: 15px; padding-inline: 6px; gap: 5px; }
   .zhuyin-on .ornament-title { font-size: 23px; gap: 6px; }
 }

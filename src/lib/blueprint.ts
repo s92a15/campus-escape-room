@@ -2,7 +2,7 @@ import { THEMES } from '../themes/themes';
 import type { GameBlueprint, PuzzleHint, StageBlueprint } from '../types/domain';
 import { generateArrivalToken, generateId, normalizeAnswer } from './gameLogic';
 
-export function draftKey(blueprint: GameBlueprint) {
+export function draftKey(blueprint: Pick<GameBlueprint, 'ownerId' | 'id'>) {
   return `campus_escape_draft:${blueprint.ownerId}:${blueprint.id}`;
 }
 
@@ -51,37 +51,37 @@ export function blueprintDescription(blueprint: GameBlueprint) {
 }
 
 type StageSection = '關卡' | '抵達' | '題目' | '答案' | '提示';
-type PublishIssue = { message: string } & (
-  | { section: '劇本'; stage?: never }
-  | { section: StageSection; stage: StageBlueprint }
+export type PublishIssue = { message: string } & (
+  | { section: '劇本'; stage?: never; field: '標題' | '簡介' | '限時' | '新增關卡' }
+  | { section: StageSection; stage: StageBlueprint; field: '名稱' | '謎語' | '題目' | '暗號' | 'QR' | '答案' | '選項' | '提示' }
 );
 
 export function publishIssues(blueprint: GameBlueprint) {
   const issues: PublishIssue[] = [];
   const missing = (value: string, placeholder: string) => !value.trim() || value.trim() === placeholder;
-  if (missing(blueprint.title, '全新校園密室劇本')) issues.push({ section: '劇本', message: '填寫劇本標題' });
-  if (!blueprintDescription(blueprint)) issues.push({ section: '劇本', message: '填寫劇本簡介' });
+  if (missing(blueprint.title, '全新校園密室劇本')) issues.push({ section: '劇本', field: '標題', message: '填寫劇本標題' });
+  if (!blueprintDescription(blueprint)) issues.push({ section: '劇本', field: '簡介', message: '填寫劇本簡介' });
   if (!Number.isInteger(blueprint.timeLimitSec / 60) || blueprint.timeLimitSec < 300 || blueprint.timeLimitSec > 14400) {
-    issues.push({ section: '劇本', message: '設定限時（5–240 整數分鐘）' });
+    issues.push({ section: '劇本', field: '限時', message: '設定限時（5–240 整數分鐘）' });
   }
-  if (!blueprint.stages.some(stage => !stage.isFinalStage)) issues.push({ section: '劇本', message: '新增一般關卡' });
+  if (!blueprint.stages.some(stage => !stage.isFinalStage)) issues.push({ section: '劇本', field: '新增關卡', message: '新增一般關卡' });
   for (const stage of blueprint.stages) {
-    const add = (section: StageSection, task: string) => {
-      issues.push({ stage, section, message: `第 ${stage.orderIndex + 1} 關 · ${task}` });
+    const add = (section: StageSection, field: Extract<PublishIssue, { stage: StageBlueprint }>['field'], task: string) => {
+      issues.push({ stage, section, field, message: `第 ${stage.orderIndex + 1} 關 · ${task}` });
     };
-    if (missing(stage.title, '第一關：起點線索') || /^新關卡 \d+$/.test(stage.title.trim())) add('關卡', '填寫關卡名稱');
-    if (missing(stage.routeRiddle, '請寫下引導玩家前往此關卡所在地的謎語。')) add('抵達', '填寫目的地謎語');
-    if (missing(stage.questionContent, '請輸入解謎題目內容。')) add('題目', '填寫題目');
-    if (stage.arrivalMode === 'LOCATION_CODE' && missing(stage.arrivalCode.toUpperCase(), 'CODE')) add('抵達', '設定地點暗號');
-    if (stage.arrivalMode === 'QR_CODE' && !stage.arrivalToken.trim()) add('抵達', '補上抵達 QR 或更換驗證方式');
+    if (missing(stage.title, '第一關：起點線索') || /^新關卡 \d+$/.test(stage.title.trim())) add('關卡', '名稱', '填寫關卡名稱');
+    if (missing(stage.routeRiddle, '請寫下引導玩家前往此關卡所在地的謎語。')) add('抵達', '謎語', '填寫目的地謎語');
+    if (missing(stage.questionContent, '請輸入解謎題目內容。')) add('題目', '題目', '填寫題目');
+    if (stage.arrivalMode === 'LOCATION_CODE' && missing(stage.arrivalCode.toUpperCase(), 'CODE')) add('抵達', '暗號', '設定地點暗號');
+    if (stage.arrivalMode === 'QR_CODE' && !stage.arrivalToken.trim()) add('抵達', 'QR', '補上抵達 QR 或更換驗證方式');
     const answers = stage.acceptedAnswers;
-    if (!answers.length || answers.some(answer => !normalizeAnswer(answer, stage.matchOptions))) add('答案', '設定正確答案');
-    else if (answers.length === 1 && answers[0].trim() === '1234') add('答案', '更換預設答案 1234');
+    if (!answers.length || answers.some(answer => !normalizeAnswer(answer, stage.matchOptions))) add('答案', '答案', '設定正確答案');
+    else if (answers.length === 1 && answers[0].trim() === '1234') add('答案', '答案', '更換預設答案 1234');
     if (stage.questionType !== 'PASSWORD' && (new Set(stage.choices).size < 2 || answers.some(answer => !stage.choices.includes(answer)))) {
-      add('答案', '至少兩個選項，正解須在其中');
+      add('答案', '選項', '至少兩個選項，正解須在其中');
     }
-    if (stage.questionType === 'SINGLE_CHOICE' && answers.length > 1) add('答案', '單選題只選一個正解');
-    if (stage.puzzleHints.some(hint => !hint.content.trim() && !hint.imageUrl)) add('提示', '補上或移除空白提示');
+    if (stage.questionType === 'SINGLE_CHOICE' && answers.length > 1) add('答案', '答案', '單選題只選一個正解');
+    if (stage.puzzleHints.some(hint => !hint.content.trim() && !hint.imageUrl)) add('提示', '提示', '補上或移除空白提示');
   }
   return issues;
 }

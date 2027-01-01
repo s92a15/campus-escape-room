@@ -318,7 +318,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
   if (state.room.status === 'WAITING') {
     const teammates = new Set(state.player.teamName ? state.player.teamMembers : []);
     teammates.delete(state.player.displayName);
-    const roster = new Set(state.joinedNames ?? state.leaderboard.flatMap(entry => entry.memberNames));
+    const roster = new Set([...(state.joinedNames ?? []), ...state.leaderboard.flatMap(entry => entry.memberNames)]);
     roster.add(state.player.displayName);
     for (const name of teammates) roster.add(name);
     const otherTeams = state.room.playMode === 'TEAM'
@@ -351,11 +351,11 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
             <h2 className="font-bold"><Reading>{state.room.playMode === 'TEAM' ? '團隊賽' : '個人賽'} · 共 {state.totalRequired} 關 · 限時 {formatDurationMs(state.room.timeLimitSec * 1000)}</Reading></h2>
             <GameRules state={state}/>
           </section>
-          <details className="lobby-roster text-sm text-left">
+          {otherTeams.length || others.length ? <details className="lobby-roster text-sm text-left">
             <summary><Reading>已加入 {roster.size} 人</Reading></summary>
             {otherTeams.map(team => <p key={team.participantId}><strong>{team.name}：</strong>{team.memberNames.join('、')}</p>)}
             {others.length > 0 && <p><Reading>{state.room.playMode === 'TEAM' ? '尚未分隊' : '其他玩家'}：</Reading>{others.join('、')}</p>}
-          </details>
+          </details> : <p className="text-sm"><Reading>已加入 {roster.size} 人</Reading></p>}
           <div className="flex flex-wrap justify-center gap-2"><SoundButton /><ZhuyinButton /></div>
           <button
             type="button"
@@ -639,7 +639,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
         )}
 
         {activeTab === 'badges' && (
-          <section className="flex flex-col gap-5">
+          <section className="badge-collection flex flex-col gap-5">
             <div>
               <h1 className="text-xl font-bold"><Reading>徽章收藏牆</Reading></h1>
               <p className="text-sm text-[var(--ink-muted)] mt-0.5 tabular-nums">
@@ -650,7 +650,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               {state.stages.map((s) => (
                 <div key={s.id} className="surface-panel p-4 flex flex-col items-center text-center gap-2">
-                  <BadgeEmblem badge={s.badgeConfig} themeId={state.room.themeId} unlocked={s.status === 'CLEARED'} size="lg" />
+                  <BadgeEmblem badge={s.badgeConfig} themeId={state.room.themeId} unlocked={s.status === 'CLEARED'} size={reading ? 'sm' : 'lg'} />
                   <p className="font-bold text-sm"><Reading>{s.badgeConfig.label}</Reading></p>
                   <p className="text-xs text-[var(--ink-muted)]"><Reading>{s.title}</Reading></p>
                 </div>

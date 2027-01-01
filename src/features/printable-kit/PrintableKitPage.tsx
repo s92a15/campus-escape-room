@@ -48,7 +48,7 @@ export function PrintableKitPage() {
       <main className="print-container max-w-[820px] mx-auto px-4 py-6">
         <p className="no-print mb-4">A4 直式 · 原始比例 · 保留 QR 白邊</p>
         {/* 第 1 頁：各關卡到達驗證 QR */}
-        {bp.stages.map((stage, idx) => (
+        {bp.stages.map((stage, idx) => stage.arrivalMode !== 'SELF_CONFIRM' && (
           <section key={stage.id} className="print-sheet flex flex-col items-center justify-between text-center gap-6">
             <div className="station-heading">
               {bp.themeId === 'campus' ? <WindRose /> : <img className="station-art" src={themeArt[bp.themeId]} alt=""/>}
@@ -66,13 +66,11 @@ export function PrintableKitPage() {
                 <p className="text-lg font-bold">用遊戲掃碼看題目</p>
                 <p className="text-sm font-mono-code text-[var(--ink-muted)]">驗證代碼：{stage.arrivalToken}</p>
               </div>
-            ) : stage.arrivalMode === 'LOCATION_CODE' ? (
+            ) : (
               <div className="station-code border-2 border-[var(--border-strong)] rounded-[var(--radius-md)] bg-[var(--surface-muted)]">
                 <p className="text-lg mb-3">現場地點暗號</p>
                 <p className="text-5xl font-bold font-mono-code tracking-widest">{stage.arrivalCode}</p>
               </div>
-            ) : (
-              <p className="text-lg">按「我到了，開始解謎」</p>
             )}
 
             <div className="w-full pt-4 border-t border-[var(--border)] text-sm text-left flex justify-between gap-4">

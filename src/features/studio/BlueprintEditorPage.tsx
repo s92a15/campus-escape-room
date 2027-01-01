@@ -1,12 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Link2, Map, Plus, Printer, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
 import { backend } from '../../services/backend';
 import { errorMessage, showError, useAction } from '../../lib/useAction';
 import { applyTheme, themeArt, THEME_LIST, THEMES } from '../../themes/themes';
 import { BadgeEmblem } from '../../components/ui/BadgeEmblem';
 import { computeAnswerSlotCount, generateCode, generateId } from '../../lib/gameLogic';
-import { blankStage, publishIssues, stageLabel } from '../../lib/blueprint';
+import { blankStage, draftKey, publishIssues, stageLabel, type PublishIssue } from '../../lib/blueprint';
+import { readDraft } from './studioDraft';
 import { useStudioDraft } from './useStudioDraft';
 import { HintEditor } from './HintEditor';
 import { HostSession } from '../auth/HostSession';
@@ -14,6 +15,7 @@ import { ModalDialog } from '../../components/ui/ModalDialog';
 import type {
   AiFieldAssistRequest,
   AiFieldAssistResult,
+  AiQaIssue,
   AiQaReport,
   ArrivalMode,
   GameBlueprint,
@@ -27,28 +29,43 @@ import '../../styles/host.css';
 const AiCopilotPanel = lazy(() => import('../ai-assistant/AiCopilotPanel').then(module => ({ default: module.AiCopilotPanel })));
 const sections = ['劇本', '關卡', '抵達', '題目', '答案', '提示', '過關', 'AI 助手'] as const;
 type Section = typeof sections[number];
+type AiTab = 'assist' | 'props' | 'qa';
+
+const targets = {
+  標題: '#script-title', 簡介: '#script-description', 限時: '#script-limit', 新增關卡: '.stage-index button',
+  名稱: '#stage-title', 謎語: '#route-riddle', 題目: '#question-content', 暗號: '[aria-label="地點暗號"]',
+  QR: '.editor-fields [aria-pressed="true"]', 選項: '[aria-label="新選項文字"]', 提示: '.hint-row:not([hidden]) textarea',
+  答案: '[aria-label="新增可接受答案"], [aria-label^="正確答案："]',
+} satisfies Record<PublishIssue['field'], string>;
 
 export { reconcileSave } from './useStudioDraft';
 
 export function BlueprintEditorPage() {
   const { blueprintId } = useParams();
-  return blueprintId ? <HostSession><LoadEditor key={blueprintId} id={blueprintId} /></HostSession> : null;
+  const [params] = useSearchParams();
+  const branch = params.get('draft');
+  return blueprintId ? <HostSession><LoadEditor key={`${blueprintId}:${branch}`} id={blueprintId} branch={branch} /></HostSession> : null;
 }
 
-function LoadEditor({ id }: { id: string }) {
+function LoadEditor({ id, branch }: { id: string; branch: string | null }) {
   const navigate = useNavigate();
-  const [initial, setInitial] = useState<GameBlueprint>();
+  const [loaded, setLoaded] = useState<{ initial: GameBlueprint; missing: boolean; storageKey: string }>();
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
-    backend.getBlueprint(id).then(loaded => {
+    backend.getBlueprint(id).then(async saved => {
+      const ownerId = saved?.ownerId ?? (await backend.getHostAccount())?.id;
       if (!active) return;
-      if (!loaded) navigate('/host/dashboard', { replace: true });
-      else setInitial(loaded);
+      if (!ownerId) return navigate('/host', { replace: true });
+      const identity = { id, ownerId };
+      const storageKey = draftKey(identity) + (branch ? `:${branch}` : '');
+      const initial = saved ?? readDraft(identity, storageKey)?.draft;
+      if (!initial) navigate('/host/dashboard', { replace: true });
+      else setLoaded({ initial, missing: !saved, storageKey });
     }).catch(failure => { if (active) setError(errorMessage(failure)); });
     return () => { active = false; };
-  }, [id, navigate]);
-  return initial ? <Editor initial={initial} /> : <div className="min-h-dvh grid place-items-center">{error || '載入劇本中…'}</div>;
+  }, [id, branch, navigate]);
+  return loaded ? <Editor {...loaded} /> : <div className="min-h-dvh grid place-items-center">{error || '載入劇本中…'}</div>;
 }
 
 type Removal = { kind: 'stage'; stage: StageBlueprint; props: { index: number; prop: GameBlueprint['props'][number] }[] }
@@ -61,9 +78,9 @@ function ordered(stages: StageBlueprint[]) {
   };
 }
 
-function Editor({ initial }: { initial: GameBlueprint }) {
+function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; missing: boolean; storageKey: string }) {
   const navigate = useNavigate();
-  const { bp, setBp, dirty, saving, save, error, dialogs, draftError } = useStudioDraft(initial);
+  const { bp, setBp, dirty, saving, save, error, dialogs, draftError, notice } = useStudioDraft(initial, missing, storageKey);
   const [selectedStageId, setSelectedStageId] = useState(initial.stages[0]?.id);
   const [removal, setRemoval] = useState<Removal>();
   const [undo, setUndo] = useState<Removal>();
@@ -71,7 +88,13 @@ function Editor({ initial }: { initial: GameBlueprint }) {
   const [newChoiceText, setNewChoiceText] = useState('');
   const [newLinkTitle, setNewLinkTitle] = useState('');
   const [newLinkUrl, setNewLinkUrl] = useState('');
-  const [aiTab, setAiTab] = useState<'assist' | 'props' | 'qa'>('props');
+  const [aiTab, setAiTab] = useState<AiTab>(() => {
+    try {
+      const saved = sessionStorage.getItem('studio:ai-tab');
+      return saved === 'props' || saved === 'qa' ? saved : 'assist';
+    } catch { return 'assist'; }
+  });
+  const jumpTarget = useRef<string>('');
   const [assistResult, setAssistResult] = useState<AiFieldAssistResult | null>(null);
   const [assistField, setAssistField] = useState<AiFieldAssistRequest['field']>();
   const [assistError, setAssistError] = useState('');
@@ -94,6 +117,16 @@ function Editor({ initial }: { initial: GameBlueprint }) {
 
   useEffect(() => { applyTheme(bp.themeId); }, [bp.themeId]);
   useEffect(() => { setQaReport(null); }, [bp]);
+  useEffect(() => {
+    try { sessionStorage.setItem('studio:ai-tab', aiTab); } catch {}
+  }, [aiTab]);
+  useEffect(() => {
+    if (!jumpTarget.current) return;
+    const field = document.querySelector?.<HTMLElement>(jumpTarget.current);
+    jumpTarget.current = '';
+    field?.focus();
+    field?.scrollIntoView({ block: 'nearest' });
+  }, [activeStage?.id, section, aiTab]);
 
   const selectStage = (id: string, next: Section = '關卡') => {
     if (id !== activeStage?.id) {
@@ -113,6 +146,24 @@ function Editor({ initial }: { initial: GameBlueprint }) {
 
   const updateStage = (patch: Partial<StageBlueprint>) => {
     setBp(current => ({ ...current, stages: current.stages.map(stage => stage.id === activeStage.id ? { ...stage, ...patch } : stage) }));
+  };
+
+  const jumpToIssue = (issue: PublishIssue | AiQaIssue) => {
+    if ('field' in issue) {
+      jumpTarget.current = targets[issue.field];
+      if (issue.stage) selectStage(issue.stage.id, issue.section);
+      else setSection('劇本');
+    } else if (!issue.stageId) {
+      jumpTarget.current = targets.限時;
+      setSection('劇本');
+    } else if (issue.category === 'preflight') {
+      selectStage(issue.stageId, 'AI 助手');
+      setAiTab('props');
+    } else {
+      const field = issue.category === 'hints' ? '提示' : issue.category === 'routing' ? '謎語' : '答案';
+      jumpTarget.current = targets[field];
+      selectStage(issue.stageId, field === '謎語' ? '抵達' : field);
+    }
   };
 
   const confirmRemoval = () => {
@@ -252,6 +303,7 @@ function Editor({ initial }: { initial: GameBlueprint }) {
           {section === '劇本' && <>
           <label className="grid gap-1 text-sm font-semibold">劇本標題
             <input
+              id="script-title"
               type="text"
               className="field-input font-bold"
               placeholder="例如：消失的校鐘"
@@ -260,11 +312,11 @@ function Editor({ initial }: { initial: GameBlueprint }) {
             />
           </label>
           <label className="grid gap-1 text-sm font-semibold">劇本簡介
-            <textarea className="field-input" rows={2} placeholder="故事背景與玩家任務" value={bp.description}
+            <textarea id="script-description" className="field-input" rows={2} placeholder="故事背景與玩家任務" value={bp.description}
               onChange={event => setBp({ ...bp, description: event.target.value })} />
           </label>
           <label className="grid gap-1 text-sm font-semibold">遊戲限時（5–240 分鐘）
-            <input className="field-input" type="number" min={5} max={240} value={bp.timeLimitSec / 60 || ''}
+            <input id="script-limit" className="field-input" type="number" min={5} max={240} value={bp.timeLimitSec / 60 || ''}
               onChange={event => setBp({ ...bp, timeLimitSec: Number(event.target.value) * 60 })} />
           </label>
           <fieldset className="min-w-0">
@@ -813,11 +865,9 @@ function Editor({ initial }: { initial: GameBlueprint }) {
             assistError={assistError}
             onAssist={triggerFieldAssist}
             onRetry={() => assistField && triggerFieldAssist(assistField)}
-            preflight={issues.length ? <div className="grid gap-1">
-              <strong>發布前待完成 {issues.length} 項</strong>
-              {issues.map(issue => <button key={issue.message} type="button" className="text-left underline text-sm"
-                onClick={() => issue.stage ? selectStage(issue.stage.id, issue.section) : setSection('劇本')}>{issue.message}</button>)}
-            </div> : <button type="button" className="btn-outline" onClick={() => navigate('/host/dashboard')}>回劇本庫發布</button>}
+            preflight={issues}
+            onJump={jumpToIssue}
+            onPublish={() => navigate('/host/dashboard')}
             qaError={qaError}
             onApplyText={(text) => {
               if (assistField === 'routeRiddle') updateStage({ routeRiddle: text });
@@ -852,6 +902,7 @@ function Editor({ initial }: { initial: GameBlueprint }) {
           </section>
         </main>
         <figure className="skin-proof surface-panel" aria-label="玩家預覽">
+          {notice && <p className="studio-toast" role="status">{notice}</p>}
           <img src={themeArt[bp.themeId]} alt=""/>
           <figcaption>
             {activeStage && <BadgeEmblem badge={activeStage.badgeConfig} themeId={bp.themeId} size="sm" unlocked/>}

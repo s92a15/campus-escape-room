@@ -1,5 +1,9 @@
 /* hallmark-floor: tokens declared here; no literal colours or font-family past this file */
 
+:root {
+  --font-zhuyin: 'Campus Zhuyin', 'Campus Zhuyin Common', 'Campus Zhuyin Extended';
+}
+
 :root,
 [data-theme='campus'] {
   --bg: #f1dbad;
