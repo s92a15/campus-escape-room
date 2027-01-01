@@ -41,6 +41,20 @@ async function fixture(params: Partial<CreateRoomParams> = {}, orderMode: GameBl
 }
 
 describe('game rules', () => {
+  it('blocks scoring and unlocking before kickoff but permits host assistance while paused', async () => {
+    const { room, join, host, stages, play } = await fixture();
+    const { playerId } = await join('A');
+    const before = await host();
+    await expect(game.overrideForceArrive(room.id, playerId, stages[0].id)).rejects.toThrow(/開賽/);
+    await expect(game.overrideForceClear(room.id, playerId, stages[0].id)).rejects.toThrow(/開賽/);
+    await expect(game.adjustParticipantScore(room.id, playerId, 20)).rejects.toThrow(/開賽/);
+    expect(await host()).toEqual(before);
+    await play();
+    await game.updateRoomStatus(room.id, 'PAUSED');
+    await game.overrideForceClear(room.id, playerId, stages[0].id);
+    expect((await host()).leaderboard[0].totalScore).toBe(150);
+  });
+
   it('keeps preset teams available for joining but ranks only those with active members', async () => {
     const { room, join, host } = await fixture({ playMode: 'TEAM' });
     const { teams, leaderboard } = await host();

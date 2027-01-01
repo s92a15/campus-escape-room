@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Award, ClipboardCheck, MapPin, Printer } from 'lucide-react';
 import { backend } from '../../services/backend';
 import { applyTheme, themeArt } from '../../themes/themes';
@@ -7,11 +7,13 @@ import type { GameBlueprint } from '../../types/domain';
 import { QrCodeCanvas } from '../../components/ui/QrCodeCanvas';
 import { WindRose } from '../../components/ui/Adventure';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
+import { HostLoading } from '../../components/ui/HostLoading';
 import '../../styles/host.css';
 
 export function PrintableKitPage() {
   const { blueprintId } = useParams();
   const navigate = useNavigate();
+  const position: unknown = useLocation().state;
   const [bp, setBp] = useState<GameBlueprint | null>(null);
   const [error, setError] = useState('');
 
@@ -26,7 +28,7 @@ export function PrintableKitPage() {
   }, [blueprintId]);
 
   if (!bp) {
-    return <div className="min-h-dvh flex items-center justify-center text-[var(--ink-muted)]">{error || '載入列印包中...'}</div>;
+    return error ? <div role="alert" className="min-h-dvh grid place-items-center">{error}</div> : <HostLoading page="print"/>;
   }
 
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
@@ -36,7 +38,7 @@ export function PrintableKitPage() {
     <div className="print-kit min-h-dvh">
       <header className="no-print field-bar kit-bar">
           <strong className="font-display">A4 現場道具列印包：{bp.title}</strong>
-          <button type="button" className="btn-outline text-sm" onClick={() => navigate(`/host/studio/${bp.id}`)}>
+          <button type="button" className="btn-outline text-sm" onClick={() => navigate(`/host/studio/${bp.id}`, { state: position })}>
             <ArrowLeft size={16} />
             返回編輯器
           </button>

@@ -1,7 +1,8 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { createHashRouter, createRoutesFromElements, Navigate, Outlet, Route, RouterProvider } from 'react-router-dom';
 import { JoinPage } from './features/player/JoinPage';
 import { Reading, ReadingProvider } from './components/ui/Reading';
+import { HostLoading, type HostPage } from './components/ui/HostLoading';
 
 const PlayPage = lazy(() => import('./features/player/PlayPage').then(module => ({ default: module.PlayPage })));
 const HostLoginPage = lazy(() => import('./features/auth/HostLoginPage').then(module => ({ default: module.HostLoginPage })));
@@ -11,31 +12,31 @@ const PrintableKitPage = lazy(() => import('./features/printable-kit/PrintableKi
 const HostConsolePage = lazy(() => import('./features/host-console/HostConsolePage').then(module => ({ default: module.HostConsolePage })));
 const ProjectorPage = lazy(() => import('./features/projector/ProjectorPage').then(module => ({ default: module.ProjectorPage })));
 
+function hostPage(page: HostPage, content: ReactNode) {
+  return <Suspense key={page} fallback={<HostLoading page={page}/>}>{content}</Suspense>;
+}
+
 const routes = createRoutesFromElements(
       <>
         <Route element={<ReadingProvider>
-          <Suspense fallback={<div role="status" className="min-h-dvh grid place-items-center"><Reading>載入中…</Reading></div>}>
+          <Suspense fallback={<div role="status" className="min-h-dvh grid place-items-center"><Reading>正在載入冒險進度…</Reading></div>}>
             <Outlet />
           </Suspense>
         </ReadingProvider>}>
           <Route path="/" element={<JoinPage />} />
           <Route path="/play" element={<PlayPage />} />
         </Route>
-        <Route path="/host" element={<HostLoginPage />} />
-        <Route path="/host/dashboard" element={<HostDashboardPage />} />
-        <Route path="/host/studio/:blueprintId" element={<BlueprintEditorPage />} />
-        <Route path="/host/print/:blueprintId" element={<PrintableKitPage />} />
-        <Route path="/host/room/:roomId" element={<HostConsolePage />} />
-        <Route path="/projector/:roomCode" element={<ProjectorPage />} />
+        <Route path="/host" element={hostPage('login', <HostLoginPage />)} />
+        <Route path="/host/dashboard" element={hostPage('dashboard', <HostDashboardPage />)} />
+        <Route path="/host/studio/:blueprintId" element={hostPage('studio', <BlueprintEditorPage />)} />
+        <Route path="/host/print/:blueprintId" element={hostPage('print', <PrintableKitPage />)} />
+        <Route path="/host/room/:roomId" element={hostPage('room', <HostConsolePage />)} />
+        <Route path="/projector/:roomCode" element={hostPage('projector', <ProjectorPage />)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </>
 );
 
 export function createApp() {
   const router = createHashRouter(routes);
-  return (
-    <Suspense fallback={<div role="status" className="min-h-dvh grid place-items-center">載入中…</div>}>
-      <RouterProvider router={router} />
-    </Suspense>
-  );
+  return <RouterProvider router={router} />;
 }

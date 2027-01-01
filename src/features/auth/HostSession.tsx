@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import { backend } from '../../services/backend';
+import { HostLoading } from '../../components/ui/HostLoading';
 
 type Session = { kind: 'active'; identity: string } | { kind: 'redirect'; to: '/' | '/host' };
 
-export function HostSession({ children }: { children: ReactNode }) {
+export function HostSession({ page, children }: { page: 'studio' | 'dashboard' | 'room'; children: ReactNode }) {
   const [session, setSession] = useState<Session>();
   useEffect(() => backend.subscribeHostSession(identity => {
     setSession(current => {
@@ -15,7 +16,7 @@ export function HostSession({ children }: { children: ReactNode }) {
     });
   }), []);
 
-  if (!session) return <p role="status" className="min-h-dvh grid place-items-center">正在確認登入狀態…</p>;
+  if (!session) return <HostLoading page={page}/>;
   if (session.kind === 'redirect') return <Navigate to={session.to} replace />;
   return children;
 }

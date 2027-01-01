@@ -3,7 +3,7 @@ import { readdirSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { setupFullscreen, toggleFullscreen } from './fullscreen.mjs';
 
-const sizes = [[390, 844], [540, 800], [768, 1024], [834, 1112], [1280, 720], [1440, 900]];
+const sizes = [[390, 844], [540, 800], [768, 1024], [834, 1112], [1024, 768], [1112, 834], [1280, 720], [1440, 900]];
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN });
 const files = new Set(readdirSync('dist', { recursive: true }));
 const problems = new Set();
@@ -14,9 +14,11 @@ try {
   context.on('page', tab => tab.on('pageerror', error => problems.add(error.message)));
   const page = await context.newPage();
   await setupFullscreen(page);
-  await context.route('**/*', route => {
+  let delayed;
+  await context.route('**/*', async route => {
     const url = new URL(route.request().url());
     const file = url.pathname.slice(1) || 'index.html';
+    if (delayed && file.startsWith(`assets/${delayed.chunk}-`)) await delayed.gate;
     return url.origin === 'https://game.test' && files.has(file) ? route.fulfill({ path: `dist/${file}` }) : route.abort();
   });
   const activate = async locator => {
@@ -30,15 +32,29 @@ try {
   };
   const click = name => activate(page.getByRole('button', { name, exact: true }).first());
   const ready = selector => page.locator(selector).first().waitFor({ state: 'visible' });
+  const checkPendingRoute = async (chunk, destination, start) => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    delayed = { chunk, gate };
+    try {
+      await start();
+      await ready(`.host-loading[data-page="${destination}"] .loading-layout`);
+      assert.equal(await page.locator('.host-library,.host-login,.workshop').count(), 0);
+    } finally {
+      delayed = undefined;
+      release();
+    }
+  };
   const enter = (selector, text, tab = page) => tab.locator(selector).evaluate((input, value) => {
     if (!input.checkVisibility() || input.matches(':disabled, :read-only')) throw Error(`Unavailable: ${input.id}`);
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }, text);
-  const check = async (name, selectors) => {
-    await ready(selectors[0]);
+  const check = async (name, selectors, beforeCheck) => {
+    if (!beforeCheck) await ready(selectors[0]);
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
+      if (beforeCheck) await beforeCheck();
       await toggleFullscreen(page, name, true);
       const errors = await page.evaluate(async targets => {
         await document.fonts.ready;
@@ -65,6 +81,13 @@ try {
             errors.push('versions not side by side');
           }
         }
+        const menu = scope.querySelector('.journal-menu[open]');
+        if (menu) {
+          const card = menu.closest('article');
+          const header = card.querySelector('.journal-subtitle');
+          if (!header?.querySelector('time') || !header.textContent.includes('關')) errors.push('missing script identity');
+          else if (header.getBoundingClientRect().bottom > menu.getBoundingClientRect().top) errors.push('menu covers script identity');
+        }
         const rescue = scope.querySelector('.rescue');
         if (rescue && innerWidth >= 1024) {
           if (rescue.getBoundingClientRect().top > scope.querySelector('.desk-stats').getBoundingClientRect().top + 1) errors.push('rescue below stats');
@@ -72,11 +95,17 @@ try {
           const invite = scope.querySelector('.desk-invite canvas');
           if (invite.clientHeight > scope.querySelector('.progress-matrix').clientHeight + 1) errors.push('QR taller than matrix');
           if (invite.clientHeight !== invite.clientWidth) errors.push('distorted QR');
+          if (invite.clientHeight && invite.getBoundingClientRect().top - scope.querySelector('.progress-matrix').getBoundingClientRect().bottom > 24) errors.push('QR detached from matrix');
         }
         const steps = scope.querySelector('.editor-tabs');
         if (steps) {
           const numbers = [...steps.querySelectorAll('.step-number')].map(number => number.dataset.step);
           if (numbers.join('') !== '1234567' || steps.querySelectorAll('[aria-pressed=true]').length !== 1) errors.push('unclear step sequence');
+          if (innerWidth >= 740) {
+            const proof = scope.querySelector('.skin-proof').getBoundingClientRect();
+            const reward = scope.querySelector('.preview-reward').getBoundingClientRect();
+            if (!reward.height || proof.bottom - reward.bottom > 24 || reward.top < scope.querySelector('.preview-content').getBoundingClientRect().bottom) errors.push('missing or overlapping preview reward');
+          }
         }
         for (const card of scope.querySelectorAll('.station-sheet')) {
           const [heading, body, footer] = [...card.children].map(child => child.getBoundingClientRect());
@@ -114,6 +143,7 @@ try {
   await check('apply', ['#host-name', '#host-password', '.host-login [type=submit]']);
   await click('一鍵體驗老師後台');
   await ready('.journal');
+  await checkPendingRoute('HostDashboardPage', 'dashboard', () => page.reload({ waitUntil: 'commit' }));
   await check('library', ['.library-tools .btn-primary', '.journal .btn-primary', '.library-modes button:last-child']);
   await click('AI 與金鑰設定');
   const providerSwitch = 'dialog[open] [role=switch]';
@@ -128,8 +158,27 @@ try {
   await enter('#team-list', '第一隊\n第一隊');
   assert.ok(await page.locator('.publish-actions .btn-primary').isDisabled());
   await click('取消');
-  await activate(page.locator('.journal-menu summary').first());
-  await check('library actions', ['.journal-menu[open] summary', '.journal-menu [aria-label="刪除劇本"]']);
+  await check('library actions', ['.journal-menu[open] summary', '.journal-menu [aria-label="刪除劇本"]'], async () => {
+    const trigger = page.locator('.journal-menu summary').first();
+    if (await page.locator('.journal-menu[open]').count()) await trigger.evaluate(control => control.click());
+    await trigger.evaluate(control => control.scrollIntoView({ block: 'nearest' }));
+    await activate(trigger);
+    await page.waitForFunction(() => {
+      const menu = document.querySelector('.journal-menu[open]');
+      return menu && menu.getBoundingClientRect().bottom <= innerHeight;
+    }, null, { polling: 40 });
+  });
+  const menuTrigger = page.locator('.journal-menu summary').first();
+  const menuAction = page.locator('.journal-menu[open] button').first();
+  await menuAction.focus();
+  await menuAction.dispatchEvent('keydown', { key: 'Escape' });
+  assert.equal(await page.locator('.journal-menu[open]').count(), 0);
+  assert.ok(await page.locator('.journal-menu summary:focus').count());
+  await activate(menuTrigger);
+  await ready('.journal-menu[open] button');
+  await page.locator('.journal h2').first().dispatchEvent('pointerdown', { pointerType: 'touch' });
+  await page.locator('.journal-menu[open]').waitFor({ state: 'hidden' });
+  await activate(menuTrigger);
   const deleteScript = page.locator('.journal-menu[open] [aria-label="刪除劇本"]');
   await deleteScript.focus();
   await activate(deleteScript);
@@ -139,7 +188,7 @@ try {
   await page.locator('dialog[open]').waitFor({ state: 'hidden' });
   assert.ok(await page.locator('.journal-menu summary:focus').count(), 'focus should return to the actions menu');
   await activate(page.locator('.journal-menu summary').first());
-  await click('編輯');
+  await checkPendingRoute('BlueprintEditorPage', 'studio', () => click('編輯'));
   const tools = ['[aria-label="儲存劇本"]', '.editor-tabs button:last-child', '.skin-proof', '.preview-content', '.stage-index button'];
   for (const [tab, field] of [['劇本', '.editor-fields input'], ['關卡', '#stage-title'], ['抵達', '#route-riddle'], ['題目', '#question-content'], ['答案', '[aria-label="題型"]'], ['提示', '[aria-label="提示 1 內容"]'], ['過關', '.editor-fields textarea'], ['AI 助手', '.copilot-tabs button']]) {
     await activate(page.locator('.editor-tabs').getByRole('button', { name: tab, exact: true }));
@@ -184,6 +233,8 @@ try {
   await click('不儲存');
   await activate(page.locator('.journal-menu summary').first());
   await click('編輯');
+  await activate(page.locator('.stage-directory button').nth(1));
+  await click('提示');
   await click('A4 列印包');
   await check('print', ['.kit-bar .btn-primary', '.kit-bar .btn-outline']);
   await page.emulateMedia({ media: 'print' });
@@ -195,6 +246,9 @@ try {
   await page.pdf({ preferCSSPageSize: true, path: process.env.PRINT_PDF });
   await page.emulateMedia({ media: 'screen' });
   await click('返回編輯器');
+  await ready('.editor-tabs');
+  assert.equal(await page.locator('.stage-directory button').nth(1).getAttribute('aria-current'), 'step');
+  assert.equal(await page.locator('.editor-tabs [aria-pressed=true]').innerText(), '提示');
   await click('返回');
   await activate(page.locator('.library-modes button:last-child'));
   await check('rooms', ['.paired-actions .btn-primary']);
@@ -227,6 +281,12 @@ try {
   await click('取消');
   await click('更多');
   await check('more', [...clock, '.desk-more button:last-child']);
+  const deskAction = page.locator('.desk-more button').first();
+  await deskAction.focus();
+  await deskAction.dispatchEvent('keydown', { key: 'Escape' });
+  assert.equal(await page.locator('.desk-more').count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement.title || document.activeElement.className), '更多');
+  await click('更多');
   await click('投影大螢幕看板');
   await check('projector', ['.clock-plaque', '.qr-sign canvas', '.standings h2']);
   await page.goBack();
@@ -253,7 +313,11 @@ try {
   for (const [width, height] of sizes.filter(([width]) => width >= 1024)) {
     await page.setViewportSize({ width, height });
     await ready('.desk-invite canvas');
-    assert.ok(await page.locator('.desk-invite canvas').evaluate(qr => qr.clientHeight <= document.querySelector('.progress-matrix').clientHeight), `single-team QR at ${width}`);
+    assert.ok(await page.locator('.desk-invite canvas').evaluate(qr => {
+      const matrix = document.querySelector('.progress-matrix').getBoundingClientRect();
+      const bounds = qr.getBoundingClientRect();
+      return bounds.height <= matrix.height && bounds.top >= matrix.bottom && bounds.top - matrix.bottom <= 24;
+    }), `single-team QR at ${width}`);
   }
   await page.goto('https://game.test/#/host/dashboard');
   await click('新增劇本');

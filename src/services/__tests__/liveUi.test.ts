@@ -345,6 +345,30 @@ it.each([false, true])('opens the same read-only sample without joining or signi
   expect(signIn).not.toHaveBeenCalled();
 });
 
+it('never offers the sign-in form while restoring an approved account', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  let finish!: () => void;
+  vi.spyOn(backend, 'getHostAccount').mockReturnValueOnce(new Promise(resolve => {
+    finish = () => resolve(host);
+  }));
+  const router = createMemoryRouter([
+    { path: '/host', element: createElement(HostLoginPage) },
+    { path: '/host/dashboard', element: '劇本庫' },
+  ], { initialEntries: ['/host'] });
+  await act(async () => root.render(createElement(RouterProvider, { router })));
+  expect(container.text).toContain('正在確認登入狀態');
+  expect(container.find(element => element.tagName === 'FORM')).toBeUndefined();
+  await act(async () => finish());
+  expect(container.text).toBe('劇本庫');
+});
+
+it('makes the sign-in form available after an account lookup fails', async () => {
+  vi.spyOn(backend, 'getHostAccount').mockRejectedValueOnce(new Error('offline'));
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostLoginPage))));
+  expect(container.text).toContain('無法檢查登入狀態');
+  expect(container.find(element => element.id === 'host-email')).toBeDefined();
+});
+
 it('validates teacher fields together in Chinese, toggles password visibility and labels optional fields', async () => {
   const login = vi.spyOn(backend, 'signInHostWithEmail');
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostLoginPage))));
@@ -722,6 +746,9 @@ it('routes QR help to the right team, including in the join dialog, and can undo
   await press('+20 分');
   await exactButton('確認調整分數');
   expect((await read())?.totalScore).toBe(state.totalScore + 20);
+  await press('微風小隊');
+  expect(container.text).not.toContain('復原上次操作');
+  await press(state.player.teamName);
   await press('復原上次操作');
   await exactButton('確認復原');
   expect((await read())?.totalScore).toBe(state.totalScore);
@@ -798,6 +825,42 @@ async function openEditor(id: string) {
 
 const labelled = (name: string) => (element: TestElement) => element.attributes.get('aria-label') === name;
 const exactButton = (text: string) => fire('click', element => element.tagName === 'BUTTON' && element.text === text);
+
+it('only checks a step when that step is publishable on every stage', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [saved] = await backend.listBlueprints();
+  const stages = saved.stages.map((stage, index) => index === 1 ? { ...stage, questionContent: '' } : stage);
+  await backend.saveBlueprint({ ...saved, stages });
+  await openEditor(saved.id);
+  const question = () => container.find(element => element.tagName === 'BUTTON' && element.text === '題目');
+  const checked = () => !!question()?.find(element => element.tagName === 'svg');
+  expect(checked()).toBe(false);
+  await press(stages[1].title);
+  await exactButton('題目');
+  await fire('input', element => element.id === 'question-content', '下一個線索在哪裡？');
+  expect(checked()).toBe(true);
+  await press(stages[0].title);
+  expect(checked()).toBe(true);
+});
+
+it('keeps unfinished answers on their own stages and warns before leaving', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [saved] = await backend.listBlueprints();
+  const stages = saved.stages.map(stage => ({ ...stage, questionType: 'PASSWORD' as const }));
+  await backend.saveBlueprint({ ...saved, stages });
+  await openEditor(saved.id);
+  await exactButton('答案');
+  const answer = labelled('新增可接受答案');
+  await fire('input', answer, '還沒加入');
+  await press(stages[1].title);
+  expect(container.find(answer)?.value).toBe('');
+  await press(stages[0].title);
+  expect(container.find(answer)?.value).toBe('還沒加入');
+  await exactButton('返回');
+  expect(hostConfirmation('尚有未儲存的變更')?.text).toContain('尚未加入');
+  await exactButton('取消');
+  expect(container.find(answer)?.value).toBe('還沒加入');
+});
 
 it('opens the missing field on its own stage from the publication checklist', async () => {
   vi.setSystemTime(new Date('2026-12-31T16:23:45Z'));
@@ -1221,6 +1284,20 @@ it('finds the local title and stage count even when the library still has a blan
   expect(await backend.getBlueprint(base.id)).toEqual(base);
 });
 
+it('distinguishes identical script titles and timestamps in the library and both confirmations', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [saved] = await backend.listBlueprints();
+  vi.spyOn(backend, 'listBlueprints').mockResolvedValueOnce(['A1234', 'B1234'].map(id => ({ ...saved, id })));
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+  expect(container.text).toContain('#A1234');
+  expect(container.text).toContain('#B1234');
+  await press('發布並建立房間');
+  expect(hostConfirmation('發布並建立房間')?.text).toContain('#A1234');
+  await exactButton('取消');
+  await fire('click', labelled('刪除劇本'));
+  expect(hostConfirmation('確認刪除')?.text).toContain('#A1234');
+});
+
 it('keeps empty scripts editable and filters them separately from publishable scripts', async () => {
   const host = await backend.signInHostWithEmail('library@example.test', '');
   const [sample] = await backend.listBlueprints();
@@ -1459,6 +1536,46 @@ it.each([768, 834])('updates the side-by-side rescue target without scrolling aw
   expect(scroll).not.toHaveBeenCalled();
 });
 
+it('does not apply a rescue when the participant progressed during confirmation', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [saved] = await backend.listBlueprints();
+  const room = await backend.createRoom({ blueprintId: saved.id, playMode: 'TEAM', teamRule: 'PRESET_SELECT',
+    presetTeamNames: ['甲隊', '乙隊'], allowLateJoin: true, allowSplitTeam: false, timeLimitSec: 600 });
+  const { teams } = await backend.getHostConsoleState(room.id);
+  await backend.joinRoom({ roomCode: room.roomCode, displayName: '甲', teamId: teams[0].id });
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${room.id}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomId', element: createElement(HostConsolePage) })))));
+  const disabled = (text: string) => container.find(element => element.tagName === 'BUTTON' && element.text === text)?.attributes.has('disabled');
+  expect(disabled('判定過關')).toBe(true);
+  expect(disabled('+20 分')).toBe(true);
+  await press('統一開始遊戲');
+  await press('判定過關');
+  const clear = vi.spyOn(backend, 'overrideForceClear');
+  await backend.overrideForceArrive(room.id, teams[0].id, saved.stages[0].id);
+  await exactButton('確認判定過關');
+  expect(clear).not.toHaveBeenCalled();
+  expect(container.text).toContain('進度已變更');
+  expect(disabled('解鎖題目')).toBe(true);
+});
+
+it('disables repeat rescue after a successful write until the failed sync recovers', async () => {
+  await backend.signInHostWithEmail('', '');
+  const before = await backend.getHostConsoleState(SEED_ROOM_ID);
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_ID}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomId', element: createElement(HostConsolePage) })))));
+  await press('+20 分');
+  vi.spyOn(backend, 'getHostConsoleState').mockResolvedValueOnce(before).mockRejectedValueOnce(new Error('讀取中斷'));
+  const adjust = vi.spyOn(backend, 'adjustParticipantScore');
+  await exactButton('確認調整分數');
+  const add = () => container.find(element => element.tagName === 'BUTTON' && element.text === '+20 分');
+  expect(container.text).toContain('同步失敗');
+  expect(add()?.attributes.has('disabled')).toBe(true);
+  await exactButton('重新同步');
+  expect(container.text).not.toContain('同步失敗');
+  expect(add()?.attributes.has('disabled')).toBe(false);
+  expect(adjust).toHaveBeenCalledOnce();
+});
+
 it('does not change progress or team scores if the host cancels a rescue', async () => {
   await backend.signInHostWithEmail('', '');
   const clear = vi.spyOn(backend, 'overrideForceClear');
@@ -1493,6 +1610,36 @@ it('waits for the library and rooms without empty messages or an AI settings req
   await press('選劇本開房');
   expect(container.text).toContain('劇本庫還是空的');
   expect(settings).not.toHaveBeenCalled();
+});
+
+it('replaces the library during creation and restores it if saving fails', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [saved] = await backend.listBlueprints();
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+  let fail!: () => void;
+  const alert = vi.fn();
+  Object.assign(window, { alert });
+  vi.spyOn(backend, 'saveBlueprint').mockReturnValueOnce(new Promise((_resolve, reject) => {
+    fail = () => reject(new Error('無法建立劇本'));
+  }));
+  await exactButton('新增劇本');
+  expect(container.text).toContain('正在載入劇本編輯器');
+  expect(container.text).not.toContain(saved.title);
+  await act(async () => fail());
+  expect(alert).toHaveBeenCalledWith('無法建立劇本');
+  expect(container.text).toContain(saved.title);
+});
+
+it('does not restore a deleted script after a failed library refresh', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [saved] = await backend.listBlueprints();
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+  await fire('click', labelled('刪除劇本'));
+  vi.spyOn(backend, 'listRooms').mockRejectedValueOnce(new Error('場次讀取失敗'));
+  await exactButton('確認刪除');
+  expect(await backend.getBlueprint(saved.id)).toBeNull();
+  expect(container.text).toContain('場次讀取失敗');
+  expect(container.text).not.toContain(saved.title);
 });
 
 it('keeps the skeleton until saved scripts and rooms arrive, falling back only for the approved host on failure', async () => {

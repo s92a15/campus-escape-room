@@ -5,7 +5,7 @@ import { setupFullscreen, toggleFullscreen } from './fullscreen.mjs';
 
 const files = new Set(readdirSync('dist', { recursive: true }));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN });
-const sizes = [[390, 844], [540, 800], [601, 960], [740, 960], [768, 1024], [834, 1112], [1280, 720], [1440, 900]];
+const sizes = [[390, 844], [540, 800], [601, 960], [740, 960], [768, 1024], [834, 1112], [1024, 768], [1112, 834], [1280, 720], [1440, 900]];
 const problems = new Set();
 let screens = 0;
 
@@ -62,6 +62,15 @@ try {
           if (document.documentElement.scrollHeight > innerHeight) failures.push(`join page scroll ${document.documentElement.scrollHeight - innerHeight}px`);
           const title = scope.querySelector('.ornament-title');
           if (rect(title).height > parseFloat(getComputedStyle(title).lineHeight) * 1.25 || title.scrollWidth > title.clientWidth) failures.push('wrapped join title');
+          if (innerWidth >= 740 && innerWidth < 1200) {
+            const logo = rect(scope.querySelector('.game-logo'));
+            const art = rect(scope.querySelector('.campus-art img'));
+            const sheet = rect(scope.querySelector('.join-sheet'));
+            const tools = visible('.join-tools button').map(rect);
+            if (Math.abs(tools[0].left + tools.at(-1).right - innerWidth) > 2 || tools.some(tool => Math.abs(tool.width - tools[0].width) > 1)) failures.push('unbalanced toolbar');
+            if (Math.abs(logo.left + logo.width / 2 - art.left - art.width / 2) > 2 || Math.min(logo.bottom, art.bottom) > Math.max(logo.top, art.top) + 1) failures.push('landmark detached from title');
+            if (innerWidth < innerHeight && (Math.abs(art.left + art.right - innerWidth) > 2 || sheet.top - logo.bottom > 32 || logo.bottom > sheet.top || innerHeight - sheet.bottom > innerHeight * .07)) failures.push('unbalanced portrait entry');
+          }
         }
         const enter = scope.querySelector('.enter-button');
         if (enter) {

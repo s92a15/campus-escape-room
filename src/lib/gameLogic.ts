@@ -15,6 +15,12 @@ import { THEMES } from '../themes/themes';
 
 const SAFE_CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
+export function hostRescueBlock(status: RoomSession['status']) {
+  if (status === 'ENDED' || status === 'ARCHIVED') return '遊戲已結束。';
+  if (status !== 'PLAYING' && status !== 'PAUSED') return '開賽後才能救援與調分。';
+  return null;
+}
+
 export function generateCode(length = 6): string {
   let result = '';
   const bytes = new Uint8Array(length);

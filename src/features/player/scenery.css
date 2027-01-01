@@ -48,5 +48,12 @@
     .game-backdrop[data-live] ~ .join-world .game-logo h1::before { opacity: .86; }
     .player-shell .game-backdrop::after { background: var(--bg); opacity: .89; }
   }
+  @media (min-width: 680px) and (max-width: 1024px) and (min-height: 880px) and (orientation: portrait) {
+    .expedition-join .game-backdrop canvas { mask-image: linear-gradient(black 28%, transparent 52%); }
+    .expedition-join .game-backdrop::after {
+      background: none;
+    }
+    .expedition-join .game-logo h1::before { inset: -36% -12% -85%; }
+  }
 }
 @media print { .game-backdrop { display: none; } }

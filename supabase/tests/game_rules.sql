@@ -58,6 +58,18 @@ begin
     or public.rpc_check_resume(v_receipt)->>'status' is distinct from 'expired'
     then raise exception 'invalid transfer'; end if;
   v_token := v_state#>>'{session,sessionToken}';
+  begin
+    perform public.rpc_host_rescue(v_room, v_first->>'playerId', 'gate', 'clear');
+    raise exception 'waiting room rescue accepted';
+  exception when raise_exception then
+    if position('開賽' in sqlerrm) = 0 then raise; end if;
+  end;
+  begin
+    perform public.rpc_host_adjust_score(v_room, v_first->>'playerId', 20);
+    raise exception 'waiting room adjustment accepted';
+  exception when raise_exception then
+    if position('開賽' in sqlerrm) = 0 then raise; end if;
+  end;
   perform public.rpc_host_room_clock(v_room, 'PLAYING');
   v_state := public.rpc_offline_kit(v_room, v_token);
   if v_state#>>'{0,answerDigests,0}' is distinct from encode(sha256(convert_to(v_room || ':gate:yes', 'UTF8')), 'hex')

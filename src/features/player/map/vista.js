@@ -182,16 +182,22 @@ export function createVista(options) {
         window.removeEventListener('pointerleave', center);
       } });
     }
+    const landmark = hero && options.frame.parentElement.querySelector('.campus-art img');
     start({
-      camera, fps: 30,
+      camera, fps: 30, landmark,
       resize(width, height, quality) {
         const aspect = width / height;
         const narrow = width <= 860;
-        const across = hero && !narrow ? Math.max(.28, .5 - 290 / width) : narrow ? .11 : .16;
-        const down = hero && narrow ? .249 : hero ? .69 : .64;
-        const span = hero && narrow ? 24 : Math.max(13.6, (hero ? 20.8 : 15) / aspect);
+        const slot = landmark && getComputedStyle(landmark).getPropertyValue('--frame-landmark') && landmark.getBoundingClientRect();
+        const framed = slot && slot.height > 0 && slot.width > 0;
+        const across = framed ? (slot.left + slot.width / 2) / width
+          : hero && !narrow ? Math.max(.28, .5 - 290 / width) : narrow ? .11 : .16;
+        const down = framed ? (slot.top + slot.height * .72) / height
+          : hero && narrow ? .249 : hero ? .69 : .64;
+        const span = framed ? Math.max(7.8 * height / slot.height, 10 * height / slot.width)
+          : hero && narrow ? 24 : Math.max(13.6, (hero ? 20.8 : 15) / aspect);
         distance = span / (2 * Math.tan(19 * Math.PI / 180));
-        pitch = hero && narrow ? .059 : .208;
+        pitch = framed ? .105 : hero && narrow ? .059 : .208;
         camera.setViewOffset(width, height, (.5 - across) * width, (.5 - down) * height, width, height);
         scene.fog.near = distance + 3;
         scene.fog.far = distance + 26;

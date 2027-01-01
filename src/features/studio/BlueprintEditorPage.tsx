@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, Link2, Map, Plus, Printer, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
 import { backend } from '../../services/backend';
 import { errorMessage, showError, useAction } from '../../lib/useAction';
@@ -13,6 +13,7 @@ import { savedTime } from './studioTime';
 import { useStudioDraft } from './useStudioDraft';
 import { HintEditor } from './HintEditor';
 import { HostSession } from '../auth/HostSession';
+import { HostLoading } from '../../components/ui/HostLoading';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import type {
   AiFieldAssistRequest,
@@ -30,7 +31,11 @@ import '../../styles/host.css';
 
 const AiCopilotPanel = lazy(() => import('../ai-assistant/AiCopilotPanel').then(module => ({ default: module.AiCopilotPanel })));
 const sections = ['劇本', '關卡', '抵達', '題目', '答案', '提示', '過關', 'AI 助手'] as const;
+const arrivalInstructions = {
+  QR_CODE: '抵達後掃描 QR Code', LOCATION_CODE: '抵達後輸入地點暗號', SELF_CONFIRM: '抵達後自行確認',
+} satisfies Record<ArrivalMode, string>;
 type Section = typeof sections[number];
+type StageInputs = Partial<Record<'answer' | 'choice' | 'linkTitle' | 'linkUrl', string>>;
 type AiTab = 'assist' | 'props' | 'qa';
 
 const targets = {
@@ -46,7 +51,7 @@ export function BlueprintEditorPage() {
   const { blueprintId } = useParams();
   const [params] = useSearchParams();
   const branch = params.get('draft');
-  return blueprintId ? <HostSession><LoadEditor key={`${blueprintId}:${branch}`} id={blueprintId} branch={branch} /></HostSession> : null;
+  return blueprintId ? <HostSession page="studio"><LoadEditor key={`${blueprintId}:${branch}`} id={blueprintId} branch={branch} /></HostSession> : null;
 }
 
 function LoadEditor({ id, branch }: { id: string; branch: string | null }) {
@@ -67,7 +72,8 @@ function LoadEditor({ id, branch }: { id: string; branch: string | null }) {
     }).catch(failure => { if (active) setError(errorMessage(failure)); });
     return () => { active = false; };
   }, [id, branch, navigate]);
-  return loaded ? <Editor {...loaded} /> : <div className="min-h-dvh grid place-items-center">{error || '載入劇本中…'}</div>;
+  if (error) return <div role="alert" className="min-h-dvh grid place-items-center">{error}</div>;
+  return loaded ? <Editor {...loaded} /> : <HostLoading page="studio"/>;
 }
 
 type Removal = { kind: 'stage'; stage: StageBlueprint; props: { index: number; prop: GameBlueprint['props'][number] }[] }
@@ -82,14 +88,15 @@ function ordered(stages: StageBlueprint[]) {
 
 function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; missing: boolean; storageKey: string }) {
   const navigate = useNavigate();
-  const { bp, setBp, dirty, saving, save, error, dialogs, draftError, notice } = useStudioDraft(initial, missing, storageKey);
-  const [selectedStageId, setSelectedStageId] = useState(initial.stages[0]?.id);
+  const position: unknown = useLocation().state;
+  const returning = position && typeof position === 'object' && 'stageId' in position && 'section' in position
+    && initial.stages.some(stage => stage.id === position.stageId) ? position : null;
+  const [inputs, setInputs] = useState<Record<string, StageInputs>>({});
+  const unfinished = Object.keys(inputs).filter(id => Object.values(inputs[id]).some(value => value.trim()));
+  const { bp, setBp, dirty, saving, save, error, dialogs, draftError, notice, unadded } = useStudioDraft(initial, missing, storageKey, unfinished);
+  const [selectedStageId, setSelectedStageId] = useState(typeof returning?.stageId === 'string' ? returning.stageId : initial.stages[0]?.id);
   const [removal, setRemoval] = useState<Removal>();
   const [undo, setUndo] = useState<Removal>();
-  const [newAnswerText, setNewAnswerText] = useState('');
-  const [newChoiceText, setNewChoiceText] = useState('');
-  const [newLinkTitle, setNewLinkTitle] = useState('');
-  const [newLinkUrl, setNewLinkUrl] = useState('');
   const [aiTab, setAiTab] = useState<AiTab>(() => {
     try {
       const saved = sessionStorage.getItem('studio:ai-tab');
@@ -105,9 +112,15 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
   const [qaResult, setQaResult] = useState<{ source: GameBlueprint; report: AiQaReport }>();
   const [qaError, setQaError] = useState('');
   const { pending: qaLoading, run: runQa } = useAction(failure => setQaError(errorMessage(failure)));
-  const [section, setSection] = useState<Section>(initial.title.trim() ? '關卡' : '劇本');
+  const [section, setSection] = useState<Section>(() => sections.find(item => item === returning?.section)
+    ?? (initial.title.trim() ? '關卡' : '劇本'));
   const [hintIndex, setHintIndex] = useState<number>();
   const activeStage = bp.stages.find(stage => stage.id === selectedStageId) ?? bp.stages[0];
+  const printPosition = { stageId: activeStage?.id, section };
+  const { answer: newAnswerText = '', choice: newChoiceText = '', linkTitle: newLinkTitle = '', linkUrl: newLinkUrl = '' } = inputs[activeStage?.id] ?? {};
+  const updateInputs = (patch: StageInputs) => setInputs(current => ({
+    ...current, [activeStage.id]: { ...current[activeStage.id], ...patch },
+  }));
   const singleChoice = activeStage?.questionType === 'SINGLE_CHOICE';
   const hints = activeStage?.puzzleHints ?? [];
   const selectedHint = hintIndex !== undefined && hints[hintIndex] ? hintIndex
@@ -116,7 +129,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
   const choiceAnswers = activeStage?.acceptedAnswers.filter(answer => activeStage.choices.includes(answer)) ?? [];
   const slotInfo = activeStage ? computeAnswerSlotCount(activeStage.acceptedAnswers, activeStage.answerSlotCountOverride) : null;
   const issues = publishIssues(bp);
-  const incomplete = new Set<Section>(issues.filter(issue => !issue.stage || issue.stage.id === activeStage?.id).map(issue => issue.section));
+  const incomplete = new Set<Section>(issues.map(issue => issue.section));
 
   useEffect(() => { applyTheme(bp.themeId); }, [bp.themeId]);
   useEffect(() => {
@@ -124,7 +137,8 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
   }, [aiTab]);
   useEffect(() => {
     if (!jumpTarget.current) return;
-    const field = document.querySelector?.<HTMLElement>(jumpTarget.current);
+    const field = document.querySelector?.<HTMLElement>(jumpTarget.current)
+      ?? (jumpTarget.current === targets.答案 ? document.querySelector?.<HTMLElement>(targets.選項) : null);
     jumpTarget.current = '';
     field?.focus();
     field?.scrollIntoView({ block: 'nearest' });
@@ -136,15 +150,12 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
       setAssistLoading(false);
       setAssistResult(null);
       setAssistError('');
-      setNewChoiceText('');
-      setNewAnswerText('');
-      setNewLinkTitle('');
-      setNewLinkUrl('');
     }
     setSelectedStageId(id);
     setHintIndex(undefined);
     setSection(next);
   };
+  const switchStage = (id: string) => selectStage(id, section === '劇本' ? '關卡' : section);
 
   const updateStage = (patch: Partial<StageBlueprint>) => {
     setBp(current => ({ ...current, stages: current.stages.map(stage => stage.id === activeStage.id ? { ...stage, ...patch } : stage) }));
@@ -263,7 +274,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
             <button type="button" className="btn-outline" disabled={qaLoading} onClick={handleRunQa} aria-label="完整度檢查">
               {issues.length ? <span className="qa-count" title={`必改 ${issues.length} 項`}>{issues.length}</span> : <ShieldCheck size={16} />}檢查
             </button>
-            <button type="button" className="btn-outline" onClick={() => navigate(`/host/print/${bp.id}`)} aria-label="A4 列印包">
+            <button type="button" className="btn-outline" onClick={() => navigate(`/host/print/${bp.id}`, { state: printPosition })} aria-label="A4 列印包">
               <Printer size={16} />列印
             </button>
             <button type="button" className="btn-primary" disabled={saving || !dirty} onClick={save} aria-label="儲存劇本">
@@ -272,7 +283,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
             <FullscreenButton compact />
         </div>
         <span role="status" className="text-sm font-medium">
-          {dirty ? `尚未儲存${draftError ? '' : ' · 本機已備份'}` : `已儲存 ${savedTime.format(new Date(bp.updatedAt))}`}
+          {unadded || (dirty ? `尚未儲存${draftError ? '' : ' · 本機已備份'}` : `已儲存 ${savedTime.format(new Date(bp.updatedAt))}`)}
         </span>
         {undo && <div className="undo-strip" role="status">
           <span className="truncate">已移除「{undo.kind === 'stage' ? stageLabel(undo.stage) : undo.answer}」</span>
@@ -285,13 +296,13 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
       <div className="workbench">
         <aside className="stage-index" aria-label="關卡清單">
           <h2 className="field-heading"><Map />共 {bp.stages.length} 關</h2>
-          <select className="field-input" aria-label="切換關卡" value={activeStage?.id} onChange={event => selectStage(event.target.value)}>
+          <select className="field-input" aria-label="切換關卡" value={activeStage?.id} onChange={event => switchStage(event.target.value)}>
             {bp.stages.map(stage => <option key={stage.id} value={stage.id}>{stage.orderIndex + 1} · {stageLabel(stage)}</option>)}
           </select>
           <button type="button" className="btn-outline text-sm" onClick={handleAddStage}><Plus size={16}/>新增關卡</button>
           <div className="stage-directory">
             {bp.stages.map(stage => <button type="button" key={stage.id}
-              aria-current={stage.id === activeStage?.id ? 'step' : undefined} onClick={() => selectStage(stage.id)}>
+              aria-current={stage.id === activeStage?.id ? 'step' : undefined} onClick={() => switchStage(stage.id)}>
               <span>{stage.isFinalStage ? '最終關' : `第 ${stage.orderIndex + 1} 關`}</span>
               {stageLabel(stage)}
             </button>)}
@@ -304,7 +315,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
               const disabled = !activeStage && item !== '劇本';
               const ready = !assistant && !disabled && !incomplete.has(item);
               return <button type="button" key={item} aria-pressed={section === item} disabled={disabled}
-                aria-description={assistant || disabled ? undefined : `步驟 ${index + 1}，${ready ? '已符合發布條件' : '待補齊'}`}
+                aria-description={assistant || disabled ? undefined : `步驟 ${index + 1}，${ready ? '全劇本已符合此步驟的發布條件' : '劇本尚有項目待補齊'}`}
                 onClick={() => setSection(item)}>
                 {assistant ? <Sparkles size={18} aria-hidden="true"/> :
                   <span aria-hidden="true" className="step-number" data-step={index + 1}>
@@ -485,7 +496,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                     </button>
                   ))}
                 </div>
-                {activeStage.arrivalMode === 'QR_CODE' && <Link className="print-link" to={`/host/print/${bp.id}`}>列印關卡 QR Code</Link>}
+                {activeStage.arrivalMode === 'QR_CODE' && <Link className="print-link" to={`/host/print/${bp.id}`} state={printPosition}>列印關卡 QR Code</Link>}
                 {activeStage.arrivalMode === 'LOCATION_CODE' && (
                   <div className="flex flex-wrap gap-2 items-center mt-1">
                     <input
@@ -587,14 +598,14 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                       className="field-input flex-1 min-w-[120px] min-h-[34px] text-xs"
                       placeholder="連結名稱（例：校史館導覽影片）"
                       value={newLinkTitle}
-                      onChange={(e) => setNewLinkTitle(e.target.value)}
+                      onChange={event => updateInputs({ linkTitle: event.target.value })}
                     />
                     <input
                       type="url"
                       className="field-input flex-1 min-w-[160px] min-h-[34px] text-xs font-mono-code"
                       placeholder="https://..."
                       value={newLinkUrl}
-                      onChange={(e) => setNewLinkUrl(e.target.value)}
+                      onChange={event => updateInputs({ linkUrl: event.target.value })}
                     />
                     <button
                       type="button"
@@ -612,8 +623,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                             },
                           ],
                         });
-                        setNewLinkTitle('');
-                        setNewLinkUrl('');
+                        updateInputs({ linkTitle: '', linkUrl: '' });
                       }}
                     >
                       <Link2 size={13} />
@@ -657,7 +667,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                         aria-label="新選項文字"
                         placeholder="新選項文字"
                         value={newChoiceText}
-                        onChange={event => setNewChoiceText(event.target.value)}
+                        onChange={event => updateInputs({ choice: event.target.value })}
                       />
                       <button
                         type="button"
@@ -665,7 +675,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                         disabled={!newChoiceText.trim() || activeStage.choices.includes(newChoiceText.trim())}
                         onClick={() => {
                           updateStage({ choices: [...activeStage.choices, newChoiceText.trim()] });
-                          setNewChoiceText('');
+                          updateInputs({ choice: '' });
                         }}
                       >
                         新增選項
@@ -736,12 +746,12 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                     placeholder="正確答案"
                     aria-label="新增可接受答案"
                     value={newAnswerText}
-                    onChange={(e) => setNewAnswerText(e.target.value)}
+                    onChange={event => updateInputs({ answer: event.target.value })}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.nativeEvent.isComposing && newAnswerText.trim()) {
                         e.preventDefault();
                         updateStage({ acceptedAnswers: [...activeStage.acceptedAnswers, newAnswerText.trim()] });
-                        setNewAnswerText('');
+                        updateInputs({ answer: '' });
                       }
                     }}
                   />
@@ -752,7 +762,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                     onClick={() => {
                       if (!newAnswerText.trim()) return;
                       updateStage({ acceptedAnswers: [...activeStage.acceptedAnswers, newAnswerText.trim()] });
-                      setNewAnswerText('');
+                      updateInputs({ answer: '' });
                     }}
                   >
                     新增答案
@@ -869,7 +879,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                 </div>
               </div>}
           {activeStage && section === 'AI 助手' && <>
-          <Suspense fallback={<aside role="status" className="p-5">載入 AI 助手中…</aside>}>
+          <Suspense fallback={<aside role="status" className="p-5">正在載入 AI 助手…</aside>}>
           <AiCopilotPanel
             blueprint={bp}
             stage={activeStage}
@@ -919,26 +929,44 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
           {notice && <p className="studio-toast" role="status">{notice}</p>}
           <img src={themeArt[bp.themeId]} alt=""/>
           <figcaption>
-            {activeStage && <BadgeEmblem badge={activeStage.badgeConfig} themeId={bp.themeId} size="sm" unlocked/>}
             <span><small>玩家預覽 · {THEMES[bp.themeId].name}</small>
               <strong>{section === '劇本' ? bp.title || '未命名劇本' : activeStage && stageLabel(activeStage)}</strong>
             </span>
           </figcaption>
           <div className="preview-content" key={`${activeStage?.id}:${section}:${section === '提示' ? selectedHint : ''}`}>
-            {section === '劇本' ? <p>{bp.description}</p> : activeStage && <>
-              {section === '關卡' && <p>{activeStage.badgeConfig.label} · {activeStage.baseScore} 分 · 首通 +{activeStage.firstBloodBonus}</p>}
-              {section === '抵達' && <p>{activeStage.routeRiddle}</p>}
-              {section === '提示' && previewHint && <p>
+            {section === '劇本' ? <>
+              <p>{bp.description.trim() || '填寫劇本簡介後，這裡會顯示冒險故事。'}</p>
+              <p>共 {bp.stages.length} 關 · 限時 {Math.round(bp.timeLimitSec / 60)} 分鐘</p>
+            </> : activeStage && <>
+              {(section === '關卡' || section === '抵達') && <>
+                <h3>目的地謎語</h3>
+                <p>{activeStage.routeRiddle.trim() || '尚未填寫目的地謎語'}</p>
+                <p>{arrivalInstructions[activeStage.arrivalMode]}</p>
+              </>}
+              {section === '提示' && (previewHint ? <p>
                 {previewHint.title || `提示 ${selectedHint + 1}`} · {previewHint.penaltyPoints ? `扣 ${previewHint.penaltyPoints} 分` : '免費'}
                 <br/>{previewHint.content}
-              </p>}
-              {section === '過關' && <><p>{activeStage.storyFragment}</p><p>{activeStage.explanation}</p></>}
-              {['題目', '答案', 'AI 助手'].includes(section) && <>
-                <p>{activeStage.questionContent}</p>
+              </p> : <p>本關沒有提示</p>)}
+              {section === '過關' && <><h3>挑戰成功</h3><p>{activeStage.storyFragment}</p><p>{activeStage.explanation}</p></>}
+              {['關卡', '題目', '答案', 'AI 助手'].includes(section) && <>
+                <h3>解謎挑戰</h3>
+                <p>{activeStage.questionContent.trim() || '尚未填寫題目'}</p>
                 {activeStage.questionType === 'PASSWORD'
                   ? <p>{activeStage.answerInputMode === 'BOXED' && slotInfo?.slotCount ? `輸入答案 · ${slotInfo.slotCount} 格` : '輸入答案'}</p>
                   : activeStage.choices.map(choice => <p className="preview-option" key={choice}>{choice}</p>)}
               </>}
+            </>}
+          </div>
+          <div className="preview-reward">
+            {section === '劇本' ? <>
+              <strong>探險徽章</strong>
+              <div className="preview-badges">{bp.stages.map(stage =>
+                <BadgeEmblem key={stage.id} badge={stage.badgeConfig} themeId={bp.themeId} size="sm" unlocked/>
+              )}</div>
+            </> : activeStage && <>
+              <BadgeEmblem badge={activeStage.badgeConfig} themeId={bp.themeId} size="lg" unlocked/>
+              <strong>{activeStage.badgeConfig.label}</strong>
+              <span>過關 {activeStage.baseScore} 分 · 首通 +{activeStage.firstBloodBonus}</span>
             </>}
           </div>
         </figure>

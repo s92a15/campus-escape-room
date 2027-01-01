@@ -173,6 +173,47 @@
   }
 }
 
+@media screen and (min-width: 680px) and (max-width: 1199px) {
+  .expedition-join .join-tools {
+    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr);
+    width: min(100%, 660px); max-width: none; gap: 12px;
+  }
+  .expedition-join .join-tools .btn-outline {
+    width: 100%; min-height: 48px; margin: 0; padding-inline: 6px; font-size: 1rem;
+  }
+  .expedition-join .join-tools .fullscreen-button span { display: inline; }
+}
+@media screen and (min-width: 861px) and (max-width: 1199px) {
+  .expedition-join .campus-art { margin-inline: 0; transform: none; }
+  .expedition-join .campus-art img { --frame-landmark: 1; }
+  .expedition-join .campus-art .wind-rose { display: none; }
+}
+@media screen and (min-width: 680px) and (max-width: 1024px) and (min-height: 880px) and (orientation: portrait) {
+  .reading-scope .expedition-join {
+    padding: max(24px, env(safe-area-inset-top)) 32px max(4dvh, env(safe-area-inset-bottom));
+  }
+  .expedition-join[data-room] .join-world {
+    width: min(100%, 660px); max-width: none; flex: 1 0 auto; margin: 0 auto;
+    display: flex; flex-direction: column; gap: 0; padding: clamp(16px, 2.2dvh, 32px) 0 0;
+  }
+  .expedition-join[data-room] .join-world .campus-art {
+    display: flex; flex-direction: column-reverse; width: 100%; height: auto; flex: 1 0 auto;
+    margin: 0 0 22px; transform: none; gap: 4px;
+  }
+  .expedition-join .campus-art .wind-rose { display: none; }
+  .expedition-join .campus-art .game-logo { margin: 0; }
+  .expedition-join .campus-art .game-logo h1 { font-size: clamp(54px, 6.6dvh, 76px); }
+  .zhuyin-on .expedition-join .campus-art .game-logo h1 { font-size: clamp(46px, 5.4dvh, 62px); }
+  .expedition-join .campus-art .ribbon { margin-top: .9em; font-size: 16px; }
+  .expedition-join[data-room] .join-world .campus-art img {
+    --frame-landmark: 1;
+    position: static; flex: 1 0 0; height: 0; min-height: 92px; width: 100%; object-fit: contain;
+  }
+  .expedition-join .join-sheet { max-width: 526px; padding-inline: 38px; }
+  .expedition-join .join-form { gap: clamp(9px, 1.25dvh, 16px); }
+  .expedition-join .join-form :is(.enter-button, .scan-button) { min-height: 54px; }
+}
+
 @media print {
   :is([data-theme='manor'],[data-theme='cyber'],[data-theme='archive']) .print-kit {
     --ink: var(--press-ink);

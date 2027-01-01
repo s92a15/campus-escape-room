@@ -35,7 +35,7 @@ async function saveVersion(submitted: GameBlueprint, base: GameBlueprint | null,
   }
 }
 
-export function useStudioDraft(initial: GameBlueprint, missing: boolean, storageKey: string) {
+export function useStudioDraft(initial: GameBlueprint, missing: boolean, storageKey: string, unfinished: string[]) {
   const navigate = useNavigate();
   const [bp, setBp] = useState(initial);
   const [baseline, setBaseline] = useState(initial);
@@ -62,8 +62,11 @@ export function useStudioDraft(initial: GameBlueprint, missing: boolean, storage
   const serialized = useMemo(() => JSON.stringify(bp), [bp]);
   const savedContent = useMemo(() => JSON.stringify(baseline), [baseline]);
   const dirty = serialized !== savedContent;
+  const pendingStage = bp.stages.findIndex(stage => unfinished.includes(stage.id));
+  const unadded = pendingStage < 0 ? '' : `第 ${pendingStage + 1} 關有尚未加入的內容`;
+  const needsConfirmation = dirty || saving || !!unadded;
   const leaving = useRef(false);
-  const blocker = useBlocker(() => !leaving.current && (dirty || saving));
+  const blocker = useBlocker(() => !leaving.current && needsConfirmation);
   const blocked = blocker.state === 'blocked';
 
   function store(value: string | null) {
@@ -109,14 +112,14 @@ export function useStudioDraft(initial: GameBlueprint, missing: boolean, storage
   }, [bp, dirty, recovery, serialized, savedContent, conflict]);
 
   useEffect(() => {
-    if (!dirty && !saving) return;
+    if (!needsConfirmation) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = true;
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty, saving]);
+  }, [needsConfirmation]);
 
   useEffect(() => {
     if (!notice) return;
@@ -126,8 +129,8 @@ export function useStudioDraft(initial: GameBlueprint, missing: boolean, storage
 
   useEffect(() => {
     if (!blocked) leaving.current = false;
-    else if (!dirty && !saving) blocker.proceed();
-  }, [blocked, dirty, saving]);
+    else if (!needsConfirmation) blocker.proceed();
+  }, [blocked, needsConfirmation]);
 
   const save = () => run(async () => {
     setError('');
@@ -216,9 +219,10 @@ export function useStudioDraft(initial: GameBlueprint, missing: boolean, storage
     </ModalDialog>}
     {blocked && !conflict && <ModalDialog open onClose={cancel} lightDismiss={false} title="尚有未儲存的變更">
       <div className="grid gap-3">
-        <p>不儲存會捨棄「{bp.title || '未命名劇本'}」的本機草稿。</p>
+        {unadded && <p>{unadded}。請取消並先加入或清空，直接離開會捨棄這些輸入。</p>}
+        {dirty && <p>不儲存會捨棄「{bp.title || '未命名劇本'}」的本機草稿。</p>}
         {error && <p role="alert">儲存失敗：{error}</p>}
-        <button className="btn-primary" disabled={saving} onClick={save}>{saving ? '儲存中…' : '儲存並離開'}</button>
+        {!unadded && <button className="btn-primary" disabled={saving} onClick={save}>{saving ? '儲存中…' : '儲存並離開'}</button>}
         <button className="btn-outline" disabled={saving} onClick={() => {
           leaving.current = true;
           store(null);
@@ -228,5 +232,5 @@ export function useStudioDraft(initial: GameBlueprint, missing: boolean, storage
       </div>
     </ModalDialog>}
   </>;
-  return { bp, setBp, dirty, saving, save, error, dialogs, draftError, notice };
+  return { bp, setBp, dirty, saving, save, error, dialogs, draftError, notice, unadded };
 }

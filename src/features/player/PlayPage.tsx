@@ -97,7 +97,7 @@ export function PlayPage() {
   if (!game || !session || !sync.current) {
     return (
       <div className="min-h-dvh flex items-center justify-center p-6 text-[var(--ink-muted)]">
-        <Reading>載入冒險進度中…</Reading>
+        <Reading>正在載入冒險進度…</Reading>
       </div>
     );
   }

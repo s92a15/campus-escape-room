@@ -10,6 +10,7 @@ import {
   generateCode,
   generateId,
   getCooldownDurationSec,
+  hostRescueBlock,
   isStageUnlockedForParticipant,
   normalizeAnswer,
   presetTeamNames,
@@ -462,8 +463,7 @@ function rescueStage(roomId: string, participantId: string, stageId: string, cle
   const room = db.rooms.find(item => item.id === roomId);
   const stage = room?.blueprintSnapshot.stages.find(item => item.id === stageId);
   if (!room || !stage) throw new Error('找不到關卡');
-  if (room.status === 'ENDED' || room.status === 'ARCHIVED') throw new Error('遊戲已結束。');
-  const blocked = stageBlock(db, room, participantId, stageId, true);
+  const blocked = hostRescueBlock(room.status) ?? stageBlock(db, room, participantId, stageId, true);
   if (blocked) throw new Error(blocked);
   const previous = db.progress.find(row => row.roomId === roomId && row.participantId === participantId && row.stageId === stageId);
   if (previous?.status === 'CLEARED' || (!clear && previous?.status === 'SOLVING')) return null;
@@ -790,7 +790,9 @@ const local: BackendAdapter = {
     const participant = room?.playMode === 'TEAM'
       ? db.teams.find(team => team.roomId === roomId && team.id === participantId)
       : db.players.find(player => player.roomId === roomId && player.id === participantId && !player.isKicked);
-    if (!participant) throw new Error('找不到參賽者');
+    if (!room || !participant) throw new Error('找不到參賽者');
+    const blocked = hostRescueBlock(room.status);
+    if (blocked) throw new Error(blocked);
     participant.scoreAdjustment = (participant.scoreAdjustment ?? 0) + delta;
     db.eventLogs.unshift({
       id: generateId('ev'),

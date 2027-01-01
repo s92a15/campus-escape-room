@@ -34,11 +34,21 @@ try {
         return type === 'webgl2' ? null : original.call(this, type, ...args);
       };
     }
+    let landmarkProgram;
+    window.projectLandmark = (left, elevation, front) => {
+      const gl = document.querySelector('.game-backdrop canvas').getContext('webgl2');
+      const matrix = name => new DOMMatrix(gl.getUniform(landmarkProgram, gl.getUniformLocation(landmarkProgram, name)));
+      const point = new DOMPoint(left, elevation, front).matrixTransform(matrix('modelViewMatrix')).matrixTransform(matrix('projectionMatrix'));
+      return [(1 + point.x / point.w) * innerWidth / 2, (1 - point.y / point.w) * innerHeight / 2];
+    };
     for (const method of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
       const original = WebGL2RenderingContext.prototype[method];
       WebGL2RenderingContext.prototype[method] = function(...args) {
         draws++;
-        if (method.endsWith('Instanced')) instances += args.at(-1);
+        if (method.endsWith('Instanced')) {
+          if (window.captureLandmark && !instances) landmarkProgram = this.getParameter(this.CURRENT_PROGRAM);
+          instances += args.at(-1);
+        }
         return original.apply(this, args);
       };
     }
@@ -157,10 +167,65 @@ try {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.reload();
   await ready('.island[data-ready=false]:not(:has(canvas))');
+  const themes = ['campus', 'manor', 'cyber', 'archive'];
+  const tablets = [[768, 1024], [1024, 768], [834, 1112], [1112, 834], [834, 1194], [1194, 834]];
+  await page.evaluate(() => {
+    for (const name of Object.keys(localStorage)) if (name.startsWith('campus_escape_player_session')) localStorage.removeItem(name);
+    localStorage.setItem('campus-quest-zhuyin', 'on');
+  });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('https://game.test/#/?room=K7M9P2');
+  for (const theme of themes) {
+    await page.evaluate(skin => {
+      const key = 'campus_escape_room_local_db_v1';
+      const data = JSON.parse(localStorage.getItem(key));
+      data.rooms[0].blueprintSnapshot.themeId = skin;
+      localStorage.setItem(key, JSON.stringify(data));
+    }, theme);
+    for (const [width, height] of tablets) {
+      await page.setViewportSize({ width, height });
+      await page.reload();
+      await ready('.zhuyin-on #player-name');
+      await page.locator('#player-name').evaluate(input => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '平板探險家');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await click('.enter-button');
+      await ready(`html[data-theme=${theme}] .team-options button`);
+      await page.evaluate(async () => { await document.fonts.ready; });
+      const sample = await page.waitForFunction(() => {
+        window.captureLandmark = true;
+        const canvas = document.querySelector('.game-backdrop canvas');
+        const frame = window.stepWorld();
+        if (!canvas?.isConnected || !frame.draws || !frame.instances || Math.abs(frame.width / frame.height - innerWidth / innerHeight) >= .005) return false;
+        const rect = selector => document.querySelector(selector).getBoundingClientRect();
+        const title = rect('.game-logo');
+        const art = rect('.campus-art img');
+        const sheet = rect('.join-sheet');
+        const [center] = window.projectLandmark(0, 1.64, 0);
+        const errors = [];
+        if (!Number.isFinite(center) || Math.abs(center - title.left - title.width / 2) > 3) errors.push('off-center landmark');
+        for (const corner of [[-3.5, 1, 1], [3.5, 1, 1], [0, 6.8, 0]]) {
+          const [left, top] = window.projectLandmark(...corner);
+          if (left < art.left || left > art.right || top < art.top || top > art.bottom) errors.push(`landmark clipped at ${left}, ${top} outside ${art.left},${art.top}–${art.right},${art.bottom}`);
+        }
+        if (document.documentElement.scrollHeight > innerHeight + 1 || sheet.bottom > innerHeight) errors.push('join page scroll');
+        for (const button of document.querySelectorAll('.expedition-join button')) {
+          if (button.scrollWidth > button.clientWidth + 2) errors.push(`overflow: ${button.textContent}`);
+        }
+        return errors;
+      }, null, { polling: 80 });
+      const issues = await sample.jsonValue();
+      await sample.dispose();
+      assert.deepEqual(issues, [], `${theme} ${width}×${height}: ${issues.join('; ')}`);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/join-${theme}-${width}x${height}.png` });
+    }
+  }
+  console.log(`Tablet entry: ${themes.length} themes × ${tablets.length} viewports with Zhuyin`);
   await device('full');
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  for (const theme of ['campus', 'manor', 'cyber', 'archive']) {
+  for (const theme of themes) {
     await page.evaluate(skin => {
       const key = 'campus_escape_room_local_db_v1';
       const data = JSON.parse(localStorage.getItem(key));

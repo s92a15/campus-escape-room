@@ -10,20 +10,23 @@ interface HostSyncOptions {
 export function startHostSync({ backend, roomId, onState, onError }: HostSyncOptions) {
   let stopped = false;
   let scheduled: ReturnType<typeof setTimeout> | undefined;
-  let reading: Promise<void> | undefined;
+  let reading: Promise<HostConsoleState | undefined> | undefined;
   let queued = false;
 
   async function read() {
+    let latest: HostConsoleState | undefined;
     do {
       queued = false;
       try {
-        const state = await backend.getHostConsoleState(roomId);
-        if (!stopped) onState(state);
+        latest = await backend.getHostConsoleState(roomId);
+        if (!stopped) onState(latest);
       } catch (error) {
+        latest = undefined;
         if (!stopped) onError(error);
       }
     } while (!stopped && queued);
     reading = undefined;
+    return stopped ? undefined : latest;
   }
 
   function refresh() {

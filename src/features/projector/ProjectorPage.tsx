@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
+import { HostLoading } from '../../components/ui/HostLoading';
 import { GameBackdrop } from '../player/GameBackdrop';
 import { useParams } from 'react-router-dom';
 import { Clock, MapPin, Megaphone } from 'lucide-react';
@@ -15,7 +16,7 @@ import { QrCodeCanvas } from '../../components/ui/QrCodeCanvas';
 
 export function ProjectorPage() {
   const { roomCode } = useParams();
-  const [state, setState] = useState<HostConsoleState | null>(null);
+  const [state, setState] = useState<HostConsoleState | null>();
   const [error, setError] = useState('');
 
   const refresh = useCallback(async () => {
@@ -36,6 +37,7 @@ export function ProjectorPage() {
     return () => clearInterval(poll);
   }, [refresh]);
 
+  if (state === undefined && !error) return <HostLoading page="projector"/>;
   if (!state) {
     return (
       <div className="min-h-dvh flex items-center justify-center text-xl text-[var(--ink-muted)]">

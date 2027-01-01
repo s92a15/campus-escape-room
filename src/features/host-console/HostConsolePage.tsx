@@ -24,7 +24,7 @@ import { ProgressMatrix } from './ProgressMatrix';
 import '../../styles/host.css';
 import { errorMessage, useAction } from '../../lib/useAction';
 import { applyTheme } from '../../themes/themes';
-import { downloadTextFile, exportLeaderboardCsv, progressScore } from '../../lib/gameLogic';
+import { downloadTextFile, exportLeaderboardCsv, hostRescueBlock, progressScore } from '../../lib/gameLogic';
 import { isEnded, RoomCountdown } from '../../components/ui/RoomCountdown';
 import { Standings } from '../../components/ui/Standings';
 import type { HostConsoleState, LeaderboardEntry, StageBlueprint } from '../../types/domain';
@@ -33,14 +33,27 @@ import { QrCodeCanvas } from '../../components/ui/QrCodeCanvas';
 import { roomJoinUrl } from '../../lib/joinForm';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { HostSession } from '../auth/HostSession';
+import { HostLoading } from '../../components/ui/HostLoading';
 
 export function HostConsolePage() {
   const { roomId } = useParams();
-  return roomId ? <HostSession><RoomConsole key={roomId} roomId={roomId} /></HostSession> : null;
+  return roomId ? <HostSession page="room"><RoomConsole key={roomId} roomId={roomId} /></HostSession> : null;
 }
 
 type ClockTarget = 'PLAYING' | 'PAUSED' | 'ENDED';
-type Confirmation = { action: string; message: string; execute: () => Promise<void> };
+type Confirmation = { action: string; message: string; execute: () => Promise<void>; current?: (latest: HostConsoleState) => boolean };
+
+function rescueGuard(state: HostConsoleState, participantId: string) {
+  function snapshot(data: HostConsoleState) {
+    const entry = data.leaderboard.find(item => item.participantId === participantId);
+    const progress = data.progress.filter(row => row.participantId === participantId)
+      .sort((first, second) => first.stageId.localeCompare(second.stageId))
+      .map(row => [row.stageId, row.status, row.wrongAttempts, row.unlockedHintIds, row.unlockedRouteHintIds, !!row.helpRequested]);
+    return JSON.stringify([data.room.status, entry?.name, entry?.totalScore, progress]);
+  }
+  const before = snapshot(state);
+  return (latest: HostConsoleState) => snapshot(latest) === before;
+}
 const splitDeskWidth = 740;
 const clockControls = {
   WAITING: { target: 'PLAYING', label: '統一開始遊戲', busy: '開始中…', Icon: Play },
@@ -91,11 +104,32 @@ function RoomConsole({ roomId }: { roomId: string }) {
   }, [rescueOpen, selectedParticipantId, closeRescue, ended]);
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const closeOutside = (event: Event) => {
+      if (event.target instanceof Element && !event.target.closest('#desk-more, [aria-controls="desk-more"]')) setMoreOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      setMoreOpen(false);
+      moreButton.current?.focus();
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('focusin', closeOutside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('focusin', closeOutside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [moreOpen]);
   const [broadcastText, setBroadcastText] = useState('');
   const [qrOpen, setQrOpen] = useState(false);
   const [clockAction, setClockAction] = useState<ClockTarget | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const [lastRescue, setLastRescue] = useState<{ label: string; undo: () => Promise<void> } | null>(null);
+  const [lastRescue, setLastRescue] = useState<{ participantId: string; label: string; undo: () => Promise<void> } | null>(null);
   const { pending, run } = useAction();
   const [loadError, setLoadError] = useState('');
   const sync = useRef<ReturnType<typeof startHostSync> | null>(null);
@@ -123,15 +157,17 @@ function RoomConsole({ roomId }: { roomId: string }) {
   }, [roomId]);
 
   if (!state) {
-    return <div className="min-h-dvh grid place-items-center p-4 text-[var(--ink-muted)]">
-      <p role={loadError ? 'alert' : 'status'}>{loadError || '載入控場台中…'}</p>
-    </div>;
+    return loadError ? <div role="alert" className="min-h-dvh grid place-items-center p-4 text-[var(--ink-muted)]">{loadError}</div>
+      : <HostLoading page="room"/>;
   }
 
   const { room, teams, broadcasts, leaderboard } = state;
   const control = room.status === 'WAITING' || room.status === 'PLAYING' || room.status === 'PAUSED'
     ? clockControls[room.status] : null;
   const stages = room.blueprintSnapshot.stages;
+  const rescueBlock = hostRescueBlock(room.status);
+  const rescueDisabled = pending || !!rescueBlock || !!loadError;
+  const staleConfirmation = confirmation?.current && !confirmation.current(state);
 
   const requests = state.progress.flatMap(row => {
     if (!row.helpRequested || row.status !== 'NAVIGATING') return [];
@@ -146,6 +182,8 @@ function RoomConsole({ roomId }: { roomId: string }) {
   const selectedEntry = leaderboard.find(entry => entry.participantId === selectedParticipantId)
     ?? requests[0]?.entry ?? leaderboard.find(entry => activeStages(entry).length > 0)
     ?? leaderboard.find(entry => !entry.isCompleted) ?? leaderboard[0];
+  const requiredStage = selectedEntry && room.playMode === 'TEAM' && !room.allowSplitTeam
+    ? activeStages(selectedEntry)[0] : undefined;
   const selectedMembers = selectedEntry
     ? room.playMode === 'TEAM'
       ? activePlayers.filter((p) => p.teamId === selectedEntry.participantId)
@@ -174,10 +212,15 @@ function RoomConsole({ roomId }: { roomId: string }) {
       : '只解鎖題目，不加分、不發徽章。';
     setConfirmation({
       action: clear ? '判定過關' : '核准解鎖',
+      current: rescueGuard(state, participantId),
       message: `將${label}？\n${effect}\n有新進度前可復原。`,
       execute: async () => {
         const id = await (clear ? backend.overrideForceClear : backend.overrideForceArrive)(roomId, participantId, stage.id);
-        if (id) setLastRescue({ label, undo: () => backend.undoOverride(roomId, id) });
+        if (!id) {
+          await refresh();
+          throw new Error('進度已變更，未執行救援。');
+        }
+        setLastRescue({ participantId, label, undo: () => backend.undoOverride(roomId, id) });
         setQrOpen(false);
         selectParticipant(participantId);
         await refresh();
@@ -190,10 +233,11 @@ function RoomConsole({ roomId }: { roomId: string }) {
     const label = `「${entry.name}」${delta > 0 ? '加' : '扣'} 20 分`;
     setConfirmation({
       action: '調整分數',
+      current: rescueGuard(state, entry.participantId),
       message: `為${label}？\n${context} · 只調整全場總分，可復原。`,
       execute: async () => {
         await backend.adjustParticipantScore(roomId, entry.participantId, delta, delta > 0 ? '現場任務獎勵' : '違規扣分');
-        setLastRescue({ label, undo: () => backend.adjustParticipantScore(roomId, entry.participantId, -delta, '復原手動調分') });
+        setLastRescue({ participantId: entry.participantId, label, undo: () => backend.adjustParticipantScore(roomId, entry.participantId, -delta, '復原手動調分') });
         await refresh();
       },
     });
@@ -210,7 +254,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
       <h2>掃碼解鎖求助（{requests.length}）</h2>
       {requests.map(({ entry, stage }) => <div key={`${entry.participantId}:${stage.id}`} className="help-request">
         <strong>{entry.name} · {stage.title}</strong>
-        <button className="btn-outline" type="button" disabled={pending} onClick={() => rescue(entry, stage, false)}>協助抵達</button>
+        <button className="btn-outline" type="button" disabled={rescueDisabled} onClick={() => rescue(entry, stage, false)}>協助抵達</button>
       </div>)}
     </section>}
   </>;
@@ -219,7 +263,8 @@ function RoomConsole({ roomId }: { roomId: string }) {
     <div className="command-desk flex flex-col">
       {/* 頂部指令列 */}
       <header className="field-bar">
-        {loadError && <p role="alert" className="p-3 text-[var(--danger)]">同步失敗：{loadError}</p>}
+        {loadError && <p role="alert" className="p-3 text-[var(--danger)]">同步失敗：{loadError} 救援已停用。
+          <button type="button" className="entry-link" onClick={refresh}>重新同步</button></p>}
         <div className="max-w-[1600px] mx-auto px-4 py-3 flex flex-col gap-3">
           <div className="desk-title">
             <button type="button" className="btn-outline px-2.5" onClick={() => navigate('/host/dashboard?view=rooms')}>
@@ -269,7 +314,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                 <Megaphone size={20} aria-hidden="true"/><span className="sr-only">發送廣播</span>
               </button>
             </>}
-            {!ended && <button type="button" className="desk-icon" title="更多" aria-expanded={moreOpen}
+            {!ended && <button ref={moreButton} type="button" className="desk-icon" title="更多" aria-expanded={moreOpen}
               aria-controls={moreOpen ? 'desk-more' : undefined} onClick={() => setMoreOpen(open => !open)}>
               <Ellipsis size={22} aria-hidden="true"/><span className="sr-only">更多</span>
             </button>}
@@ -340,6 +385,8 @@ function RoomConsole({ roomId }: { roomId: string }) {
               <>
                 <div>
                   <p className="text-sm">總分 {selectedEntry.totalScore} 分，含主持人調分 {selectedEntry.scoreAdjustment} 分</p>
+                  {rescueBlock ? <p className="text-sm">{rescueBlock}</p> : requiredStage &&
+                    <p className="text-sm">本場不可分頭，請先完成「{requiredStage.title}」。</p>}
                   <div className="rescue-members flex flex-wrap gap-1.5 mt-2">
                     {selectedMembers.map((m) => (
                       <span
@@ -368,10 +415,11 @@ function RoomConsole({ roomId }: { roomId: string }) {
                   </div>
                 </div>
 
-                {lastRescue && <div className="surface-muted p-3 grid gap-2 text-sm" role="status">
+                {lastRescue?.participantId === selectedEntry.participantId && <div className="surface-muted p-3 grid gap-2 text-sm" role="status">
                   已為{lastRescue.label}。
-                  <button type="button" className="btn-outline" disabled={pending} onClick={() => setConfirmation({
+                  <button type="button" className="btn-outline" disabled={rescueDisabled} onClick={() => setConfirmation({
                     action: '復原',
+                    current: rescueGuard(state, lastRescue.participantId),
                     message: `復原${lastRescue.label}？`,
                     execute: async () => {
                       await lastRescue.undo();
@@ -383,6 +431,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                 <div className="rescue-stages flex flex-col border-t border-[var(--border)]">
                   {stages.map((s) => {
                     const pr = byParticipant.get(selectedEntry.participantId)?.get(s.id);
+                    const disabled = rescueDisabled || (!!requiredStage && requiredStage.id !== s.id);
                     return (
                       <div key={s.id} className="flex items-center justify-between gap-2 text-sm py-1.5 border-b border-[var(--border)]">
                         <span>{s.title}{pr?.status === 'CLEARED' && ` · 已過關 ${pr.earnedScore} 分`}</span>
@@ -392,7 +441,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                               type="button"
                               title="強制解鎖到達"
                               className="px-2 py-1 text-xs rounded-[var(--radius-sm)] border border-[var(--border-strong)] hover:bg-[var(--surface-muted)] cursor-pointer"
-                              disabled={pending}
+                              disabled={disabled}
                               onClick={() => rescue(selectedEntry, s, false)}
                             >
                               <QrCode size={14} />解鎖題目
@@ -403,7 +452,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                               type="button"
                               title="直接判定過關並補發徽章"
                               className="px-2 py-1 text-xs rounded-[var(--radius-sm)] bg-[var(--secondary)] text-[var(--secondary-ink)] cursor-pointer"
-                              disabled={pending}
+                              disabled={disabled}
                               onClick={() => rescue(selectedEntry, s, true)}
                             >
                               <Award size={14} />判定過關
@@ -419,7 +468,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                   <button
                     type="button"
                     className="btn-outline text-xs flex-1"
-                    disabled={pending}
+                    disabled={rescueDisabled}
                     onClick={() => adjust(selectedEntry, 20)}
                   >
                     +20 分
@@ -427,7 +476,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
                   <button
                     type="button"
                     className="btn-outline text-xs flex-1"
-                    disabled={pending}
+                    disabled={rescueDisabled}
                     onClick={() => adjust(selectedEntry, -20)}
                   >
                     -20 分
@@ -494,9 +543,15 @@ function RoomConsole({ roomId }: { roomId: string }) {
       <ModalDialog open={!!confirmation} onClose={() => setConfirmation(null)} title={confirmation?.action ?? ''} busy={pending}>
         {confirmation && <div className="grid gap-4">
           <p className="whitespace-pre-line">{confirmation.message}</p>
+          {staleConfirmation && <p role="alert">進度已變更，請取消後重新確認。</p>}
+          {confirmation.current && loadError && <p role="alert">同步失敗，請取消後重新同步。</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className="btn-outline" disabled={pending} onClick={() => setConfirmation(null)}>取消</button>
-            <button type="button" className="btn-primary" disabled={pending} onClick={() => run(async () => {
+            <button type="button" className="btn-primary" disabled={pending || staleConfirmation || (!!confirmation.current && !!loadError)} onClick={() => run(async () => {
+              if (confirmation.current) {
+                const latest = await refresh();
+                if (!latest || !confirmation.current(latest)) return;
+              }
               await confirmation.execute();
               setConfirmation(null);
             })}>{pending ? '處理中…' : `確認${confirmation.action}`}</button>

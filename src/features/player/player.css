@@ -225,6 +225,12 @@
   .zhuyin-on .stage-choices { min-height: 144px; overflow-y: auto; padding: 4px; gap: 8px; grid-auto-rows: max-content; }
   .zhuyin-on .stage-choice { padding: 8px; gap: 8px; line-height: 1.35; }
 }
+@media (max-height: 850px) and (min-width: 740px) {
+  .zhuyin-on .player-content:has(.reward-note) { padding-block: 8px; gap: 8px; }
+  .zhuyin-on .stage-page:has(.reward-note) { gap: 8px; }
+  .zhuyin-on .stage-page:has(.reward-note) .puzzle-note { padding-block: 12px; gap: 8px; }
+  .zhuyin-on .reward-note { padding-block: 12px; gap: 8px; }
+}
 @media (max-height: 760px) and (min-width: 740px) {
   .zhuyin-on .player-content:has(.stage-page,.map-section) { padding-block: 8px; }
   .zhuyin-on .map-section { gap: 6px; }

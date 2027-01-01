@@ -32,6 +32,7 @@ export function runWorld({ frame, canvas, context, low, show, fallback }, world,
     const delta = Math.min(.08, elapsed / 1000);
     clock.value += delta;
     try {
+      if (!visible && animation.landmark && frame.clientWidth >= 680) animation.resize(frame.clientWidth, frame.clientHeight, quality);
       animation.update(delta);
       renderer.render(scene, animation.camera);
       if (!visible) { visible = true; show(); }
@@ -74,6 +75,7 @@ export function runWorld({ frame, canvas, context, low, show, fallback }, world,
     animation = view;
     observer = new ResizeObserver(resize);
     observer.observe(frame);
+    if (view.landmark) observer.observe(view.landmark);
     if (window.IntersectionObserver) {
       intersection = new IntersectionObserver(([entry]) => {
         offscreen = !entry.isIntersecting;

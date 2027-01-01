@@ -28,6 +28,7 @@ import { downloadTextFile, presetTeamError } from '../../lib/gameLogic';
 import { blankBlueprint, blueprintDescription, publishIssues } from '../../lib/blueprint';
 import type { GameBlueprint, HostAccount, HostAiSettings, PlayMode, RoomSession, TeamRule } from '../../types/domain';
 import { HostSession } from '../auth/HostSession';
+import { HostLoading } from '../../components/ui/HostLoading';
 import { ModelSettings } from './ModelSettings';
 import { extraDrafts, readDraft, sameContent } from './studioDraft';
 import { displayTime } from './studioTime';
@@ -71,6 +72,27 @@ function libraryTitle(blueprint: GameBlueprint) {
   return blueprint.title.trim() || `未命名劇本 · ${blueprint.id.slice(-4).toUpperCase()}`;
 }
 
+function libraryCodes(cards: ReturnType<typeof libraryCard>[]) {
+  const names = new Map<string, Set<string>>();
+  for (const { saved, preview } of cards) {
+    for (const blueprint of [saved, preview]) {
+      const title = libraryTitle(blueprint);
+      const ids = names.get(title) ?? new Set<string>();
+      ids.add(blueprint.id);
+      names.set(title, ids);
+    }
+  }
+  const codes = new Map<string, string>();
+  for (const ids of names.values()) {
+    if (ids.size < 2) continue;
+    const members = [...ids];
+    let length = 4;
+    while (new Set(members.map(id => id.slice(-length))).size < ids.size) length++;
+    for (const id of members) codes.set(id, id.slice(-Math.max(length, codes.get(id)?.length ?? 0)));
+  }
+  return codes;
+}
+
 function DraftNotice({ ownerId, drafts, onDelete }: {
   ownerId: string;
   drafts: ReturnType<typeof extraDrafts>;
@@ -89,7 +111,7 @@ function DraftNotice({ ownerId, drafts, onDelete }: {
       try { localStorage.setItem(key, version); } catch {}
     }}><X size={18}/></button>
     {drafts.map(copy => <div className="flex flex-wrap items-center gap-2" key={copy.key}>
-      <strong>{libraryTitle(copy.draft)} · 共 {copy.draft.stages.length} 關</strong>
+      <strong>{libraryTitle(copy.draft)} · 共 {copy.draft.stages.length} 關 · 備份 {displayTime.format(copy.backedUpAt)}</strong>
       {staleDraft(copy.backedUpAt) && <span>{staleNotice}</span>}
       <button className="entry-link" onClick={() => navigate(`/host/studio/${copy.draft.id}${copy.branch ? `?draft=${encodeURIComponent(copy.branch)}` : ''}`)}>還原本機草稿</button>
       <button className="entry-link draft-delete" onClick={() => onDelete(copy)}><Trash2 size={15}/>刪除本機草稿</button>
@@ -102,7 +124,7 @@ function buildFreshSeedBlueprint(ownerId: string) {
 }
 
 export function HostDashboardPage() {
-  return <HostSession><Dashboard /></HostSession>;
+  return <HostSession page="dashboard"><Dashboard /></HostSession>;
 }
 
 function Dashboard() {
@@ -113,10 +135,12 @@ function Dashboard() {
   const [library, setLibrary] = useState<Library | null>(null);
   const recoverable = useMemo(() => library ? extraDrafts(library.owner.id, library.blueprints) : [], [library]);
   const cards = useMemo(() => library?.blueprints.map(libraryCard) ?? [], [library]);
+  const codes = useMemo(() => libraryCodes(cards), [cards]);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [query, setQuery] = useState('');
+  const [openMenu, setOpenMenu] = useState<HTMLDetailsElement | null>(null);
   const [filter, setFilter] = useState('active');
   const [sort, setSort] = useState('updatedAt');
   const [deletion, setDeletion] = useState<DeleteTarget | null>(null);
@@ -125,6 +149,7 @@ function Dashboard() {
   const [publishError, setPublishError] = useState('');
   const { pending: publishing, run: publish } = useAction(failure => setPublishError(errorMessage(failure)));
   const [seeding, setSeeding] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [createRoomBp, setCreateRoomBp] = useState<GameBlueprint | null>(null);
   const [playMode, setPlayMode] = useState<PlayMode>('TEAM');
   const [teamRule, setTeamRule] = useState<TeamRule>('PRESET_SELECT');
@@ -150,9 +175,25 @@ function Dashboard() {
   };
 
   useEffect(() => {
+    if (!openMenu) return;
+    const reveal = () => openMenu.closest('article')?.scrollIntoView({ block: 'nearest' });
+    const closeOutside = (event: PointerEvent) => {
+      if (!event.composedPath().includes(openMenu)) openMenu.open = false;
+    };
+    reveal();
+    window.addEventListener('resize', reveal);
+    document.addEventListener('pointerdown', closeOutside);
+    return () => {
+      window.removeEventListener('resize', reveal);
+      document.removeEventListener('pointerdown', closeOutside);
+    };
+  }, [openMenu]);
+
+  useEffect(() => {
     applyTheme('campus');
     let active = true;
     async function load() {
+      setLibrary(null);
       const account = backend.getHostAccount().then(host => {
         if (!active) return null;
         if (!host?.isApproved) {
@@ -164,8 +205,13 @@ function Dashboard() {
         setLibrary(lastLibrary);
         return host;
       });
-      const [host, blueprints, rooms] = await Promise.all([account, backend.listBlueprints(), backend.listRooms()]);
+      const [host, [scripts, sessions]] = await Promise.all([account, Promise.allSettled([backend.listBlueprints(), backend.listRooms()])]);
       if (!active || !host) return;
+      const blueprints = scripts.status === 'fulfilled' ? scripts.value : lastLibrary?.blueprints;
+      const rooms = sessions.status === 'fulfilled' ? sessions.value : lastLibrary?.rooms;
+      const errors = [scripts, sessions].flatMap(result => result.status === 'rejected' ? [errorMessage(result.reason)] : []);
+      if (!blueprints || !rooms) throw new Error(errors.join('；'));
+      setLoadError(errors.join('；'));
       const seedFlagKey = `campus_escape_seeded_${host.id}`;
       if (!lastLibrary && !blueprints.length && !localStorage.getItem(seedFlagKey)) {
         const seeded = await backend.saveBlueprint(buildFreshSeedBlueprint(host.id), 'insert');
@@ -199,19 +245,27 @@ function Dashboard() {
     return () => { active = false; };
   }, [aiOpen]);
 
-  const notice = loadError ? (
+  if (creating) return <HostLoading page="studio"/>;
+  if (loading) return <HostLoading page="dashboard" updating={!!library}/>;
+
+  const notice = loadError && (
     <div role="alert" className="flex flex-wrap items-center justify-center gap-3">
-      <p>後台載入失敗：{loadError}{library && ' 目前顯示上次的資料。'}</p>
+      <p>後台載入失敗：{loadError}{library && ' 未能更新的部分顯示上次的資料。'}</p>
       <button type="button" className="btn-outline" onClick={reload}>重新載入</button>
     </div>
-  ) : loading && <p role="status">{library ? '正在更新劇本與活動場次…' : '正在載入劇本庫與活動場次…'}</p>;
-
-  if (loading || !library) {
-    return <main className="library-loading" aria-busy={loading}>{notice}
-      {loading && <div className="journal-shelf" aria-hidden="true"><div/><div/><div/></div>}
-    </main>;
-  }
+  );
+  if (!library) return <main className="p-6">{notice}</main>;
   const { owner: { id: ownerId }, blueprints, rooms } = library;
+  const subtitle = (blueprint: GameBlueprint) => <>
+    <time dateTime={blueprint.createdAt}>建立 {displayTime.format(new Date(blueprint.createdAt))}</time> · 共 {blueprint.stages.length} 關
+    {codes.has(blueprint.id) && ` · #${codes.get(blueprint.id)}`}
+  </>;
+  const updateScripts = (next: GameBlueprint[]) => {
+    if (lastLibrary?.owner.id !== ownerId || lastLibrary.owner.email !== library.owner.email) return;
+    lastLibrary = { ...library, blueprints: next };
+    setLibrary(lastLibrary);
+    reload();
+  };
   const search = query.trim().toLocaleLowerCase();
   const visible = cards.filter(({ archived, draft }) => {
     if (filter === 'archived') return archived;
@@ -242,9 +296,9 @@ function Dashboard() {
       setLibrary({ ...library });
     } else {
       await backend.deleteBlueprint(target.saved.id);
+      updateScripts(blueprints.filter(script => script.id !== target.saved.id));
       if (copy && localStorage.getItem(copy.key) === copy.raw) localStorage.removeItem(copy.key);
       localStorage.removeItem(archiveKey(target.saved));
-      reload();
     }
     setDeletion(null);
   };
@@ -252,22 +306,28 @@ function Dashboard() {
   const handleImportDemoBlueprint = async () => {
     setSeeding(true);
     try {
-      await backend.saveBlueprint(buildFreshSeedBlueprint(ownerId), 'insert');
-      reload();
+      const created = await backend.saveBlueprint(buildFreshSeedBlueprint(ownerId), 'insert');
+      updateScripts([created, ...blueprints]);
     } finally {
       setSeeding(false);
     }
   };
 
   const handleCreateBlueprint = async () => {
-    const created = await backend.saveBlueprint(blankBlueprint(ownerId), 'insert');
-    navigate(`/host/studio/${created.id}`);
+    setCreating(true);
+    try {
+      const created = await backend.saveBlueprint(blankBlueprint(ownerId), 'insert');
+      await navigate(`/host/studio/${created.id}`);
+    } catch (error) {
+      setCreating(false);
+      throw error;
+    }
   };
 
   const handleImportJson = async (file: File) => {
     try {
-      await importBlueprintJson(await file.text(), ownerId, backend);
-      reload();
+      const imported = await importBlueprintJson(await file.text(), ownerId, backend);
+      updateScripts([imported, ...blueprints]);
     } catch (error) {
       alert(error instanceof SyntaxError ? 'JSON 格式錯誤，無法匯入劇本。' :
         error instanceof Error ? error.message : '匯入失敗，請確認劇本格式與連線狀態。');
@@ -340,7 +400,7 @@ function Dashboard() {
             <div className="library-tools">
               <button type="button" className="btn-outline text-sm" disabled={seeding || pending} onClick={() => run(handleImportDemoBlueprint)}>
                 <BookOpen size={16} />
-                {seeding ? '匯入中...' : '匯入範例劇本'}
+                {seeding ? '正在匯入…' : '匯入範例劇本'}
               </button>
               <label className="btn-outline text-sm cursor-pointer">
                 <Upload size={16} />
@@ -400,9 +460,7 @@ function Dashboard() {
                     <div className="min-w-0">
                       <span className="journal-status">{archived && '已封存 · '}{localDraft ? '本機草稿待還原' : draft ? '草稿' : published ? '已發布' : '可發布'}</span>
                       <h2 className="font-bold text-xl">{libraryTitle(bp)}</h2>
-                      <p className="text-sm text-[var(--ink-muted)] mt-0.5">
-                        主題：{theme.name} · 共 {bp.stages.length} 關 · 限時 {Math.round(bp.timeLimitSec / 60)} 分鐘
-                      </p>
+                      <p className="journal-subtitle">{subtitle(bp)}</p>
                     </div>
                     <span
                       className="journal-bookmark"
@@ -411,7 +469,7 @@ function Dashboard() {
                     />
                   </div>
                   <div className="journal-dates">
-                    <time dateTime={bp.createdAt}>建立 {displayTime.format(new Date(bp.createdAt))}</time>
+                    <span>{theme.name} · 限時 {Math.round(bp.timeLimitSec / 60)} 分鐘</span>
                     <time dateTime={saved.updatedAt}>{localDraft ? '上次儲存' : '修改'} {displayTime.format(new Date(saved.updatedAt))}</time>
                   </div>
                   {stale && <p className="text-sm text-[var(--warning)]">{staleNotice}</p>}
@@ -431,7 +489,10 @@ function Dashboard() {
                       <Play size={15} />
                       發布並建立房間
                     </button>}
-                    <details className="journal-menu" name="journal-actions" onKeyDown={event => {
+                    <details className="journal-menu" name="journal-actions" onToggle={event => {
+                      const menu = event.currentTarget;
+                      setOpenMenu(current => menu.open ? menu : current === menu ? null : current);
+                    }} onKeyDown={event => {
                       if (event.key !== 'Escape') return;
                       event.currentTarget.open = false;
                       event.currentTarget.querySelector('summary')?.focus();
@@ -452,8 +513,8 @@ function Dashboard() {
                       aria-label={localDraft ? '複製已儲存的劇本' : '複製劇本'}
                       disabled={pending}
                       onClick={() => run(async () => {
-                        await backend.duplicateBlueprint(bp.id);
-                        reload();
+                        const duplicate = await backend.duplicateBlueprint(bp.id);
+                        updateScripts([duplicate, ...blueprints]);
                       })}
                     >
                       <Copy size={15} />{localDraft ? '複製已存版' : '複製'}
@@ -548,6 +609,7 @@ function Dashboard() {
           {deletion.kind === 'draft'
             ? <p>只會刪除此瀏覽器中的草稿「{libraryTitle(deletion.copy.draft)}」，不影響已儲存的劇本或其他草稿。</p>
             : <p>將刪除劇本「{libraryTitle(deletion.saved)}」{deletion.copy && <>及本機草稿「{libraryTitle(deletion.copy.draft)}」</>}。已建立的場次不受影響。</p>}
+          <p>{deletion.kind === 'draft' ? `備份 ${displayTime.format(deletion.copy.backedUpAt)}` : subtitle(deletion.saved)}</p>
           <strong>刪除後無法復原。</strong>
           {deleteError && <p role="alert" className="studio-alert">{deleteError}</p>}
           <div className="paired-actions">
@@ -561,7 +623,10 @@ function Dashboard() {
       <ModalDialog open={Boolean(createRoomBp)} busy={publishing} onClose={() => setCreateRoomBp(null)} title={`發布並建立房間：${createRoomBp?.title ?? ''}`}>
         <fieldset className="min-w-0 flex flex-col gap-4" disabled={publishing}>
           <div className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium text-[var(--ink-muted)]">賽制選擇</span>
+            <div className="flex flex-wrap justify-between gap-x-2 text-sm text-[var(--ink-muted)]">
+              <span className="font-medium">賽制選擇</span>
+              {createRoomBp && <span>{subtitle(createRoomBp)}</span>}
+            </div>
             <div className="grid grid-cols-2 gap-2">
               {(['TEAM', 'SOLO'] as const).map((m) => (
                 <button

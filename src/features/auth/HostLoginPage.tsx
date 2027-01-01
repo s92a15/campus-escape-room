@@ -4,6 +4,7 @@ import { ArrowLeft, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import * as z from 'zod/v4/mini';
 import { WindRose } from '../../components/ui/Adventure';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
+import { HostLoading } from '../../components/ui/HostLoading';
 import { SampleScript } from '../../components/ui/SampleScript';
 import { backend, isDemoMode } from '../../services/backend';
 import { applyTheme } from '../../themes/themes';
@@ -34,6 +35,7 @@ export function HostLoginPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [link] = useState(() => params.get('link'));
+  const [checking, setChecking] = useState(link !== 'reset' && link !== 'expired');
   const [mode, setMode] = useState<Mode>(link === 'reset' && backend.hostEmail ? 'reset' : 'login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -52,9 +54,14 @@ export function HostLoginPage() {
     let active = true;
     backend.getHostAccount().then(account => {
       if (!active) return;
-      if (account?.isApproved) navigate('/host/dashboard', { replace: true });
-      else if (account) setInfo(pendingMessage);
-    }).catch(() => { if (active) setError('無法檢查登入狀態，請稍後再試。'); });
+      if (account?.isApproved) return navigate('/host/dashboard', { replace: true });
+      if (account) setInfo(pendingMessage);
+      setChecking(false);
+    }).catch(() => {
+      if (!active) return;
+      setError('無法檢查登入狀態，請稍後再試。');
+      setChecking(false);
+    });
     return () => { active = false; };
   }, [link, navigate]);
 
@@ -147,6 +154,8 @@ export function HostLoginPage() {
       setBusy(false);
     }
   }
+
+  if (checking) return <HostLoading page="login"/>;
 
   return (
     <div className="atlas-page host-login flex flex-col items-center justify-center px-4 py-7">
