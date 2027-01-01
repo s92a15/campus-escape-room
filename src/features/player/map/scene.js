@@ -1,12 +1,14 @@
 import Three from '../../../vendor/three.js';
 import { populate } from './terrain.js';
+import { worlds } from './worlds';
 
 const { MathUtils, Vector3 } = Three;
 const spring = time => 1 - Math.exp(-7 * time) * (Math.cos(12 * time) + .58 * Math.sin(12 * time));
 
-export function createIsland({ frame, canvas, context, illustration, shore, low, nodes, unlocked, show, fallback }) {
+export function createIsland({ frame, canvas, context, illustration, shore, low, nodes, unlocked, show, fallback, theme }) {
+  const world = worlds[theme];
   const scene = new Three.Scene();
-  scene.fog = new Three.Fog(0xffe5b9, 24.4, 32);
+  scene.fog = new Three.Fog(world.fog, 24.4, 32);
   const camera = new Three.PerspectiveCamera(22, 640 / 440, .5, 55);
   const renderer = new Three.WebGLRenderer({ canvas, context, alpha: true, antialias: !low });
   const pins = frame.querySelectorAll('.map-pin');
@@ -152,9 +154,9 @@ export function createIsland({ frame, canvas, context, illustration, shore, low,
       if (disposed) return;
       try {
         map.needsUpdate = true;
-        const sun = new Three.DirectionalLight(0xffeaca, 2.12);
+        const sun = new Three.DirectionalLight(world.sun, 2.12);
         sun.position.set(-6,10,4);
-        scene.add(sun, new Three.HemisphereLight(0xfff7dc,0xe0a065,low ? 1.67 : 1.54));
+        scene.add(sun, new Three.HemisphereLight(world.sky,world.ground,low ? 1.67 : 1.54));
         if (!low) {
           const room = new Three.RoomEnvironment();
           const pmrem = new Three.PMREMGenerator(renderer);
@@ -164,7 +166,7 @@ export function createIsland({ frame, canvas, context, illustration, shore, low,
             scene.environmentIntensity = .24;
           } finally { room.dispose(); pmrem.dispose(); }
         }
-        ({ objects, clouds, motes } = populate(scene, map, shore, nodes, low));
+        ({ objects, clouds, motes } = populate(scene, map, shore, nodes, low, theme, world));
         observer = new ResizeObserver(size);
         observer.observe(frame);
         if ('IntersectionObserver' in window) {

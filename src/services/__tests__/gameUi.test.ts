@@ -18,7 +18,7 @@ it('renders only the timeout ending at zero, returns to the map on extension and
   });
   const [blueprint] = await localAdapter.listBlueprints();
   const room = await localAdapter.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
-    allowSplitTeam: false, allowLateJoin: true, requireClassSeat: false, timeLimitSec: 60 });
+    allowSplitTeam: false, allowLateJoin: true, timeLimitSec: 60 });
   const session = await localAdapter.joinRoom({ roomCode: room.roomCode, displayName: 'A' });
   await localAdapter.updateRoomStatus(room.id, 'PLAYING');
   const read = async () => {
@@ -48,7 +48,7 @@ it('disables other available stages on the team map only while a shared challeng
   });
   const [blueprint] = await localAdapter.listBlueprints();
   const room = await localAdapter.createRoom({ blueprintId: blueprint.id, playMode: 'TEAM', teamRule: 'PRESET_SELECT',
-    presetTeamNames: ['A'], allowSplitTeam: false, allowLateJoin: true, requireClassSeat: false });
+    presetTeamNames: ['A'], allowSplitTeam: false, allowLateJoin: true });
   const first = await localAdapter.joinRoom({ roomCode: room.roomCode, displayName: 'A' });
   const session = await localAdapter.joinRoom({ roomCode: room.roomCode, displayName: 'B' });
   await localAdapter.updateRoomStatus(room.id, 'PLAYING');

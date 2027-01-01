@@ -25,7 +25,7 @@ async function startGame() {
   await localAdapter.saveBlueprint({ ...blueprint, stages: [stage], props: [], hasFinalStage: false });
   const room = await localAdapter.createRoom({
     blueprintId: blueprint.id, playMode: 'TEAM', teamRule: 'PRESET_SELECT', presetTeamNames: ['探險隊'],
-    allowSplitTeam: false, requireClassSeat: false, allowLateJoin: false,
+    allowSplitTeam: false, allowLateJoin: false,
   });
   const session = await localAdapter.joinRoom({ roomCode: room.roomCode, displayName: '小明' });
   await localAdapter.updateRoomStatus(room.id, 'PLAYING');

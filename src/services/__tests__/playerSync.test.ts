@@ -41,7 +41,7 @@ async function setup() {
   const [blueprint] = await localAdapter.listBlueprints();
   const room = await localAdapter.createRoom({
     blueprintId: blueprint.id, playMode: 'TEAM', teamRule: 'PRESET_SELECT', presetTeamNames: ['隊伍'],
-    allowSplitTeam: false, allowLateJoin: false, requireClassSeat: false,
+    allowSplitTeam: false, allowLateJoin: false,
   });
   const session = await localAdapter.joinRoom({ roomCode: room.roomCode, displayName: '同學' });
   const teammate = await localAdapter.joinRoom({ roomCode: room.roomCode, displayName: '隊友' });

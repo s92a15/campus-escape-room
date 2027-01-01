@@ -2,8 +2,9 @@ import { expect, it } from 'vitest';
 import { prepareJoin, scannedRoomCode, type RoomInfo } from '../../lib/joinForm';
 
 const room: RoomInfo = {
+  roomId: 'room', players: [],
   roomCode: 'ABC123', title: '校園', themeId: 'campus', playMode: 'SOLO', teamRule: 'PRESET_SELECT',
-  allowLateJoin: true, requireClassSeat: false, status: 'WAITING', teams: [],
+  allowLateJoin: true, status: 'WAITING', teams: [],
 };
 const player = { roomCode: 'ABC123', displayName: ' 玩家 ' };
 
@@ -30,12 +31,9 @@ it('blocks blank names, missing or stale room rules and closed rooms', () => {
   expect(() => prepareJoin(player, { ...room, status: 'PLAYING', allowLateJoin: false })).toThrow(/開賽/);
 });
 
-it('trims submitted fields, requires class and seat only for rooms configured that way', () => {
-  const required = { ...room, requireClassSeat: true };
-  expect(() => prepareJoin({ ...player, studentMeta: '　' }, required)).toThrow(/班級座號/);
-  expect(prepareJoin(player, room)).toMatchObject({ displayName: '玩家' });
-  expect(prepareJoin({ ...player, roomCode: ' abc123 ', studentMeta: ' 602-15 ' }, required))
-    .toEqual({ roomCode: 'ABC123', displayName: '玩家', studentMeta: '602-15' });
+it('submits only the normalized room code and nickname for solo play', () => {
+  expect(prepareJoin({ ...player, roomCode: ' abc123 ' }, room))
+    .toEqual({ roomCode: 'ABC123', displayName: '玩家' });
 });
 
 it('submits only a valid team choice or a new name, never both, and skips host-random teams', () => {

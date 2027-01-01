@@ -8,9 +8,9 @@
 
 1. 前往 [Supabase](https://supabase.com/)，直接用 **GitHub 帳號登入**。
 2. 點擊 **New project**，選擇離台灣最近的區域（如 `Northeast Asia (Tokyo)` 或 `Southeast Asia (Singapore)`），設定資料庫密碼並建立專案。
-3. 進入 **SQL Editor**，依序執行尚未套用的 migration。若已套用到 `000009`，只執行 `000010`，不要重跑舊檔：
+3. 進入 **SQL Editor**，依序執行尚未套用的 migration。若已套用到 `000010`，只需依序執行 `000011`、`000012`，不要重跑舊檔：
    - [20261231000001_init_schema.sql](supabase/migrations/20261231000001_init_schema.sql)（建立資料表、Realtime、Storage Bucket `escape-media` 與 RLS 防作弊規則）
-   - [20261231000002_game_rpcs.sql](supabase/migrations/20261231000002_game_rpcs.sql)（建立加入房間、安全讀取字數方格、一次性重連碼等 RPC）
+   - [20261231000002_game_rpcs.sql](supabase/migrations/20261231000002_game_rpcs.sql)（建立加入房間、安全讀取字數方格等 RPC）
    - [20261231000003_auth_host_trigger.sql](supabase/migrations/20261231000003_auth_host_trigger.sql)（主持人帳號建立流程）
    - [20261231000004_grants_and_backfill.sql](supabase/migrations/20261231000004_grants_and_backfill.sql)（既有帳號及權限設定）
    - [20261231000005_player_state.sql](supabase/migrations/20261231000005_player_state.sql)（更新玩家狀態 RPC）
@@ -18,7 +18,9 @@
    - [20261231000007_game_rules.sql](supabase/migrations/20261231000007_game_rules.sql)（伺服器計時、進度鎖、首殺、組隊與調分）
    - [20261231000008_leaderboard.sql](supabase/migrations/20261231000008_leaderboard.sql)（玩家、主持人與投影共用排行榜）
    - [20261231000009_save_blueprint.sql](supabase/migrations/20261231000009_save_blueprint.sql)（整份劇本交易儲存與版本檢查）
-   - [20261231000010_validate_join.sql](supabase/migrations/20261231000010_validate_join.sql)（加入時檢查 1–20 字暱稱及場次要求的班級座號）
+   - [20261231000010_validate_join.sql](supabase/migrations/20261231000010_validate_join.sql)（加入時檢查 1–20 字暱稱）
+   - [20261231000011_room_resume.sql](supabase/migrations/20261231000011_room_resume.sql)（先套用，再部署前端。保留舊資料，更新加入規則並建立接續申請與主持人核准 RPC。）
+   - [20261231000012_offline_play.sql](supabase/migrations/20261231000012_offline_play.sql)（玩家離線資料包、依序補送操作與防重複計分收據。）
 
    選擇沒有進行中場次的時段升級。`000007` 會回填舊通關紀錄；舊資料只有累計暫停時間，無法精確還原完賽後才發生的暫停。舊關卡得分不會重算。部署後請主持人重新載入編輯器，避免舊頁面沿用分次儲存流程。
 
@@ -32,11 +34,11 @@
 
 ---
 
-## 步驟二：設定 Google 帳號一鍵登入與主持人白名單
+## 步驟二：設定 Email 密碼登入與主持人白名單
 
-1. 在 Supabase 左側選單進入 **Authentication → Providers → Google**，啟用並填入 Google Cloud OAuth Client ID / Secret。
-2. 在 **Authentication → URL Configuration** 將 GitHub Pages 網址加入 **Redirect URLs**（例如 `https://<你的帳號>.github.io/<儲存庫名稱>/`）。
-3. 主持人首次登入後，到 **Table Editor → `host_profiles`** 新增該老師的帳號並將 `is_approved` 設為 `true`（未核准帳號無法編輯劇本或開房）。
+1. 在 Supabase 的 **Authentication → Providers** 啟用 Email 密碼登入。
+2. 在 **Authentication → URL Configuration** 設定正式站網址及驗證信的返回網址。
+3. 第一位註冊的主持人會成為管理者。後續帳號由管理者確認後，在 `host_profiles` 將 `is_approved` 設為 `true`。
 
 ---
 
@@ -55,10 +57,15 @@ supabase functions deploy ai-copilot
 
 - 管理者亦可改設 `PLATFORM_AI_PROVIDER=openai_compatible` 並加上 `PLATFORM_AI_BASE_URL` 切換供應商。
 - 老師亦可在主持人後台「AI 與金鑰設定」切換為 **自帶 API Key（BYOK）**，不佔用平台額度。
+- 選供應商、確認 HTTPS Base URL，填好金鑰後按「抓取模型」。選取後會填入兩個模型欄位並直接向該服務發出少量測試請求。若服務不允許瀏覽器跨來源存取，請確認 CORS 設定或手動填寫模型。測試不會自動儲存設定。
 
 ---
 
 ## 步驟四：部署前端至 GitHub Pages
+
+離線重整需要 HTTPS、正式建置的 `offline.js` 和同版 `assets/`，請一起部署完整的 `dist/`。第一次加入須先連網；玩家開啟遊戲後，裝置會保留身分、遊戲資料和待補送操作。不要清除網站資料或以無痕模式遊玩。圖片、音訊與 PDF 需允許跨來源下載才能預存；外部連結不保證離線可用。離線判題需要事先下載謎題、提示、解說與答案摘要，不適用於須保密試題的考試。
+
+驗收時請用同一個加入 QR Code 測試兩次：原裝置應直接回到遊戲；新裝置應先選名字，由主持人確認本人後核准。再於原遊戲裝置斷網、答題、重整、恢復連線，確認徽章保留，主持台分數只增加一次。換機前先連線送完舊裝置的進度，尚未上傳的操作不會自動移到另一台裝置。主持台超過 75 秒沒收到該隊任何玩家的更新便標示離線；關閉遊戲或把瀏覽器切到背景也可能觸發此提示。
 
 1. 將本資料夾推送至 GitHub 新建立的 Repository（分支名稱 `main`）。
 2. 進入 GitHub Repository → **Settings → Pages**，在 **Source** 選擇 **GitHub Actions**。

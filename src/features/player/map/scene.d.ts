@@ -1,4 +1,5 @@
 import type { Marker, Point } from './cartography';
+import type { ThemeId } from '../../../types/domain';
 
 export interface IslandScene {
   approach: (id: string) => Promise<void>;
@@ -6,6 +7,7 @@ export interface IslandScene {
 }
 
 export function createIsland(options: {
+  theme: ThemeId;
   frame: HTMLElement;
   canvas: HTMLCanvasElement;
   context: WebGL2RenderingContext;

@@ -16,9 +16,12 @@ import {
   Sparkles,
   X,
   ZoomIn,
+  CheckCheck,
+  CloudOff,
+  CloudUpload,
 } from 'lucide-react';
 import { backend } from '../../services/backend';
-import { startPlayerSync } from '../../services/playerSync';
+import { startOfflineGame, type DispatchAction, type GameUpdate } from '../../services/offlineGame';
 import { errorMessage, useAction } from '../../lib/useAction';
 import { formatDurationMs } from '../../lib/gameLogic';
 import { isEnded, useRoomSeconds } from '../../components/ui/RoomCountdown';
@@ -28,7 +31,7 @@ import { ExpeditionMap } from './map/ExpeditionMap';
 import './player.css';
 import { applyTheme } from '../../themes/themes';
 import type { PlayerSafeStageView, PlayerSessionState } from '../../types/domain';
-import { clearPlayerSession, loadPlayerSession } from './JoinPage';
+import { clearPlayerSession, loadPlayerSession } from './playerSession';
 import { BadgeEmblem } from '../../components/ui/BadgeEmblem';
 import { CharacterSlotInput } from '../../components/ui/CharacterSlotInput';
 import { QrScannerModal } from '../../components/ui/QrScannerModal';
@@ -41,31 +44,23 @@ type PlayerTab = 'map' | 'stage' | 'badges';
 export function PlayPage() {
   const navigate = useNavigate();
   const [session] = useState(() => loadPlayerSession());
-  const [state, setState] = useState<PlayerSessionState | null>(null);
+  const [game, setGame] = useState<GameUpdate | null>(null);
   const [nowMs, setNowMs] = useState(Date.now());
-  const [syncFailed, setSyncFailed] = useState(false);
-  const sync = useRef<ReturnType<typeof startPlayerSync> | null>(null);
+  const sync = useRef<ReturnType<typeof startOfflineGame> | null>(null);
   const clockOffset = useRef(0);
   useEffect(() => {
     if (!session) {
       navigate('/');
       return;
     }
-    const current = startPlayerSync({
-      backend,
-      session,
-      onState(next) {
-        clockOffset.current = next.serverNowMs === undefined ? 0 : next.serverNowMs - Date.now();
-        setNowMs(Date.now() + clockOffset.current);
-        setState(next);
-        setSyncFailed(false);
-        applyTheme(next.room.themeId);
-      },
-      onError: () => setSyncFailed(true),
-      onInvalid() {
-        clearPlayerSession();
-        navigate('/');
-      },
+    const current = startOfflineGame(backend, session, next => {
+      clockOffset.current = next.offset;
+      setNowMs(Date.now() + next.offset);
+      setGame(next);
+      applyTheme(next.state.room.themeId);
+    }, () => {
+      clearPlayerSession(session);
+      navigate(`/?room=${encodeURIComponent(localStorage.getItem(`expedition:code:${session.roomId}`) ?? '')}`, { replace: true });
     });
     sync.current = current;
     const tick = setInterval(() => setNowMs(Date.now() + clockOffset.current), 1000);
@@ -77,21 +72,21 @@ export function PlayPage() {
   }, [session, navigate]);
 
   const refresh = () => sync.current?.refresh();
-  const syncWarning = syncFailed && (
-    <div role="status" className="p-3 text-center text-sm bg-[var(--warning-bg)] text-[var(--warning)]">
-      暫時無法同步進度，正在重新連線。<button type="button" className="underline" onClick={refresh}>立即重試</button>
-    </div>
-  );
-
-  if (!state || !session) {
+  if (!game || !session || !sync.current) {
     return (
       <div className="min-h-dvh flex items-center justify-center p-6 text-[var(--ink-muted)]">
-        {syncWarning || '載入冒險進度中...'}
+        載入冒險進度中…
       </div>
     );
   }
 
-  return <PlayerGame state={state} session={session} nowMs={nowMs} refresh={refresh} syncWarning={syncWarning} />;
+  const { connection, adjustment, state } = game;
+  const Icon = connection === 'synced' ? CheckCheck : connection === 'offline' ? CloudOff : CloudUpload;
+  const labels = { synced: '已同步', offline: '離線 · 已存本機', sending: '同步中', pending: '已存本機 · 等待同步', limited: '儲存空間不足 · 請保持連線', preparing: '正在準備離線資料 · 請保持連線', closed: '本機徽章已保留 · 分數以主持台為準' };
+  const syncWarning = <div role="status" className="sync-chip"><Icon size={14}/>{labels[connection]}
+    {connection === 'synced' && adjustment !== 0 && !state.isCompleted && !isEnded(state.room) && ` · 分數校正 ${adjustment > 0 ? '+' : ''}${adjustment}`}
+  </div>;
+  return <PlayerGame state={state} session={session} nowMs={nowMs} refresh={refresh} syncWarning={syncWarning} dispatch={sync.current.dispatch} settlement={{ connection, adjustment }} />;
 }
 
 interface PlayerGameProps {
@@ -100,12 +95,24 @@ interface PlayerGameProps {
   nowMs: number;
   refresh: () => Promise<void> | undefined;
   syncWarning: ReactNode;
+  dispatch?: DispatchAction;
+  settlement?: Pick<GameUpdate, 'connection' | 'adjustment'>;
 }
 
-export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: PlayerGameProps) {
+export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispatch, settlement }: PlayerGameProps) {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<PlayerTab>('map');
-  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
+  const viewKey = `expedition:view:${session.roomId}:${session.playerId}`;
+  const [activeTab, setActiveTab] = useState<PlayerTab>(() => {
+    const tab = localStorage.getItem(viewKey);
+    return tab === 'stage' || tab === 'badges' ? tab : 'map';
+  });
+  const [selectedStageId, setSelectedStageId] = useState(() => localStorage.getItem(`${viewKey}:stage`));
+  useEffect(() => {
+    try {
+      localStorage.setItem(viewKey, activeTab);
+      if (selectedStageId) localStorage.setItem(`${viewKey}:stage`, selectedStageId);
+    } catch { return; }
+  }, [activeTab, selectedStageId, viewKey]);
   const [dismissedBroadcastId, setDismissedBroadcastId] = useState<string | null>(null);
   const [answerText, setAnswerText] = useState('');
   const [selectedChoices, setSelectedChoices] = useState<string[]>([]);
@@ -175,8 +182,8 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
     activeStage?.cooldownUntil ? Math.max(0, Math.ceil((new Date(activeStage.cooldownUntil).getTime() - nowMs) / 1000)) : 0;
 
   const handleSelectStage = (stage: PlayerSafeStageView, transition: Promise<void>) => run(async () => {
-    if (stage.status === 'LOCKED') return;
-    if (stage.status !== 'CLEARED') await backend.selectStage(session.roomId, session.sessionToken, stage.id);
+    if (!dispatch || stage.status === 'LOCKED') return;
+    if (stage.status !== 'CLEARED') await dispatch({ type: 'select', stageId: stage.id });
     await transition;
     setUnlocked([]);
     setSelectedStageId(stage.id);
@@ -185,43 +192,39 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
     setArrivalCode('');
     setFeedback(null);
     setActiveTab('stage');
-    await refresh();
   });
 
   const handleVerifyArrival = (proof: { qrToken?: string; locationCode?: string; selfConfirm?: boolean }) => run(async () => {
-    if (!activeStage) return;
-    const res = await backend.verifyArrival(session.roomId, session.sessionToken, activeStage.id, proof);
+    if (!dispatch || !activeStage) return;
+    const res = await dispatch({ type: 'arrive', stageId: activeStage.id, proof });
     setFeedback({ kind: res.ok ? 'ok' : 'err', text: res.message });
-    await refresh();
   });
 
   const handleSubmitAnswer = () => run(async () => {
-    if (!activeStage || cooldownRemainingSec > 0) return;
+    if (!dispatch || !activeStage || cooldownRemainingSec > 0) return;
     const payload = activeStage.questionType === 'PASSWORD' ? answerText : selectedChoices;
-    const res = await backend.submitAnswer(session.roomId, session.sessionToken, activeStage.id, payload);
+    const res = await dispatch({ type: 'answer', stageId: activeStage.id, submitted: payload });
     setAttempt(value => value + 1);
-    if (!res.correct) chime('wrong');
-    setFeedback({ kind: res.correct ? 'ok' : 'err', text: res.message });
-    if (res.correct) {
+    if (!res.ok) chime('wrong');
+    setFeedback({ kind: res.ok ? 'ok' : 'err', text: res.message });
+    if (res.ok) {
       setAnswerText('');
       setSelectedChoices([]);
     }
-    await refresh();
   });
 
   const handleUnlockHint = () => run(async () => {
-    if (!hintConfirm || !activeStage) return;
-    const res = await backend.unlockHint(session.roomId, session.sessionToken, activeStage.id, hintConfirm.id, hintConfirm.kind);
+    if (!dispatch || !hintConfirm || !activeStage) return;
+    const res = await dispatch({ type: 'hint', stageId: activeStage.id, hintId: hintConfirm.id, kind: hintConfirm.kind });
     if (res.ok) chime('unlock');
     setFeedback({ kind: res.ok ? 'ok' : 'err', text: res.message });
     setHintConfirm(null);
-    await refresh();
   });
 
   if (ended) {
     return <main className="atlas-page results-page">
       {syncWarning}
-      <Report state={state} seconds={remainingSec} leave={() => { clearPlayerSession(); navigate('/'); }} />
+      <Report state={state} seconds={remainingSec} settlement={settlement} leave={() => { clearPlayerSession(session); navigate('/'); }} />
     </main>;
   }
 
@@ -237,7 +240,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
           <p>總積分：{state.totalScore} 分｜徽章 {state.clearedCount} / {state.totalRequired}</p>
           {myRank > 0 && <p>目前排名：第 {myRank} 名</p>}
           <p className="text-sm text-[var(--ink-muted)]">若主持人加時，將自動回到遊戲。</p>
-          <button type="button" className="btn-outline" onClick={() => { clearPlayerSession(); navigate('/'); }}>離開房間</button>
+          <button type="button" className="btn-outline" onClick={() => { clearPlayerSession(session); navigate('/'); }}>離開房間</button>
         </section>
       </main>
     );
@@ -269,7 +272,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
             type="button"
             className="btn-outline"
             onClick={() => {
-              clearPlayerSession();
+              clearPlayerSession(session);
               navigate('/');
             }}
           >
@@ -299,7 +302,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
           <div className="flex items-center gap-1.5 text-sm font-semibold tabular-nums">
             <Award size={16} className="text-[var(--primary)]" />
             <span>
-              <span className="hidden sm:inline">徽章 </span>{state.clearedCount}/{state.totalRequired}
+              徽章 {state.clearedCount}/{state.totalRequired}
             </span>
           </div>
           <SoundButton compact />
@@ -308,11 +311,11 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
             aria-label="離開房間"
             className="inline-flex items-center justify-center w-9 h-9 rounded-[var(--radius-sm)] text-[var(--ink-muted)] hover:bg-[var(--surface-muted)] cursor-pointer"
             onClick={() => {
-              clearPlayerSession();
+              clearPlayerSession(session);
               navigate('/');
             }}
           >
-            <LogOut size={17} />
+            <LogOut size={17} /><span>離開</span>
           </button>
         </div>
       </header>
@@ -334,7 +337,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
         {activeTab !== 'stage' && feedback?.kind === 'err' && (
           <p role="alert" className="p-3 text-sm text-[var(--danger)] bg-[var(--danger-bg)]">{feedback.text}</p>
         )}
-        {state.isCompleted && <Report state={state} seconds={remainingSec}/>}
+        {state.isCompleted && <Report state={state} seconds={remainingSec} settlement={settlement}/>}
 
         {activeTab === 'map' && (
           <section className="map-section flex flex-col gap-4">
@@ -396,6 +399,9 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
               <div className="puzzle-note surface-panel p-5 flex flex-col gap-4">
                 <h2 className="font-bold text-base">前往目的地謎語</h2>
                 <p className="text-base leading-relaxed whitespace-pre-wrap">{activeStage.routeRiddle}</p>
+                {activeStage.routeRiddleImageUrl && <button type="button" className="clue-image" onClick={() => setLightbox({ src: activeStage.routeRiddleImageUrl || '', title: '地點線索' })}>
+                  <img src={activeStage.routeRiddleImageUrl} alt="地點線索"/><span><ZoomIn size={16}/>放大地點線索</span>
+                </button>}
 
                 {activeStage.routeHints.map((rh) => (
                   <div key={rh.id} className="hint-strip surface-muted p-3 text-sm">
@@ -536,6 +542,9 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning }: Play
                           )}
                         </div>
                         {hint.unlocked && <p className="mt-2 text-sm text-[var(--ink)]">{hint.content}</p>}
+                        {hint.unlocked && hint.imageUrl && <button type="button" className="clue-image" onClick={() => setLightbox({ src: hint.imageUrl || '', title: hint.title })}>
+                          <img src={hint.imageUrl} alt={hint.title}/><span><ZoomIn size={16}/>放大提示圖片</span>
+                        </button>}
                       </div>
                     );
                   })}

@@ -12,6 +12,9 @@ declare
   v_team text;
   v_state jsonb;
   v_board jsonb;
+  v_receipt uuid;
+  v_request uuid;
+  v_event jsonb;
   v_frozen bigint;
   v_blueprint jsonb := '{
     "title":"Clock", "outroTimeoutContent":"Time up", "scoringConfig":{"completionBonus":50},
@@ -28,25 +31,37 @@ begin
     values (v_room, v_room, v_host, 'SOLO', v_blueprint, 60);
   update public.room_sessions set require_class_seat = true where id = v_room;
   begin
-    perform public.rpc_join_room(v_room, 'A', E'　\t ');
-    raise exception 'accepted blank class and seat';
-  exception when raise_exception then
-    if sqlerrm not like '%班級座號%' then raise; end if;
-  end;
-  begin
-    perform public.rpc_join_room(v_room, repeat('名', 21), '602-15');
+    perform public.rpc_join_room(v_room, repeat('名', 21));
     raise exception 'accepted long nickname';
   exception when raise_exception then
     if sqlerrm not like '%暱稱%' then raise; end if;
   end;
-  v_first := public.rpc_join_room(v_room, ' A ', ' 602-15 ');
-  if not exists (select from public.players where room_id = v_room and display_name = 'A' and student_meta = '602-15') then
+  v_first := public.rpc_join_room(v_room, ' A ');
+  if not exists (select from public.players where room_id = v_room and display_name = 'A') then
     raise exception 'join fields not trimmed';
   end if;
   update public.room_sessions set require_class_seat = false where id = v_room;
   v_second := public.rpc_join_room(v_room, 'B');
   v_token := v_first->>'sessionToken';
+  v_state := public.rpc_peek_room_info(v_room);
+  if v_state#>>'{players,0,displayName}' is distinct from 'A' or v_state#>'{players,0}' ? 'sessionToken'
+    then raise exception 'invalid public roster'; end if;
+  v_receipt := public.rpc_request_resume(v_room, v_first->>'playerId');
+  v_request := (public.rpc_host_resume_requests(v_room)#>>'{0,id}')::uuid;
+  if v_request is null or public.rpc_check_resume(v_receipt)->>'status' is distinct from 'pending'
+    then raise exception 'missing request'; end if;
+  perform public.rpc_host_decide_resume(v_room, v_request, true);
+  v_state := public.rpc_check_resume(v_receipt);
+  if v_state->>'status' is distinct from 'approved' or v_state#>>'{session,playerId}' is distinct from v_first->>'playerId'
+    or public.rpc_get_player_state(v_room, v_token) is not null
+    or public.rpc_check_resume(v_receipt)->>'status' is distinct from 'expired'
+    then raise exception 'invalid transfer'; end if;
+  v_token := v_state#>>'{session,sessionToken}';
   perform public.rpc_host_room_clock(v_room, 'PLAYING');
+  v_state := public.rpc_offline_kit(v_room, v_token);
+  if v_state#>>'{0,answerDigests,0}' is distinct from encode(sha256(convert_to(v_room || ':gate:yes', 'UTF8')), 'hex')
+    or (v_state->0) ?| array['acceptedAnswers','arrivalCode','arrivalToken']
+    or public.rpc_offline_kit(v_room, v_first->>'sessionToken') is not null then raise exception 'invalid offline kit'; end if;
   perform public.rpc_select_stage(v_room, v_token, 'gate');
   perform public.rpc_verify_arrival(v_room, v_token, 'gate');
   update public.room_sessions set started_at = clock_timestamp() - interval '120 seconds' where id = v_room;
@@ -60,7 +75,11 @@ begin
   perform public.rpc_unlock_hint(v_room, v_token, 'gate', 'route', 'route');
   perform public.rpc_unlock_hint(v_room, v_token, 'gate', 'hint');
   perform public.rpc_unlock_hint(v_room, v_token, 'gate', 'hint');
-  perform public.rpc_submit_answer(v_room, v_token, 'gate', '["yes"]');
+  v_event := jsonb_build_object('id', 'finish', 'participantId', v_first->>'playerId', 'at', extract(epoch from now()) * 1000,
+    'success', true, 'action', jsonb_build_object('type', 'answer', 'stageId', 'gate', 'submitted', 'yes'));
+  if public.rpc_sync_play_event(v_room, v_token, v_event) is distinct from 'accepted' then raise exception 'sync failed'; end if;
+  if public.rpc_sync_play_event(v_room, v_token, v_event) is distinct from 'accepted'
+    or (select count(*) from public.play_receipts where player_id = v_first->>'playerId') <> 1 then raise exception 'replay failed'; end if;
   perform public.rpc_verify_arrival(v_room, v_second->>'sessionToken', 'gate');
   perform public.rpc_submit_answer(v_room, v_second->>'sessionToken', 'gate', '["yes"]');
   perform public.rpc_host_adjust_score(v_room, v_first->>'playerId', 15);

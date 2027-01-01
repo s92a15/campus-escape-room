@@ -59,18 +59,14 @@ export function HostLoginPage() {
     }
   };
 
-  const handleGoogleLogin = async () => {
-    setError(null);
-    setInfo(null);
+  const enterDemo = async () => {
+    if (!isDemoMode) return;
     setBusy(true);
     try {
-      const acc = await backend.signInHostWithGoogle();
-      if (acc.isApproved) navigate('/host/dashboard');
-      else if (acc.id !== 'pending') {
-        setError('此 Google 帳號尚未獲得主持人權限核准，請聯繫系統管理者加入白名單。');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google 登入失敗（若尚未設定 OAuth，請改用 Email 密碼登入）。');
+      await backend.signInHostWithEmail('', '');
+      navigate('/host/dashboard');
+    } catch {
+      setError('無法開啟示範模式，請確認瀏覽器允許本機儲存。');
     } finally {
       setBusy(false);
     }
@@ -186,15 +182,11 @@ export function HostLoginPage() {
             </button>
           </form>
 
-          <div className="flex items-center gap-3 text-xs text-[var(--ink-muted)]">
-            <span className="flex-1 border-t border-[var(--border)]" />
-            <span>或</span>
-            <span className="flex-1 border-t border-[var(--border)]" />
-          </div>
-
-          <button type="button" className="btn-outline w-full text-sm" disabled={busy} onClick={handleGoogleLogin}>
-            {isDemoMode ? '以示範主持人身分一鍵進入' : '使用 Google 帳號登入'}
-          </button>
+          {isDemoMode && (
+            <button type="button" className="btn-outline w-full text-sm" disabled={busy} onClick={enterDemo}>
+              以示範主持人身分一鍵進入
+            </button>
+          )}
 
           <div className="surface-muted p-3 text-xs flex items-start gap-2 border border-[var(--border)] text-[var(--ink-muted)]">
             <ShieldCheck size={16} className="text-[var(--secondary)] shrink-0 mt-0.5" />

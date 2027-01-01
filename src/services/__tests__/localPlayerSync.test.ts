@@ -27,7 +27,7 @@ async function openRoom() {
   const [blueprint] = await host.listBlueprints();
   const room = await host.createRoom({
     blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
-    allowSplitTeam: false, allowLateJoin: false, requireClassSeat: false,
+    allowSplitTeam: false, allowLateJoin: false,
   });
   const session = await host.joinRoom({ roomCode: room.roomCode, displayName: '玩家' });
 

@@ -1,4 +1,5 @@
 import { build } from 'vite';
+import { runInNewContext } from 'node:vm';
 import { afterEach, expect, it, vi } from 'vitest';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -19,7 +20,7 @@ it('keeps non-join routes, AI and the camera out of the initial production JS gr
   expect(loaded.some(id => id.endsWith('/backend.ts') || id.endsWith('/seedBlueprint.ts'))).toBe(false);
   for (const name of ['HostLoginPage', 'HostDashboardPage', 'BlueprintEditorPage', 'HostConsolePage',
     'PrintableKitPage', 'ProjectorPage', 'PlayPage', 'AiCopilotPanel', 'html5-qrcode', '/map/scene.js']) {
-    expect(chunks.some(chunk => chunk.isDynamicEntry && chunk.facadeModuleId?.includes(name)), name).toBe(true);
+    expect(chunks.some(chunk => chunk.isDynamicEntry && chunk.moduleIds.some(id => id.includes(name))), name).toBe(true);
     expect(loaded.some(id => id.includes(name)), name).toBe(false);
   }
   const three = chunks.find(chunk => chunk.moduleIds.some(id => id.endsWith('/vendor/three.js')));
@@ -28,4 +29,43 @@ it('keeps non-join routes, AI and the camera out of the initial production JS gr
   const importers = chunks.filter(chunk => chunk.imports.includes(three.fileName) || chunk.dynamicImports.includes(three.fileName));
   expect(importers.map(chunk => chunk.facadeModuleId)).toEqual([expect.stringMatching(/\/map\/scene\.js$/)]);
   expect([...initial].reduce((bytes, chunk) => bytes + Buffer.byteLength(chunk.code), 0)).toBeLessThan(400_000);
+
+  const worker = result.output.find(file => file.fileName === 'offline.js');
+  if (worker?.type !== 'asset' || typeof worker.source !== 'string') throw new Error('Missing production offline worker');
+  const scope = 'https://example.test/school/';
+  const cached = new Set<string>();
+  const listeners = new Map<string, (event: object) => void>();
+  const fetch = vi.fn().mockRejectedValue(new Error('no network'));
+  const network = { onLine: true };
+  runInNewContext(worker.source, {
+    self: { registration: { scope }, navigator: network, addEventListener: listeners.set.bind(listeners) },
+    Request, URL, AbortSignal, fetch,
+    caches: {
+      open: async () => ({ addAll: async (requests: Request[]) => {
+        for (const request of requests) {
+          expect(result.output.some(file => scope + file.fileName === request.url)).toBe(true);
+          cached.add(request.url);
+        }
+      } }),
+      match: async (request: string | Request) => {
+        const url = typeof request === 'string' ? request : request.url;
+        return cached.has(url) ? url : undefined;
+      },
+    },
+  });
+  await new Promise<void>(resolve => listeners.get('install')?.({ waitUntil: resolve }));
+  const load = (url: string, mode: RequestMode) => new Promise<string>(resolve => listeners.get('fetch')?.({
+    request: { url, method: 'GET', mode, headers: new Headers() }, respondWith: resolve,
+  }));
+  expect(await load(scope, 'navigate')).toBe(scope + 'index.html');
+  network.onLine = false;
+  expect(await load(scope + 'index.html', 'navigate')).toBe(scope + 'index.html');
+  for (const chunk of chunks.filter(file => file.isEntry || /PlayPage|scene|offline|three|backend|html5-qrcode/.test(file.facadeModuleId ?? file.fileName))) {
+    expect(cached.has(scope + chunk.fileName), chunk.fileName).toBe(true);
+    expect(await load(scope + chunk.fileName, 'cors')).toBe(scope + chunk.fileName);
+  }
+  expect(fetch).toHaveBeenCalledOnce();
+  const respondWith = vi.fn();
+  listeners.get('fetch')?.({ request: { method: 'GET', headers: new Headers({ Authorization: 'fixture' }) }, respondWith });
+  expect(respondWith).not.toHaveBeenCalled();
 }, 30000);

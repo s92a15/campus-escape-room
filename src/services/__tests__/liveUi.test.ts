@@ -5,7 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { QrScannerModal } from '../../components/ui/QrScannerModal';
 import { RoomCountdown } from '../../components/ui/RoomCountdown';
 import { HostConsolePage } from '../../features/host-console/HostConsolePage';
-import { PlayerGame } from '../../features/player/PlayPage';
+import { PlayPage, PlayerGame } from '../../features/player/PlayPage';
+import { JoinPage } from '../../features/player/JoinPage';
+import { savePlayerSession } from '../../features/player/playerSession';
+import { startOfflineGame } from '../offlineGame';
 import { ProjectorPage } from '../../features/projector/ProjectorPage';
 import { SEED_ROOM_CODE, SEED_ROOM_ID } from '../../data/seedBlueprint';
 import { backend } from '../backend';
@@ -58,6 +61,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => store.get(key) ?? null,
     setItem: (key: string, value: string) => store.set(key, value),
+    removeItem: (key: string) => store.delete(key),
   });
   const element = document.createElement('div');
   if (!(element instanceof TestElement)) throw new Error('Missing test document');
@@ -76,6 +80,44 @@ afterEach(() => {
 async function advance(ms: number) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
+
+it('reopens the exact puzzle screen from disk while disconnected and keeps the countdown running', async () => {
+  const network = { onLine: true };
+  vi.stubGlobal('navigator', network);
+  vi.spyOn(backend, 'subscribeRoom').mockReturnValue(() => {});
+  const [blueprint] = await backend.listBlueprints();
+  const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
+    allowLateJoin: true, allowSplitTeam: false, timeLimitSec: 600 });
+  const session = await backend.joinRoom({ roomCode: room.roomCode, displayName: '小溪' });
+  savePlayerSession(session);
+  await backend.updateRoomStatus(room.id, 'PLAYING');
+  const sync = startOfflineGame(backend, session, vi.fn(), vi.fn());
+  await sync.refresh();
+  network.onLine = false;
+  const [stage] = blueprint.stages;
+  await sync.dispatch({ type: 'select', stageId: stage.id });
+  await sync.dispatch({ type: 'arrive', stageId: stage.id, proof: { selfConfirm: true } });
+  sync.stop();
+  const view = `expedition:view:${session.roomId}:${session.playerId}`;
+  localStorage.setItem(view, 'stage');
+  localStorage.setItem(`${view}:stage`, stage.id);
+  const remote = vi.spyOn(backend, 'getPlayerState');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayPage))));
+  expect(container.text).toContain(stage.questionContent);
+  expect(container.text).toContain('離線 · 已存本機');
+  expect(container.text).toContain('提交答案驗證');
+  await advance(3000);
+  expect(container.text).toContain('09:57');
+  const peek = vi.spyOn(backend, 'peekRoomInfo');
+  await act(async () => root.render(createElement(MemoryRouter, { key: 'scan', initialEntries: [`/?room=${room.roomCode}`] },
+    createElement(Routes, null,
+      createElement(Route, { path: '/', element: createElement(JoinPage) }),
+      createElement(Route, { path: '/play', element: createElement(PlayPage) })))));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(container.text).toContain(stage.questionContent);
+  expect(peek).not.toHaveBeenCalled();
+  expect(remote).not.toHaveBeenCalled();
+});
 
 it.each(['ENDED', 'ARCHIVED'] as const)('stops the %s clock across refreshes even without endedAt', async status => {
   const { room } = await backend.getHostConsoleState(SEED_ROOM_ID);

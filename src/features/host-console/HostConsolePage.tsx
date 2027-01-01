@@ -5,7 +5,6 @@ import {
   Award,
   Clock,
   Download,
-  KeyRound,
   Megaphone,
   MonitorPlay,
   Pause,
@@ -27,6 +26,9 @@ import { downloadTextFile, exportLeaderboardCsv } from '../../lib/gameLogic';
 import { isEnded, RoomCountdown } from '../../components/ui/RoomCountdown';
 import { Standings } from '../../components/ui/Standings';
 import type { HostConsoleState } from '../../types/domain';
+import { ResumeQueue } from './ResumeQueue';
+import { QrCodeCanvas } from '../../components/ui/QrCodeCanvas';
+import { roomJoinUrl } from '../../lib/joinForm';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 
 export function HostConsolePage() {
@@ -40,7 +42,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
   const [selectedParticipantId, setSelectedParticipantId] = useState<string | null>(null);
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [broadcastText, setBroadcastText] = useState('');
-  const [recoveryInfo, setRecoveryInfo] = useState<{ name: string; code: string } | null>(null);
+  const [qrOpen, setQrOpen] = useState(false);
   const { pending, run } = useAction();
   const [loadError, setLoadError] = useState('');
   const sync = useRef<ReturnType<typeof startHostSync> | null>(null);
@@ -168,7 +170,9 @@ function RoomConsole({ roomId }: { roomId: string }) {
                 繼續遊戲
               </button>
             )}
-            {!ended && <><button
+            {!ended && <><button type="button" className="btn-outline text-sm" onClick={() => setQrOpen(true)}>
+              <QrCode size={16}/>加入／接續
+            </button><button
               type="button"
               className="btn-outline text-sm min-h-[38px]"
               disabled={pending}
@@ -217,7 +221,7 @@ function RoomConsole({ roomId }: { roomId: string }) {
       </header>
 
       <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 py-5 flex flex-col gap-5">
-        {/* 單排 KPI 摘要條 */}
+        {!ended && <ResumeQueue roomId={roomId} />}
         <section className="desk-stats grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="p-4">
             <p>已加入人數{room.playMode === 'TEAM' && ` · ${teams.length} 隊`}</p>
@@ -257,18 +261,6 @@ function RoomConsole({ roomId }: { roomId: string }) {
                         className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-muted)] border border-[var(--border)]"
                       >
                         <strong>{m.displayName}</strong>
-                        <button
-                          type="button"
-                          title={`產生 ${m.displayName} 重連碼`}
-                          className="text-[var(--primary)] cursor-pointer"
-                          disabled={pending}
-                          onClick={() => run(async () => {
-                            const code = await backend.generateRecoveryCode(roomId, m.id);
-                            setRecoveryInfo({ name: m.displayName, code });
-                          })}
-                        >
-                          <KeyRound size={14} />重連碼
-                        </button>
                         <button
                           type="button"
                           title={`移除 ${m.displayName}`}
@@ -401,17 +393,12 @@ function RoomConsole({ roomId }: { roomId: string }) {
         </div>
       </ModalDialog>
 
-      <ModalDialog open={Boolean(recoveryInfo)} onClose={() => setRecoveryInfo(null)} title="一次性 6 碼重連碼">
-        {recoveryInfo && (
-          <div className="flex flex-col items-center gap-4 text-center py-2">
-            <p className="text-sm text-[var(--ink-muted)]">
-              請讓 <strong>{recoveryInfo.name}</strong> 在首頁點「使用重連碼接續進度」並輸入以下代碼（15 分鐘內有效，使用一次後舊裝置自動失效）：
-            </p>
-            <p className="text-4xl font-bold font-mono-code tracking-widest px-6 py-4 rounded-[var(--radius-md)] bg-[var(--surface-muted)] border border-[var(--border-strong)]">
-              {recoveryInfo.code}
-            </p>
-          </div>
-        )}
+      <ModalDialog open={qrOpen} onClose={() => setQrOpen(false)} title="掃描加入或接續遊戲">
+        <div className="grid justify-items-center text-center gap-3">
+          <QrCodeCanvas value={roomJoinUrl(room.roomCode)} size={240} />
+          <strong className="text-2xl font-mono-code">{room.roomCode}</strong>
+          <p>原裝置掃碼會自動接續。換裝置請點選自己的名字，再由主持人核准。</p>
+        </div>
       </ModalDialog></>}
     </div>
   );

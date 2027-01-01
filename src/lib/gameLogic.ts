@@ -361,8 +361,8 @@ export function downloadTextFile(filename: string, content: string, mimeType = '
 }
 
 export function isStageUnlockedForParticipant(
-  stage: StageBlueprint,
-  allStages: StageBlueprint[],
+  stage: Pick<StageBlueprint, 'id' | 'isFinalStage' | 'orderIndex'>,
+  allStages: Pick<StageBlueprint, 'id' | 'isFinalStage' | 'orderIndex'>[],
   clearedStageIds: Set<string>,
   orderMode: 'FREE' | 'SEQUENTIAL'
 ): boolean {

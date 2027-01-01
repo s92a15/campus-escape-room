@@ -15,12 +15,14 @@ import {
   Upload,
 } from 'lucide-react';
 import { backend, isDemoMode } from '../../services/backend';
+import { providerBase } from '../../services/modelProbe';
 import { showError, useAction } from '../../lib/useAction';
 import { importBlueprintJson, prepareNewBlueprint } from '../../services/importBlueprint';
 import { applyTheme, THEMES } from '../../themes/themes';
 import { createSeedBlueprint } from '../../data/seedBlueprint';
 import { downloadTextFile, generateArrivalToken, generateId } from '../../lib/gameLogic';
-import type { AiProviderKind, GameBlueprint, HostAccount, HostAiSettings, PlayMode, RoomSession, TeamRule } from '../../types/domain';
+import type { GameBlueprint, HostAccount, HostAiSettings, PlayMode, RoomSession, TeamRule } from '../../types/domain';
+import { ModelSettings } from './ModelSettings';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { SwitchControl } from '../../components/ui/SwitchControl';
 import { WindRose } from '../../components/ui/Adventure';
@@ -39,7 +41,6 @@ export function HostDashboardPage() {
   const [presetTeamsText, setPresetTeamsText] = useState('微風小隊\n星辰小隊\n松林探險隊\n鐘樓守護者');
   const [allowSplitTeam, setAllowSplitTeam] = useState(true);
   const [allowLateJoin, setAllowLateJoin] = useState(true);
-  const [requireClassSeat, setRequireClassSeat] = useState(false);
   const [timeLimitMin, setTimeLimitMin] = useState(60);
 
   const [aiOpen, setAiOpen] = useState(false);
@@ -194,7 +195,6 @@ export function HostDashboardPage() {
       presetTeamNames: teamRule === 'PRESET_SELECT' ? presetTeamsText.split('\n').map((s) => s.trim()).filter(Boolean) : undefined,
       allowSplitTeam,
       allowLateJoin,
-      requireClassSeat,
       timeLimitSec: Math.max(60, timeLimitMin * 60),
     });
     setCreateRoomBp(null);
@@ -468,7 +468,6 @@ export function HostDashboardPage() {
           </div>
 
           <SwitchControl checked={allowLateJoin} onChange={setAllowLateJoin} label="開放開賽後遲到補進" />
-          <SwitchControl checked={requireClassSeat} onChange={setRequireClassSeat} label="要求填寫班級座號" />
 
           <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
             <button type="button" className="btn-outline" onClick={() => setCreateRoomBp(null)}>
@@ -498,73 +497,7 @@ export function HostDashboardPage() {
               label="啟用自帶 API Key（BYOK，改走個人額度）"
             />
 
-            {aiSettings.useByok && (
-              <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-3">
-                <div className="flex flex-col gap-1">
-                  <label className="text-sm font-medium text-[var(--ink-muted)]">供應商格式</label>
-                  <select
-                    className="field-input"
-                    value={aiSettings.provider}
-                    onChange={(e) => {
-                      const p = e.target.value as AiProviderKind;
-                      setAiSettings({
-                        ...aiSettings,
-                        provider: p,
-                        model: p === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini',
-                        reviewModel: p === 'gemini' ? 'gemini-2.5-pro' : 'gpt-4o',
-                      });
-                    }}
-                  >
-                    <option value="gemini">Google Gemini API</option>
-                    <option value="openai_compatible">OpenAI 相容介面（OpenAI / OpenRouter / Groq）</option>
-                  </select>
-                </div>
-
-                {aiSettings.provider === 'openai_compatible' && (
-                  <div className="flex flex-col gap-1">
-                    <label className="text-sm font-medium text-[var(--ink-muted)]">API Base URL</label>
-                    <input
-                      type="url"
-                      className="field-input font-mono-code text-sm"
-                      value={aiSettings.apiBaseUrl}
-                      onChange={(e) => setAiSettings({ ...aiSettings, apiBaseUrl: e.target.value })}
-                    />
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="flex flex-col gap-1">
-                    <label className="text-sm font-medium text-[var(--ink-muted)]">欄位輔助模型</label>
-                    <input
-                      type="text"
-                      className="field-input font-mono-code text-sm"
-                      value={aiSettings.model}
-                      onChange={(e) => setAiSettings({ ...aiSettings, model: e.target.value })}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="text-sm font-medium text-[var(--ink-muted)]">品質審查模型</label>
-                    <input
-                      type="text"
-                      className="field-input font-mono-code text-sm"
-                      value={aiSettings.reviewModel}
-                      onChange={(e) => setAiSettings({ ...aiSettings, reviewModel: e.target.value })}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-1">
-                  <label className="text-sm font-medium text-[var(--ink-muted)]">API Key（實際上線時加密儲存於後端）</label>
-                  <input
-                    type="password"
-                    className="field-input font-mono-code text-sm"
-                    placeholder="填入您的金鑰"
-                    value={aiSettings.apiKey}
-                    onChange={(e) => setAiSettings({ ...aiSettings, apiKey: e.target.value })}
-                  />
-                </div>
-              </div>
-            )}
+            {aiOpen && aiSettings.useByok && <ModelSettings settings={aiSettings} change={setAiSettings}/>}
 
             <SwitchControl
               checked={aiSettings.enableDirectImageApi}
@@ -581,7 +514,11 @@ export function HostDashboardPage() {
                 className="btn-primary"
                 disabled={pending}
                 onClick={() => run(async () => {
-                  await backend.saveAiSettings(aiSettings);
+                  const settings = await backend.saveAiSettings({
+                    ...aiSettings, apiKey: aiSettings.apiKey.trim(), model: aiSettings.model.trim(), reviewModel: aiSettings.reviewModel.trim(),
+                    apiBaseUrl: aiSettings.useByok && aiSettings.provider === 'openai_compatible' ? providerBase(aiSettings) : aiSettings.apiBaseUrl,
+                  });
+                  setAiSettings(settings);
                   setAiOpen(false);
                 })}
               >

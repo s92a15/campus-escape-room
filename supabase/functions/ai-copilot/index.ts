@@ -29,10 +29,11 @@ interface LlmProviderAdapter {
 
 const geminiAdapter: LlmProviderAdapter = {
   async generate({ systemPrompt, userPrompt, model, apiKey }) {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model || 'gemini-2.5-flash'}:generateContent?key=${apiKey}`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model || 'gemini-2.5-flash')}:generateContent`;
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
@@ -50,6 +51,7 @@ const openAiCompatibleAdapter: LlmProviderAdapter = {
     const base = (apiBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
     const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,

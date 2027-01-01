@@ -16,6 +16,12 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
   const { leaderboard } = state;
   const ended = isEnded(state.room);
   const stages = state.room.blueprintSnapshot.stages;
+  const lastSync = new Map<string, number>();
+  for (const player of state.players) {
+    if (player.isKicked) continue;
+    const participant = player.teamId ?? player.id;
+    lastSync.set(participant, Math.max(lastSync.get(participant) ?? 0, Date.parse(player.lastSeenAt)));
+  }
   const { byParticipant, stuckParticipants, stuckStages, stuckCount, doneCount } = progress;
 
   return (
@@ -63,13 +69,17 @@ export const ProgressMatrix = memo(function ProgressMatrix({ state, progress, se
               if (!ended && filter === 'done' && !entry.isCompleted) return null;
               if (!ended && filter === 'stuck' && !stuckParticipants.has(entry.participantId)) return null;
               const selected = entry.participantId === selectedId;
+              const seen = lastSync.get(entry.participantId);
+              const seconds = seen ? Math.floor((Date.now() - seen) / 1000) : 0;
               return (
                 <tr
                   key={entry.participantId}
                   className={`cursor-pointer ${selected ? 'is-selected' : ''}`}
                   onClick={() => onSelect(entry.participantId)}
                 >
-                  <th data-place={rank + 1}><button type="button" aria-pressed={selected}><b className="rank-medal">{rank + 1}</b>{entry.name}</button></th>
+                  <th data-place={rank + 1}><button type="button" aria-pressed={selected}><b className="rank-medal">{rank + 1}</b>{entry.name}</button>
+                    {!ended && seconds > 75 && <small className="block text-[var(--warning)]">離線 · {Math.floor(seconds / 60)} 分鐘未同步</small>}
+                  </th>
                   <td data-label="積分" className="font-mono-code font-bold">{entry.totalScore}</td>
                   <td data-label="有效耗時" className="font-mono-code">{formatDurationMs(entry.effectiveElapsedMs)}</td>
                   {stages.map((s, idx) => {

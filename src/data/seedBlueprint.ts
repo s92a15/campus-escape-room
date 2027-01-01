@@ -287,7 +287,6 @@ export function createSeedDemoRoom(bp: GameBlueprint): {
     teamRule: 'PRESET_SELECT',
     allowSplitTeam: true,
     allowLateJoin: true,
-    requireClassSeat: false,
     status: 'PLAYING',
     timeLimitSec: 3600,
     startedAt,
@@ -304,11 +303,11 @@ export function createSeedDemoRoom(bp: GameBlueprint): {
   ];
 
   const players: Player[] = [
-    { id: 'pl_1', roomId: SEED_ROOM_ID, teamId: 'tm_breeze', displayName: '林宥辰', studentMeta: '601-03', sessionToken: 'tok_demo_1', recoveryCode: null, recoveryExpiresAt: null, lastSeenAt: new Date().toISOString(), isKicked: false },
-    { id: 'pl_2', roomId: SEED_ROOM_ID, teamId: 'tm_breeze', displayName: '陳妍希', studentMeta: '601-12', sessionToken: 'tok_demo_2', recoveryCode: null, recoveryExpiresAt: null, lastSeenAt: new Date().toISOString(), isKicked: false },
-    { id: 'pl_3', roomId: SEED_ROOM_ID, teamId: 'tm_star', displayName: '張宇翔', studentMeta: '602-07', sessionToken: 'tok_demo_3', recoveryCode: null, recoveryExpiresAt: null, lastSeenAt: new Date().toISOString(), isKicked: false },
-    { id: 'pl_4', roomId: SEED_ROOM_ID, teamId: 'tm_library', displayName: '王小明', studentMeta: '603-15', sessionToken: 'tok_demo_4', recoveryCode: null, recoveryExpiresAt: null, lastSeenAt: new Date().toISOString(), isKicked: false },
-    { id: 'pl_5', roomId: SEED_ROOM_ID, teamId: 'tm_library', displayName: '林小華', studentMeta: '603-18', sessionToken: 'tok_demo_5', recoveryCode: null, recoveryExpiresAt: null, lastSeenAt: new Date().toISOString(), isKicked: false },
+    { id: 'pl_1', roomId: SEED_ROOM_ID, teamId: 'tm_breeze', displayName: '林宥辰', sessionToken: 'tok_demo_1', lastSeenAt: new Date().toISOString(), isKicked: false },
+    { id: 'pl_2', roomId: SEED_ROOM_ID, teamId: 'tm_breeze', displayName: '陳妍希', sessionToken: 'tok_demo_2', lastSeenAt: new Date().toISOString(), isKicked: false },
+    { id: 'pl_3', roomId: SEED_ROOM_ID, teamId: 'tm_star', displayName: '張宇翔', sessionToken: 'tok_demo_3', lastSeenAt: new Date().toISOString(), isKicked: false },
+    { id: 'pl_4', roomId: SEED_ROOM_ID, teamId: 'tm_library', displayName: '王小明', sessionToken: 'tok_demo_4', lastSeenAt: new Date().toISOString(), isKicked: false },
+    { id: 'pl_5', roomId: SEED_ROOM_ID, teamId: 'tm_library', displayName: '林小華', sessionToken: 'tok_demo_5', lastSeenAt: new Date().toISOString(), isKicked: false },
   ];
 
   const stuckArrivedAt = new Date(Date.now() - 10 * 60 * 1000).toISOString();

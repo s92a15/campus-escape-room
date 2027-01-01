@@ -1,60 +1,43 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, KeyRound, QrCode, Users, Shield, UserRound, IdCard, Ticket, WandSparkles } from 'lucide-react';
+import { ArrowRight, QrCode, Users, Shield, UserRound, Ticket, WandSparkles } from 'lucide-react';
 import { SoundButton, WindRose } from '../../components/ui/Adventure';
-import campus from '../../art/campus.svg';
+import { themeArt, THEMES } from '../../themes/themes';
 import { isDemoMode } from '../../services/backendConfig';
 import { isRoomCode, prepareJoin, roomCodeError, scannedRoomCode, type RoomInfo } from '../../lib/joinForm';
 import { SEED_ROOM_CODE } from '../../data/demoRoom';
 import { CharacterSlotInput } from '../../components/ui/CharacterSlotInput';
 import { QrScannerModal } from '../../components/ui/QrScannerModal';
-import { ModalDialog } from '../../components/ui/ModalDialog';
+import { clearPlayerSession, loadPlayerSession, savePlayerSession } from './playerSession';
 import { applyTheme } from '../../themes/themes';
 import { errorMessage, useAction } from '../../lib/useAction';
-
-const PLAYER_SESSION_KEY = 'campus_escape_player_session';
-
-export function savePlayerSession(s: { roomId: string; playerId: string; sessionToken: string }) {
-  localStorage.setItem(PLAYER_SESSION_KEY, JSON.stringify(s));
-}
-
-export function loadPlayerSession(): { roomId: string; playerId: string; sessionToken: string } | null {
-  try {
-    const raw = localStorage.getItem(PLAYER_SESSION_KEY);
-    return raw ? (JSON.parse(raw) as { roomId: string; playerId: string; sessionToken: string }) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function clearPlayerSession() {
-  localStorage.removeItem(PLAYER_SESSION_KEY);
-}
 
 export function JoinPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [roomCode, setRoomCode] = useState((searchParams.get('room') || '').trim().toUpperCase());
   const [displayName, setDisplayName] = useState('');
-  const [studentMeta, setStudentMeta] = useState('');
   const [teamId, setTeamId] = useState('');
   const [newTeamName, setNewTeamName] = useState('');
   const [roomInfo, setRoomInfo] = useState<RoomInfo | null>(null);
   const [checking, setChecking] = useState(false);
   const [retry, setRetry] = useState(0);
   const [scannerOpen, setScannerOpen] = useState(false);
-  const [recoverOpen, setRecoverOpen] = useState(false);
-  const [recoverRoomCode, setRecoverRoomCode] = useState('');
-  const [recoverCode, setRecoverCode] = useState('');
+  const [waiting, setWaiting] = useState<{ receipt: string; name: string } | null>(null);
+  const [cancel, setCancel] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { pending: busy, run } = useAction(failure => setError(errorMessage(failure)));
 
   useEffect(() => {
-    applyTheme('campus');
-  }, []);
+    setRoomCode((searchParams.get('room') || '').trim().toUpperCase());
+  }, [searchParams]);
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
+    setWaiting(null);
+    setCancel(false);
+    applyTheme('campus');
     setTeamId('');
     setNewTeamName('');
     setRoomInfo(null);
@@ -63,10 +46,32 @@ export function JoinPage() {
     setError(!valid && roomCode.length >= 6 ? roomCodeError : null);
     if (valid) {
       import('../../services/backend')
-        .then(({ backend }) => active ? backend.peekRoomInfo(roomCode) : null)
-        .then((info) => {
+        .then(async ({ backend }) => {
+          if (!active) return;
+          const cachedRoom = localStorage.getItem(`expedition:room:${roomCode}`);
+          const cached = cachedRoom && loadPlayerSession(cachedRoom);
+          if (cached && (await import('../../services/offlineGame')).restoreGame(cached)?.state.room.roomCode === roomCode) {
+            if (!active) return;
+            savePlayerSession(cached);
+            navigate('/play', { replace: true });
+            return;
+          }
+          const info = await backend.peekRoomInfo(roomCode);
           if (!active) return;
           if (!info || info.roomCode !== roomCode) throw new Error('找不到此房間，請確認房間代碼。');
+          const session = loadPlayerSession(info.roomId);
+          if (session) {
+            const state = await backend.getPlayerState(info.roomId, session.sessionToken, controller.signal);
+            if (!active) return;
+            if (state?.player.id === session.playerId && state.room.roomCode === roomCode) {
+              savePlayerSession(session);
+              navigate('/play', { replace: true });
+              return;
+            }
+            clearPlayerSession(session);
+          }
+          const receipt = sessionStorage.getItem(`resume:${info.roomId}`);
+          if (receipt) setWaiting({ receipt, name: sessionStorage.getItem(`resume-name:${info.roomId}`) || '玩家' });
           setRoomInfo(info);
           applyTheme(info.themeId);
           if (info.teams.length > 0 && info.teamRule !== 'HOST_RANDOM') setTeamId(info.teams[0].id);
@@ -74,34 +79,70 @@ export function JoinPage() {
         .catch(error => { if (active) setError(errorMessage(error)); })
         .finally(() => { if (active) setChecking(false); });
     }
-    return () => { active = false; };
-  }, [roomCode, retry]);
+    return () => { active = false; controller.abort(); };
+  }, [roomCode, retry, navigate]);
+
+  useEffect(() => {
+    if (!waiting || !roomInfo) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll(receipt: string, roomId: string) {
+      try {
+        const { backend } = await import('../../services/backend');
+        if (!active) return;
+        const result = await backend.checkResume(receipt, cancel);
+        if (result.status === 'approved' && result.session.roomId === roomId) {
+          savePlayerSession(result.session);
+          sessionStorage.removeItem(`resume:${roomId}`);
+          sessionStorage.removeItem(`resume-name:${roomId}`);
+          if (active) navigate('/play', { replace: true });
+          return;
+        }
+        if (!active) return;
+        if (result.status !== 'pending') {
+          sessionStorage.removeItem(`resume:${roomId}`);
+          sessionStorage.removeItem(`resume-name:${roomId}`);
+          setWaiting(null);
+          setCancel(false);
+          setError(cancel ? null : result.status === 'expired' ? '申請已過期，請重新點選名字。' : '主持人未核准，請先找主持人確認。');
+          return;
+        }
+        setError(null);
+      } catch {
+        if (active) setError('暫時無法取得核准結果，正在重新連線。');
+      }
+      if (active) timer = setTimeout(() => poll(receipt, roomId), 2000);
+    }
+    timer = setTimeout(() => poll(waiting.receipt, roomInfo.roomId), 0);
+    return () => { active = false; clearTimeout(timer); };
+  }, [waiting, roomInfo, cancel, navigate]);
 
   const handleScan = (text: string) => {
     const code = scannedRoomCode(text);
-    if (code) setRoomCode(code);
+    if (code) { setRoomCode(code); setRetry(value => value + 1); }
     else setError(`QR Code 無效。${roomCodeError}`);
   };
 
   const handleJoin = () => run(async () => {
     setError(null);
-    const params = prepareJoin({ roomCode, displayName, studentMeta, teamId, newTeamName }, roomInfo);
+    const params = prepareJoin({ roomCode, displayName, teamId, newTeamName }, roomInfo);
     const { backend } = await import('../../services/backend');
     savePlayerSession(await backend.joinRoom(params));
     navigate('/play');
   });
 
-  const handleRecover = () => run(async () => {
+  const requestResume = (playerId: string, name: string) => run(async () => {
+    if (!roomInfo) return;
     setError(null);
-    if (!isRoomCode(recoverRoomCode) || !isRoomCode(recoverCode)) {
-      throw new Error('請輸入 6 碼英數房碼與 6 碼英數重連碼。');
-    }
     const { backend } = await import('../../services/backend');
-    savePlayerSession(await backend.recoverSession(recoverRoomCode, recoverCode));
-    setRecoverOpen(false);
-    navigate('/play');
+    const receipt = await backend.requestResume(roomCode, playerId);
+    sessionStorage.setItem(`resume:${roomInfo.roomId}`, receipt);
+    sessionStorage.setItem(`resume-name:${roomInfo.roomId}`, name);
+    setWaiting({ receipt, name });
   });
 
+  const closed = roomInfo && (roomInfo.status === 'ENDED' || roomInfo.status === 'ARCHIVED');
+  const canJoin = !roomInfo || (!closed && (roomInfo.status === 'WAITING' || roomInfo.allowLateJoin));
   const saved = loadPlayerSession();
 
   return (
@@ -114,15 +155,15 @@ export function JoinPage() {
         <div className="campus-art">
           <div className="game-logo">
             <h1 aria-label="謎境校園">{'謎境校園'.split('').map(letter => <span key={letter}>{letter}</span>)}</h1>
-            <div className="ribbon"><span>校園實境解謎冒險</span></div>
+            <div className="ribbon"><span>{roomInfo ? THEMES[roomInfo.themeId].name : '校園實境解謎冒險'}</span></div>
           </div>
-          <img src={campus} alt="" fetchPriority="high" />
+          <img src={themeArt[roomInfo?.themeId ?? 'campus']} alt="" fetchPriority="high" />
           <WindRose />
         </div>
         <div className="join-sheet">
           <WindRose wax />
           <h2 className="ornament-title">加入冒險</h2>
-          {saved && (
+          {saved && !roomCode && (
             <div className="surface-muted px-4 py-3 flex items-center justify-between gap-3 border border-[var(--border)]">
               <span className="text-sm font-medium">偵測到進行中的遊戲進度</span>
               <div className="flex gap-2">
@@ -133,7 +174,7 @@ export function JoinPage() {
             </div>
           )}
 
-          <fieldset disabled={busy} className="join-form">
+          <fieldset disabled={busy || !!waiting} className="join-form">
             <button type="button" className="btn-secondary scan-button" onClick={() => setScannerOpen(true)}>
               <QrCode size={23} />掃描 QR Code 加入
             </button>
@@ -165,6 +206,19 @@ export function JoinPage() {
               </div>
             )}
 
+            {!waiting && !!roomInfo?.players.length && (
+              <section className="returning-players">
+                <h3><Users size={18}/>已加入過？點自己的名字接續</h3>
+                <p>換手機或找不到進度時，請主持人核准後就能接著玩。</p>
+                <div>{roomInfo.players.map(player => (
+                  <button key={player.id} type="button" className="btn-outline"
+                    onClick={() => requestResume(player.id, player.displayName)}>{player.displayName}</button>
+                ))}</div>
+              </section>
+            )}
+            {!waiting && !canJoin && <p role="status">{closed ? '此場次已結束。' : '遊戲已開始，僅限原玩家接續。'}</p>}
+            {!waiting && canJoin && <>
+            {!!roomInfo?.players.length && <div className="join-divider">第一次加入</div>}
             <div className="flex flex-col gap-1.5">
               <label htmlFor="player-name" className="text-sm font-medium text-[var(--ink-muted)]">
                 <UserRound size={17}/>冒險暱稱 <small>必填，最多 20 字</small>
@@ -177,21 +231,6 @@ export function JoinPage() {
                 placeholder="例如：圖書偵探小陳"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="player-meta" className="text-sm font-medium text-[var(--ink-muted)]">
-                <IdCard size={18}/>班級座號 <small>{roomInfo?.requireClassSeat ? '必填' : '選填'}</small>
-              </label>
-              <input
-                id="player-meta"
-                required={roomInfo?.requireClassSeat}
-                type="text"
-                className="field-input"
-                placeholder="例如：602-15"
-                value={studentMeta}
-                onChange={(e) => setStudentMeta(e.target.value)}
               />
             </div>
 
@@ -232,6 +271,7 @@ export function JoinPage() {
               </div>
             )}
 
+            </>}
             {error && (
               <p className="text-sm text-[var(--danger)] bg-[var(--danger-bg)] px-3 py-2 rounded-[var(--radius-sm)]" role="alert">
                 {error}
@@ -242,7 +282,7 @@ export function JoinPage() {
               <button type="button" className="btn-secondary w-full text-base" onClick={() => setRetry(value => value + 1)}>
                 重新查詢房間
               </button>
-            ) : (
+            ) : !waiting && canJoin && (
               <button type="button" className="btn-primary enter-button" disabled={busy || checking} onClick={handleJoin}>
                 {checking ? '確認房間中…' : busy ? '加入中...' : '進入大廳'}
                 <ArrowRight size={21}/>
@@ -250,19 +290,13 @@ export function JoinPage() {
             )}
           </fieldset>
 
-          <button
-            type="button"
-            className="recover-button"
-            disabled={busy}
-            onClick={() => {
-              setRecoverRoomCode(roomCode);
-              setError(null);
-              setRecoverOpen(true);
-            }}
-          >
-            <KeyRound size={15} />
-            斷線了？使用重連碼接續進度
-          </button>
+          {waiting && <section className="returning-players" role="status">
+            <h3>{waiting.name}，已送出接續申請</h3>
+            <p>請讓主持人確認是你。核准後會自動回到遊戲，申請 5 分鐘內有效。</p>
+            <button type="button" disabled={cancel} className="btn-outline w-full" onClick={() => setCancel(true)}>
+              {cancel ? '取消中…' : '選錯了，取消申請'}
+            </button>
+          </section>}
         </div>
       </main>
 
@@ -274,39 +308,6 @@ export function JoinPage() {
         manualHint={`可貼上房間網址或 6 碼代碼（範例：${SEED_ROOM_CODE}）。`}
       />
 
-      <ModalDialog open={recoverOpen} onClose={() => setRecoverOpen(false)} title="使用重連碼接續進度">
-        <div className="flex flex-col gap-5">
-          <p className="text-sm text-[var(--ink-muted)]">
-            若更換手機、清除快取或誤用無痕視窗，請向主持人索取一次性 6 碼重連碼。
-          </p>
-          <CharacterSlotInput
-            id="recover-room-code"
-            label="房間代碼"
-            value={recoverRoomCode}
-            onChange={setRecoverRoomCode}
-            preserveOverflow
-            slotCount={6}
-            uppercase
-          />
-          <CharacterSlotInput
-            id="recover-code"
-            label="一次性重連碼"
-            value={recoverCode}
-            onChange={setRecoverCode}
-            preserveOverflow
-            slotCount={6}
-            uppercase
-          />
-          {error && (
-            <p className="text-sm text-[var(--danger)] bg-[var(--danger-bg)] px-3 py-2 rounded-[var(--radius-sm)]">
-              {error}
-            </p>
-          )}
-          <button type="button" className="btn-primary w-full" disabled={busy} onClick={handleRecover}>
-            確認接回原進度
-          </button>
-        </div>
-      </ModalDialog>
     </div>
   );
 }

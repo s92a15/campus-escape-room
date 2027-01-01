@@ -23,13 +23,18 @@ import type {
   Team,
 } from '../types/domain';
 import { generateCode, generateId, presetTeamNames, recommendedStart } from '../lib/gameLogic';
-import { answerResult, parseLeaderboard, parsePlayerState, playerSession, stageActionResult } from '../lib/contracts';
+import { answerResult, offlineKit, parseLeaderboard, parsePlayerState, playerSession, stageActionResult } from '../lib/contracts';
 import { aiFailure, invalidResponse, parseSuggestions } from '../../supabase/functions/ai-copilot/contract';
 import { localAdapter } from './localAdapter';
 import { prepareNewBlueprint } from './importBlueprint';
 import * as z from 'zod/v4/mini';
 
 const savedVersion = z.object({ ownerId: z.string(), createdAt: z.string(), updatedAt: z.string() });
+const resumeEntries = z.array(z.object({ id: z.string(), displayName: z.string() }));
+const resumeResult = z.union([
+  z.object({ status: z.literal(['pending', 'expired', 'denied']) }),
+  z.object({ status: z.literal('approved'), session: playerSession }),
+]);
 
 function checkError({ error }: { error: unknown }) {
   if (error) throw error;
@@ -60,15 +65,6 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         isApproved: Boolean(profile?.is_approved),
         isAdmin: Boolean(profile?.is_admin),
       };
-    },
-
-    async signInHostWithGoogle(): Promise<HostAccount> {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: { redirectTo: window.location.origin + window.location.pathname + '#/host' },
-      });
-      if (error) throw error;
-      return { id: 'pending', email: '', name: '重新導向 Google 登入中...', isApproved: false, isAdmin: false };
     },
 
     async signInHostWithEmail(email: string, password: string): Promise<HostAccount> {
@@ -237,7 +233,6 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
           team_rule: params.teamRule,
           allow_split_team: params.allowSplitTeam,
           allow_late_join: params.allowLateJoin,
-          require_class_seat: params.requireClassSeat,
           status: 'WAITING',
           time_limit_sec: params.timeLimitSec ?? bp.timeLimitSec,
         })
@@ -323,20 +318,6 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       }));
     },
 
-    async generateRecoveryCode(roomId: string, playerId: string): Promise<string> {
-      const { data, error } = await supabase.rpc('rpc_host_generate_recovery_code', {
-        p_room_id: roomId,
-        p_player_id: playerId,
-      });
-      if (error) throw error;
-      if (typeof data !== 'string' || data.length !== 6) throw new Error('重連碼格式無效。');
-      const stored = await supabase.from('players').select('recovery_code')
-        .eq('room_id', roomId).eq('id', playerId).eq('is_kicked', false).single();
-      checkError(stored);
-      if (stored.data?.recovery_code !== data) throw new Error('重連碼未生效，請重新產生。');
-      return data;
-    },
-
     async kickPlayer(roomId: string, playerId: string): Promise<void> {
       checkError(await supabase.from('players').update({ is_kicked: true }).eq('room_id', roomId).eq('id', playerId).select('id').single());
     },
@@ -360,25 +341,39 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       const { data, error } = await supabase.rpc('rpc_peek_room_info', { p_room_code: roomCode });
       if (error) throw error;
       if (!data) return null;
-      return data;
+      return { ...data, players: resumeEntries.parse(data.players) };
+    },
+
+    async requestResume(roomCode, playerId) {
+      const { data, error } = await supabase.rpc('rpc_request_resume', { p_room_code: roomCode, p_player_id: playerId });
+      if (error) throw error;
+      return z.uuid().parse(data);
+    },
+
+    async checkResume(receipt, cancel = false) {
+      const { data, error } = await supabase.rpc('rpc_check_resume', { p_receipt: receipt, p_cancel: cancel });
+      if (error) throw error;
+      return resumeResult.parse(data);
+    },
+
+    async listResumeRequests(roomId) {
+      const { data, error } = await supabase.rpc('rpc_host_resume_requests', { p_room_id: roomId });
+      if (error) throw error;
+      return resumeEntries.parse(data);
+    },
+
+    async decideResume(roomId, requestId, approve) {
+      checkError(await supabase.rpc('rpc_host_decide_resume', {
+        p_room_id: roomId, p_request_id: requestId, p_approve: approve,
+      }));
     },
 
     async joinRoom(params: JoinRoomParams) {
       const { data, error } = await supabase.rpc('rpc_join_room', {
         p_room_code: params.roomCode,
         p_display_name: params.displayName,
-        p_student_meta: params.studentMeta ?? '',
         p_team_id: params.teamId ?? null,
         p_new_team_name: params.newTeamName ?? null,
-      });
-      if (error) throw error;
-      return playerSession.parse(data);
-    },
-
-    async recoverSession(roomCode: string, recoveryCode: string) {
-      const { data, error } = await supabase.rpc('rpc_recover_session', {
-        p_room_code: roomCode,
-        p_recovery_code: recoveryCode,
       });
       if (error) throw error;
       return playerSession.parse(data);
@@ -394,6 +389,24 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       if (error) throw error;
       if (status !== undefined && status !== 200) throw new Error('未收到玩家狀態，請稍後重試。');
       return data === null ? null : parsePlayerState(data);
+    },
+
+    async getOfflineKit(session, signal) {
+      const request = supabase.rpc('rpc_offline_kit', { p_room_id: session.roomId, p_session_token: session.sessionToken });
+      if (signal) request.abortSignal(signal);
+      const { data, error } = await request;
+      if (error) throw error;
+      return offlineKit.parse(data);
+    },
+
+    async syncPlayEvent(session, event, signal) {
+      const request = supabase.rpc('rpc_sync_play_event', {
+        p_room_id: session.roomId, p_session_token: session.sessionToken, p_event: event,
+      });
+      if (signal) request.abortSignal(signal);
+      const { data, error } = await request;
+      if (error) throw error;
+      return z.enum(['accepted', 'retry', 'invalid', 'closed']).parse(data);
     },
 
     async selectStage(roomId: string, sessionToken: string, stageId: string): Promise<void> {
@@ -678,7 +691,6 @@ function mapRoomRow(row: Record<string, unknown>): RoomSession {
     teamRule: row.team_rule as RoomSession['teamRule'],
     allowSplitTeam: Boolean(row.allow_split_team),
     allowLateJoin: Boolean(row.allow_late_join),
-    requireClassSeat: Boolean(row.require_class_seat),
     status: row.status as RoomSession['status'],
     timeLimitSec: Number(row.time_limit_sec ?? 3600),
     startedAt: row.started_at ? String(row.started_at) : null,
@@ -706,10 +718,7 @@ function mapPlayerRow(row: Record<string, unknown>): Player {
     roomId: String(row.room_id),
     teamId: row.team_id ? String(row.team_id) : null,
     displayName: String(row.display_name),
-    studentMeta: String(row.student_meta ?? ''),
     sessionToken: String(row.session_token ?? ''),
-    recoveryCode: row.recovery_code ? String(row.recovery_code) : null,
-    recoveryExpiresAt: row.recovery_expires_at ? String(row.recovery_expires_at) : null,
     lastSeenAt: String(row.last_seen_at),
     isKicked: Boolean(row.is_kicked),
     scoreAdjustment: Number(row.score_adjustment ?? 0),

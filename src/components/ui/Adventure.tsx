@@ -73,5 +73,5 @@ export function SoundButton({ compact = false }: { compact?: boolean }) {
     setOn(enabled);
     if (enabled) { arm(); chime('unlock'); }
     else { void audio?.close(); audio = undefined; }
-  }}><Icon size={19}/>{!compact && (on ? '音效開啟' : '音效關閉')}</button>;
+  }}><Icon size={19}/>{compact ? <span>音效</span> : on ? '音效開啟' : '音效關閉'}</button>;
 }

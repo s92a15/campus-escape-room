@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ClipboardCheck, Printer } from 'lucide-react';
 import { backend } from '../../services/backend';
-import { applyTheme } from '../../themes/themes';
+import { applyTheme, themeArt } from '../../themes/themes';
 import type { GameBlueprint } from '../../types/domain';
 import { QrCodeCanvas } from '../../components/ui/QrCodeCanvas';
 import { WindRose } from '../../components/ui/Adventure';
@@ -50,7 +50,7 @@ export function PrintableKitPage() {
         {bp.stages.map((stage, idx) => (
           <section key={stage.id} className="print-sheet flex flex-col items-center justify-between text-center gap-6">
             <div className="station-heading">
-              <WindRose />
+              {bp.themeId === 'campus' ? <WindRose /> : <img className="station-art" src={themeArt[bp.themeId]} alt=""/>}
               <p className="text-sm font-medium text-[var(--ink-muted)]">{bp.title}</p>
               <h1 className="text-3xl font-bold mt-2">
                 {stage.isFinalStage ? '最終壓軸關' : `第 ${idx + 1} 關`} · {stage.title}

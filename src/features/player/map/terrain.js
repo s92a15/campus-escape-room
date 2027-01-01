@@ -31,24 +31,28 @@ function parchment(shader) {
     diffuseColor.rgb = mix(diffuseColor.rgb * (.91 + .16 * fibre), vec3(.94,.73,.40), mist);`);
 }
 
-function beam() {
+function beam(color) {
   return new Three.ShaderMaterial({
+    uniforms: { tint: { value: new Three.Color(color) } },
     transparent: true, depthWrite: false, side: Three.DoubleSide, blending: Three.AdditiveBlending,
     vertexShader: `varying vec2 tex;
       void main(){ tex = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-    fragmentShader: `varying vec2 tex;
+    fragmentShader: `varying vec2 tex; uniform vec3 tint;
       void main(){ float rays = .57 + .43 * pow(abs(cos(tex.x * 25.1327)), 8.);
-        gl_FragColor = vec4(1., .74, .24, .54 * rays * pow(1. - tex.y, 2.)); }`,
+        gl_FragColor = vec4(tint, .54 * rays * pow(1. - tex.y, 2.)); }`,
   });
 }
 
-export function populate(scene, map, shore, nodes, low) {
+export function populate(scene, map, shore, nodes, low, theme, world) {
+  const { strata, brass, wood, accent: flagRed, glow } = world;
+  const terminal = theme === 'cyber';
+  const campus = theme === 'campus';
   const materials = new Map();
   const paint = color => {
     if (typeof color !== 'string') return color;
     if (!materials.has(color)) {
       const material = new Three.MeshStandardMaterial({ color, roughness: .91 });
-      material.onBeforeCompile = warmInk;
+      if (campus) material.onBeforeCompile = warmInk;
       materials.set(color, material);
     }
     return materials.get(color);
@@ -71,10 +75,10 @@ export function populate(scene, map, shore, nodes, low) {
   for (let index = 0; index < vertices.count; index++) {
     cover.attributes.uv.setXY(index, .5 + vertices.getX(index) / (.019 * 640), .5 + vertices.getY(index) / (.024 * 440));
   }
-  const vellum = new Three.MeshStandardMaterial({ map, roughness: 1 });
-  vellum.onBeforeCompile = parchment;
+  const vellum = terminal ? new Three.MeshBasicMaterial({ map }) : new Three.MeshStandardMaterial({ map, roughness: 1 });
+  if (campus) vellum.onBeforeCompile = parchment;
   mesh(scene, cover, vellum, 0, .02, 0).rotation.x = -Math.PI / 2;
-  for (const [height, depth, color] of [[-.49,.28,'#85562f'],[-.28,.18,'#c78b44'],[-.12,.075,'#ffe1a1']]) {
+  for (const [height, depth, color] of [[-.49,.28,strata[0]],[-.28,.18,strata[1]],[-.12,.075,strata[2]]]) {
     const contour = new Three.ExtrudeGeometry(shape, { depth, bevelSize: .046, bevelThickness: .035, bevelSegments: 1 });
     mesh(scene, contour, color, 0, height, 0).rotation.x = -Math.PI / 2;
   }
@@ -110,23 +114,63 @@ export function populate(scene, map, shore, nodes, low) {
       const front = worldZ(south);
       shadows.push([across + .04, .03, front + .04, size * 1.24, 1, size * .93]);
       trunks.push([across,.17 * size,front,.065 * size,.32 * size,.065 * size]);
-      foliage.push([across,.47 * size,front,.33 * size,.69 * size,.33 * size]);
-      tips.push([across,.73 * size,front,.25 * size,.62 * size,.25 * size]);
+      if (terminal) {
+        foliage.push([across,.37 * size,front,.36 * size,.74 * size,.38 * size]);
+        tips.push([across,.8 * size,front,.28 * size,.1 * size,.29 * size]);
+      } else {
+        foliage.push([across,.47 * size,front,.33 * size,.69 * size,.33 * size]);
+        tips.push([across,.73 * size,front,.25 * size,.62 * size,.25 * size]);
+      }
       pebbles.push([across + .2,.072,front + .22,.15,.11,.1]);
       grasses.push([across - .26,.12,front + .24,.07,.22,.06], [across - .36,.1,front + .22,.06,.18,.05]);
     }
   });
   const cone = new Three.ConeGeometry(1, 1, 7);
   const orb = new Three.IcosahedronGeometry(1, 0);
-  batch(new Three.CylinderGeometry(1,1,1,6), '#785333', trunks);
-  batch(cone, '#28583c', foliage);
-  batch(cone, '#668b3a', tips);
-  batch(cone, '#8f9e36', grasses);
-  batch(orb, '#ad8956', pebbles);
+  batch(new Three.CylinderGeometry(1,1,1,6), campus ? '#785333' : wood, trunks);
+  const crown = terminal ? cube : theme === 'archive' ? orb : cone;
+  batch(crown, world.foliage[0], foliage);
+  batch(crown, terminal ? new Three.MeshBasicMaterial({ color: glow }) : world.foliage[1], tips);
+  batch(terminal ? cube : cone, world.foliage[2], grasses);
+  batch(terminal ? cube : orb, campus ? '#ad8956' : strata[1], pebbles);
   const fog = [];
-  const brass = '#efac29';
-  const wood = '#653721';
-  const flagRed = '#cb3018';
+  const illuminated = new Three.MeshBasicMaterial({ color: glow });
+  const landmark = (icon, final, locked) => {
+    const light = locked ? '#817a78' : illuminated;
+    const trim = locked ? '#73696f' : brass;
+    if (theme === 'manor') {
+      for (const side of final ? [-1, 0, 1] : [0]) {
+        const height = side ? .85 : 1.34;
+        const radius = side ? .24 : .4;
+        const left = side * .56;
+        mesh(icon, new Three.CylinderGeometry(radius, radius * 1.1, height, 8), wood, left, .32 + height / 2, 0);
+        mesh(icon, new Three.CylinderGeometry(radius * 1.22, radius, .14, 8), trim, left, .31 + height, 0);
+        mesh(icon, new Three.ConeGeometry(radius * 1.35, side ? .6 : .9, 8), locked ? wood : flagRed, left, height + (side ? .65 : .81), 0);
+        for (const direction of [-1, 1]) box(icon, light, [.085, height * .38, .08], left + direction * radius * .33, height * .58 + .33, radius * .93);
+      }
+      mesh(icon, orb, light, 0, 2.63, 0).scale.set(.13, .24, .13);
+    } else if (terminal) {
+      for (const side of [-1, 1]) box(icon, wood, [.19, 1.6, .26], side * .27, 1.04, 0).rotation.z = side * .29;
+      for (const level of [.54, .86, 1.18]) box(icon, trim, [1.7 - level, .085, .3], 0, level, 0);
+      box(icon, light, [.06, 1.28, .06], 0, 1.78, 0);
+      mesh(icon, orb, locked ? wood : flagRed, 0, 1.95, 0).scale.setScalar(.22);
+      for (const radius of final ? [.46, .72, .98] : [.46, .72]) {
+        for (const side of [0, Math.PI]) mesh(icon, new Three.TorusGeometry(radius,.052,5,14,1.65), light,0,1.95,0).rotation.z = side - .825;
+      }
+    } else {
+      for (const [level, length, cover, angle] of [[.52, 1.45, wood, -.2], [.95, 1.28, flagRed, .18], [1.38, 1.41, wood, -.1]]) {
+        const book = new Three.Group();
+        book.rotation.y = angle;
+        icon.add(book);
+        box(book, locked ? trim : glow, [length - .08, .3, .84], 0, level, 0);
+        for (const side of [-1, 1]) box(book, locked ? wood : cover, [length, .07, .95], 0, level + side * .18, 0);
+        box(book, trim, [.13, .42, .98], -.42, level, 0);
+      }
+      mesh(icon, new Three.TorusGeometry(.43, .09, 8, 22), trim, .1, 2, .1);
+      box(icon, wood, [.15, .78, .17], -.46, 1.48, .23).rotation.z = -.82;
+      if (final) box(icon, light, [.33, .33, .1], .1, 2, .1).rotation.z = Math.PI / 4;
+    }
+  };
   const objects = nodes.map(({ stage, status, point }) => {
     const root = new Three.Group();
     const locked = status === 'LOCKED';
@@ -136,12 +180,15 @@ export function populate(scene, map, shore, nodes, low) {
     root.position.set(left, .045, depth);
     scene.add(root);
     shadows.push([left + .12, .037, depth + .06, 2.9, 1, 2.5]);
-    mesh(root, new Three.CylinderGeometry(.78,.92,.2,12), wood, 0,.115,0);
-    mesh(root, new Three.CylinderGeometry(.73,.79,.12,12), locked ? '#979896' : brass, 0,.26,0);
+    const sides = terminal ? 6 : theme === 'archive' ? 4 : 12;
+    mesh(root, new Three.CylinderGeometry(.78,.92,.2,sides), wood, 0,.115,0);
+    mesh(root, new Three.CylinderGeometry(.73,.79,.12,sides), locked ? '#979896' : brass, 0,.26,0);
     const icon = new Three.Group();
     root.add(icon);
     icon.rotation.y = -.24;
-    if (stage.isFinalStage) {
+    if (!campus && (stage.isFinalStage || status === 'AVAILABLE')) {
+      landmark(icon, stage.isFinalStage, locked);
+    } else if (stage.isFinalStage) {
       for (const side of [-1,0,1]) {
         const height = side ? .84 : 1.49;
         const width = side ? .38 : .65;
@@ -169,8 +216,8 @@ export function populate(scene, map, shore, nodes, low) {
       }));
       mesh(icon,new Three.ExtrudeGeometry(star,{depth:.05,bevelEnabled:false}),'#ad4b19',0,1.39,shift + .12);
     } else {
-      mesh(root, new Three.CylinderGeometry(.03,.81,3.45,20,1,true), beam(),0,2.04,0);
-      const ring = mesh(root, new Three.TorusGeometry(.77,.055,6,32),new Three.MeshBasicMaterial({color:'#fff6a2'}),0,.36,0);
+      mesh(root, new Three.CylinderGeometry(.03,.81,3.45,20,1,true), beam(campus ? '#ffdf86' : glow),0,2.04,0);
+      const ring = mesh(root, new Three.TorusGeometry(.77,.055,6,terminal ? 6 : 32),illuminated,0,.36,0);
       ring.rotation.x = Math.PI / 2;
       if (status === 'SOLVING') {
         const book = new Three.Group();
@@ -181,8 +228,8 @@ export function populate(scene, map, shore, nodes, low) {
           const page = new Three.Group();
           page.rotation.y = -side * .35;
           book.add(page);
-          box(page,'#285946',[.73,1.04,.13],side * .365,0,0);
-          box(page,'#fff2bd',[.63,.91,.09],side * .325,0,.1);
+          box(page,campus ? '#285946' : flagRed,[.73,1.04,.13],side * .365,0,0);
+          box(page,campus ? '#fff2bd' : glow,[.63,.91,.09],side * .325,0,.1);
           for (const line of [-.12,.04,.2]) box(page,wood,[.4,.035,.02],side * .32,line,.15);
         }
         box(book,flagRed,[.11,.6,.05],.11,-.33,.23);
@@ -190,7 +237,7 @@ export function populate(scene, map, shore, nodes, low) {
         mesh(icon, new Three.TorusGeometry(.43,.18,10,20), flagRed,0,1.42,shift);
         mesh(icon, new Three.ConeGeometry(.36,.67,10), flagRed,0,.78,shift).rotation.x = Math.PI;
         mesh(icon, orb, brass,0,1.42,shift).scale.setScalar(.23);
-      } else {
+      } else if (campus) {
         const pole = stage.isFinalStage ? 0 : -.4;
         const high = stage.isFinalStage ? 2.92 : 2.12;
         mesh(icon,new Three.CylinderGeometry(.05,.072,high,8),wood,pole,high / 2 + .24,0);
@@ -205,10 +252,10 @@ export function populate(scene, map, shore, nodes, low) {
   batch(new Three.PlaneGeometry().rotateX(-Math.PI / 2), new Three.MeshBasicMaterial({ map: shade, color: '#371b10', transparent:true, depthWrite:false, opacity:.68 }), shadows);
   const puff = new Three.IcosahedronGeometry(1,1);
   if (fog.length) batch(puff, new Three.MeshStandardMaterial({color:'#aaa9a7', transparent:true, depthWrite:false, opacity:.55}), fog);
-  const clouds = batch(puff,new Three.MeshStandardMaterial({ color:'#fff3d6', flatShading:true, transparent:true, opacity:.82, depthWrite:false }),
+  const clouds = batch(terminal ? cube : puff,new Three.MeshStandardMaterial({ color:campus ? '#fff3d6' : world.sky, flatShading:true, transparent:true, opacity:terminal ? .16 : .72, depthWrite:false }),
     [[-5,1.4,-3.25],[4.95,1.3,4],[5.7,.9,-2.99],[-5.7,.8,3.52]].flatMap(([left,height,depth]) => [
       [left,height,depth,.64,.4,.46],[left-.52,height-.11,depth,.58,.24,.33],[left+.5,height-.12,depth,.41,.21,.36],
     ]));
-  const motes = low ? null : batch(orb, new Three.MeshBasicMaterial({color:'#fff4a2'}), Array.from({length:42}, (_, index) => [Math.sin(index * 17) * 5,.8 + Math.sin(index * 9) * .6,Math.cos(index * 35) * 3.45,.036,.036,.036]));
+  const motes = low ? null : batch(terminal ? cube : orb, illuminated, Array.from({length:42}, (_, index) => [Math.sin(index * 17) * 5,.8 + Math.sin(index * 9) * .6,Math.cos(index * 35) * 3.45,.036,.036,.036]));
   return { objects, clouds, motes };
 }

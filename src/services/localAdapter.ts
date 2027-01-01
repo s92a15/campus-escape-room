@@ -43,6 +43,7 @@ import type {
   SubmitAnswerResult,
   Team,
 } from '../types/domain';
+import { makeOfflineKit } from './offlineRules';
 import { THEMES } from '../themes/themes';
 
 const STORAGE_KEY = 'campus_escape_room_local_db_v1';
@@ -51,6 +52,8 @@ const CHANNEL_NAME = 'campus-escape-sync-v1';
 const LOCAL_CHANGE_CHECK_MS = 2000;
 
 interface LocalDb {
+  receipts?: string[];
+  resumeRequests?: { id: string; playerId: string; receipt: string; expires: number; status: 'pending' | 'approved' | 'denied' }[];
   firstClears?: Record<string, string>;
   blueprints: GameBlueprint[];
   rooms: RoomSession[];
@@ -201,6 +204,239 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+function playerActions(db: LocalDb, commit: () => void): Pick<BackendAdapter, 'selectStage' | 'verifyArrival' | 'submitAnswer' | 'unlockHint'> {
+  return {
+    async selectStage(roomId: string, sessionToken: string, stageId: string): Promise<void> {
+      const room = db.rooms.find((r) => r.id === roomId);
+      const player = db.players.find((p) => p.roomId === roomId && p.sessionToken === sessionToken && !p.isKicked);
+      if (!room || !player) throw new Error('無效的玩家身分');
+      const participantId = room.playMode === 'TEAM' && player.teamId ? player.teamId : player.id;
+      const blocked = stageBlock(db, room, participantId, stageId);
+      if (blocked) throw new Error(blocked);
+      let prog = db.progress.find((p) => p.roomId === roomId && p.participantId === participantId && p.stageId === stageId);
+      if (!prog) {
+        prog = {
+          id: generateId('pr'),
+          roomId,
+          participantId,
+          stageId,
+          status: 'NAVIGATING',
+          startedNavigatingAt: new Date().toISOString(),
+          arrivedAt: null,
+          clearedAt: null,
+          wrongAttempts: 0,
+          consecutiveWrong: 0,
+          cooldownUntil: null,
+          unlockedHintIds: [],
+          unlockedRouteHintIds: [],
+          earnedScore: 0,
+          isFirstBlood: false,
+          clearedByPlayerId: null,
+        };
+        db.progress.push(prog);
+        commit();
+      } else if (prog.status === 'AVAILABLE' || prog.status === 'LOCKED') {
+        prog.status = 'NAVIGATING';
+        prog.startedNavigatingAt = new Date().toISOString();
+        commit();
+      }
+    },
+
+    async verifyArrival(roomId, sessionToken, stageId, proof) {
+      const room = db.rooms.find((r) => r.id === roomId);
+      const player = db.players.find((p) => p.roomId === roomId && p.sessionToken === sessionToken && !p.isKicked);
+      const stage = room?.blueprintSnapshot.stages.find((s) => s.id === stageId);
+      if (!room || !player || !stage) return { ok: false, message: '找不到關卡' };
+      const participantId = room.playMode === 'TEAM' && player.teamId ? player.teamId : player.id;
+      const blocked = stageBlock(db, room, participantId, stageId);
+      if (blocked) return { ok: false, message: blocked };
+
+      if (stage.arrivalMode === 'QR_CODE') {
+        if (!proof.qrToken || proof.qrToken.trim() !== stage.arrivalToken) {
+          return { ok: false, message: 'QR Code 不符合本關卡，請確認現場海報標示' };
+        }
+      } else if (stage.arrivalMode === 'LOCATION_CODE') {
+        const ok =
+          normalizeAnswer(proof.locationCode ?? '', stage.matchOptions) ===
+          normalizeAnswer(stage.arrivalCode, stage.matchOptions);
+        if (!ok) return { ok: false, message: '地點暗號不正確，請再查看現場線索' };
+      }
+
+      const now = new Date().toISOString();
+      let prog = db.progress.find((p) => p.roomId === roomId && p.participantId === participantId && p.stageId === stageId);
+      if (!prog) {
+        prog = {
+          id: generateId('pr'),
+          roomId,
+          participantId,
+          stageId,
+          status: 'SOLVING',
+          startedNavigatingAt: now,
+          arrivedAt: now,
+          clearedAt: null,
+          wrongAttempts: 0,
+          consecutiveWrong: 0,
+          cooldownUntil: null,
+          unlockedHintIds: [],
+          unlockedRouteHintIds: [],
+          earnedScore: 0,
+          isFirstBlood: false,
+          clearedByPlayerId: null,
+        };
+        db.progress.push(prog);
+      } else if (prog.status !== 'CLEARED') {
+        prog.status = 'SOLVING';
+        prog.arrivedAt = prog.arrivedAt ?? now;
+      }
+      db.eventLogs.unshift({
+        id: generateId('ev'),
+        roomId,
+        actorType: 'PLAYER',
+        actorId: player.id,
+        eventType: 'ARRIVE',
+        payload: { stageId, stageTitle: stage.title },
+        createdAt: now,
+      });
+      commit();
+      return { ok: true, message: '抵達驗證成功，題目已解鎖！' };
+    },
+
+    async submitAnswer(roomId, sessionToken, stageId, submitted): Promise<SubmitAnswerResult> {
+      const room = db.rooms.find((r) => r.id === roomId);
+      const player = db.players.find((p) => p.roomId === roomId && p.sessionToken === sessionToken && !p.isKicked);
+      const stage = room?.blueprintSnapshot.stages.find((s) => s.id === stageId);
+      if (!room || !player || !stage) throw new Error('無效的請求');
+      const participantId = room.playMode === 'TEAM' && player.teamId ? player.teamId : player.id;
+      const blocked = stageBlock(db, room, participantId, stageId);
+      if (blocked) return { correct: false, cooldownUntil: null, remainingAttemptsBeforeCooldown: 0, message: blocked };
+      const prog = db.progress.find((p) => p.roomId === roomId && p.participantId === participantId && p.stageId === stageId);
+      if (!prog || prog.status === 'NAVIGATING' || prog.status === 'AVAILABLE' || prog.status === 'LOCKED') {
+        return { correct: false, cooldownUntil: null, remainingAttemptsBeforeCooldown: 0, message: '請先完成抵達驗證再作答。' };
+      }
+      if (prog.status === 'CLEARED') {
+        return { correct: true, alreadyCleared: true, cooldownUntil: null, remainingAttemptsBeforeCooldown: 0, earnedScore: prog.earnedScore, message: '本關已經通關！' };
+      }
+
+      if (prog.cooldownUntil && new Date(prog.cooldownUntil).getTime() > Date.now()) {
+        return { correct: false, cooldownUntil: prog.cooldownUntil, remainingAttemptsBeforeCooldown: 0, message: '答錯冷卻中，請稍候再試。' };
+      }
+
+      const ac = room.blueprintSnapshot.antiCheatConfig;
+      const ok = checkAnswer(submitted, stage.acceptedAnswers, stage.matchOptions, stage.questionType);
+
+      if (!ok) {
+        prog.wrongAttempts += 1;
+        prog.consecutiveWrong += 1;
+        const cdSec = getCooldownDurationSec(
+          prog.consecutiveWrong,
+          ac.cooldownThreshold,
+          ac.cooldownSeconds,
+          ac.progressiveCooldown
+        );
+        if (cdSec > 0) {
+          prog.cooldownUntil = new Date(Date.now() + cdSec * 1000).toISOString();
+        }
+        const rem = cdSec > 0 ? 0 : Math.max(0, ac.cooldownThreshold - (prog.consecutiveWrong % ac.cooldownThreshold));
+        db.eventLogs.unshift({
+          id: generateId('ev'),
+          roomId,
+          actorType: 'PLAYER',
+          actorId: player.id,
+          eventType: 'ANSWER_WRONG',
+          payload: { stageId, wrongAttempts: prog.wrongAttempts },
+          createdAt: new Date().toISOString(),
+        });
+        commit();
+        return {
+          correct: false,
+          cooldownUntil: prog.cooldownUntil,
+          remainingAttemptsBeforeCooldown: rem,
+          message: cdSec > 0 ? `答案不正確，已啟動 ${cdSec} 秒冷卻保護。` : `答案不正確，再試試看（再錯 ${rem} 次將冷卻）。`,
+        };
+      }
+
+      const { earnedScore, isFirstBlood, clearedAt } = recordClear(db, room, stage, prog, true);
+      prog.clearedByPlayerId = player.id;
+
+      const totalRequired = room.blueprintSnapshot.stages.length;
+      const clearedNow = db.progress.filter((p) => p.roomId === roomId && p.participantId === participantId && p.status === 'CLEARED').length;
+      const isRoomCompleted = clearedNow >= totalRequired;
+
+      db.eventLogs.unshift({
+        id: generateId('ev'),
+        roomId,
+        actorType: 'PLAYER',
+        actorId: player.id,
+        eventType: 'ANSWER_CORRECT',
+        payload: { stageId, earnedScore, isFirstBlood },
+        createdAt: clearedAt,
+      });
+      commit();
+      return {
+        correct: true,
+        cooldownUntil: null,
+        remainingAttemptsBeforeCooldown: ac.cooldownThreshold,
+        earnedScore,
+        isFirstBlood,
+        isRoomCompleted,
+        message: `${isFirstBlood ? '首殺通關' : '答對了'}！獲得「${stage.badgeConfig.label}」，本關 ${earnedScore} 分！`,
+      };
+    },
+
+    async unlockHint(roomId, sessionToken, stageId, hintId, kind) {
+      const room = db.rooms.find((r) => r.id === roomId);
+      const player = db.players.find((p) => p.roomId === roomId && p.sessionToken === sessionToken && !p.isKicked);
+      const stage = room?.blueprintSnapshot.stages.find((s) => s.id === stageId);
+      if (!room || !player || !stage) return { ok: false, message: '無效的提示請求' };
+      const participantId = room.playMode === 'TEAM' && player.teamId ? player.teamId : player.id;
+      const blocked = stageBlock(db, room, participantId, stageId);
+      if (blocked) return { ok: false, message: blocked };
+      const prog = db.progress.find((p) => p.roomId === roomId && p.participantId === participantId && p.stageId === stageId);
+      if (!prog || (prog.status !== 'SOLVING' && !(kind === 'route' && prog.status === 'NAVIGATING'))) {
+        return { ok: false, message: '目前無法開啟此提示。' };
+      }
+
+      if (kind === 'route') {
+        if (!stage.routeHints.some(hint => hint.id === hintId)) return { ok: false, message: '找不到提示' };
+        if (!prog.unlockedRouteHintIds.includes(hintId)) {
+          prog.unlockedRouteHintIds.push(hintId);
+          commit();
+        }
+        return { ok: true, message: '已開啟地點提示' };
+      }
+
+      const hint = stage.puzzleHints.find((h) => h.id === hintId);
+      if (!hint) return { ok: false, message: '找不到提示' };
+      if (prog.unlockedHintIds.includes(hintId)) return { ok: true, message: '此提示已開啟' };
+
+      if (prog.arrivedAt && hint.unlockDelaySec > 0) {
+        const waitMs = new Date(prog.arrivedAt).getTime() + hint.unlockDelaySec * 1000 - Date.now();
+        if (waitMs > 0) {
+          return { ok: false, message: `尚需等待 ${Math.ceil(waitMs / 1000)} 秒才能解鎖此提示` };
+        }
+      }
+
+      prog.unlockedHintIds.push(hintId);
+      db.eventLogs.unshift({
+        id: generateId('ev'),
+        roomId,
+        actorType: 'PLAYER',
+        actorId: player.id,
+        eventType: 'HINT_OPEN',
+        payload: { stageId, hintId, penaltyPoints: hint.penaltyPoints },
+        createdAt: new Date().toISOString(),
+      });
+      commit();
+      return { ok: true, message: '提示已解鎖！' };
+    },
+  };
+}
+
+function directActions(roomId: string) {
+  const db = loadDb();
+  return playerActions(db, () => saveDb(db, roomId));
+}
+
 const local: BackendAdapter = {
   mode: 'local',
 
@@ -212,18 +448,6 @@ const local: BackendAdapter = {
     } catch {
       return null;
     }
-  },
-
-  async signInHostWithGoogle(): Promise<HostAccount> {
-    const account: HostAccount = {
-      id: 'host_demo',
-      email: 'teacher@campus-demo.edu.tw',
-      name: '示範主持人（老師）',
-      isApproved: true,
-      isAdmin: true,
-    };
-    localStorage.setItem(HOST_KEY, JSON.stringify(account));
-    return account;
   },
 
   async signInHostWithEmail(email: string): Promise<HostAccount> {
@@ -315,7 +539,6 @@ const local: BackendAdapter = {
       teamRule: params.teamRule,
       allowSplitTeam: params.allowSplitTeam,
       allowLateJoin: params.allowLateJoin,
-      requireClassSeat: params.requireClassSeat,
       status: 'WAITING',
       timeLimitSec: params.timeLimitSec ?? bp.timeLimitSec,
       startedAt: null,
@@ -542,17 +765,6 @@ const local: BackendAdapter = {
     saveDb(db, roomId);
   },
 
-  async generateRecoveryCode(roomId: string, playerId: string): Promise<string> {
-    const db = loadDb();
-    const player = db.players.find(player => player.roomId === roomId && player.id === playerId && !player.isKicked);
-    if (!player) throw new Error('找不到玩家');
-    const code = generateCode(6);
-    player.recoveryCode = code;
-    player.recoveryExpiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
-    saveDb(db, roomId);
-    return code;
-  },
-
   async kickPlayer(roomId: string, playerId: string): Promise<void> {
     const db = loadDb();
     const player = db.players.find((p) => p.roomId === roomId && p.id === playerId);
@@ -583,16 +795,72 @@ const local: BackendAdapter = {
         memberCount: db.players.filter((p) => p.teamId === t.id && !p.isKicked).length,
       }));
     return {
+      roomId: room.id,
+      players: ['ENDED', 'ARCHIVED'].includes(room.status) ? [] : db.players
+        .filter(player => player.roomId === room.id && !player.isKicked)
+        .map(({ id, displayName }) => ({ id, displayName })),
       roomCode: room.roomCode,
       title: room.blueprintSnapshot.title,
       themeId: room.blueprintSnapshot.themeId,
       playMode: room.playMode,
       teamRule: room.teamRule,
-      requireClassSeat: room.requireClassSeat,
       allowLateJoin: room.allowLateJoin,
       status: room.status,
       teams,
     };
+  },
+
+  async requestResume(roomCode, playerId) {
+    const db = loadDb();
+    const room = db.rooms.find(item => item.roomCode === roomCode.trim().toUpperCase());
+    if (!room || ['ENDED', 'ARCHIVED'].includes(room.status) ||
+        !db.players.some(player => player.roomId === room.id && player.id === playerId && !player.isKicked)) {
+      throw new Error('這位玩家已不在場內，請重新掃描房間 QR Code。');
+    }
+    db.resumeRequests = (db.resumeRequests ?? []).filter(item => item.expires > Date.now() && item.status !== 'denied');
+    if (db.resumeRequests.some(item => item.playerId === playerId)) {
+      throw new Error('這個名字已有接續申請，請找主持人確認或 5 分鐘後再試。');
+    }
+    const receipt = crypto.randomUUID();
+    db.resumeRequests.push({ id: crypto.randomUUID(), playerId, receipt, expires: Date.now() + 300_000, status: 'pending' });
+    saveDb(db, room.id);
+    return receipt;
+  },
+
+  async listResumeRequests(roomId) {
+    const db = loadDb();
+    if (!db.rooms.some(room => room.id === roomId && !['ENDED', 'ARCHIVED'].includes(room.status))) return [];
+    return (db.resumeRequests ?? []).flatMap(request => {
+      const player = db.players.find(item => item.roomId === roomId && item.id === request.playerId && !item.isKicked);
+      return player && request.status === 'pending' && request.expires > Date.now()
+        ? [{ id: request.id, displayName: player.displayName }] : [];
+    });
+  },
+
+  async decideResume(roomId, requestId, approve) {
+    const db = loadDb();
+    const request = db.resumeRequests?.find(item => item.id === requestId && item.status === 'pending' && item.expires > Date.now());
+    const player = db.players.find(item => item.roomId === roomId && item.id === request?.playerId && !item.isKicked);
+    if (!request || !player || !db.rooms.some(room => room.id === roomId && !['ENDED', 'ARCHIVED'].includes(room.status))) {
+      throw new Error('申請已失效，請重新確認名單。');
+    }
+    request.status = approve ? 'approved' : 'denied';
+    if (approve) player.sessionToken = `tok_${crypto.randomUUID()}`;
+    saveDb(db, roomId);
+  },
+
+  async checkResume(receipt, cancel = false) {
+    const db = loadDb();
+    const request = db.resumeRequests?.find(item => item.receipt === receipt && item.expires > Date.now());
+    const player = db.players.find(item => item.id === request?.playerId && !item.isKicked);
+    if (!request || !player || !db.rooms.some(room => room.id === player.roomId && !['ENDED', 'ARCHIVED'].includes(room.status))) {
+      return { status: 'expired' };
+    }
+    if (request.status === 'pending' && !cancel) return { status: 'pending' };
+    db.resumeRequests = db.resumeRequests?.filter(item => item !== request);
+    saveDb(db, player.roomId);
+    if (request.status !== 'approved') return { status: 'denied' };
+    return { status: 'approved', session: { playerId: player.id, roomId: player.roomId, sessionToken: player.sessionToken } };
   },
 
   async joinRoom(params: JoinRoomParams) {
@@ -601,7 +869,7 @@ const local: BackendAdapter = {
     if (!room) throw new Error('找不到此房間代碼');
     if (room.status === 'ENDED' || room.status === 'ARCHIVED') throw new Error('此場次已結束');
     if (room.status !== 'WAITING' && !room.allowLateJoin) throw new Error('本場次已開賽，不開放遲到加入');
-    const { displayName: cleanName, studentMeta } = playerDetails(params, room.requireClassSeat);
+    const { displayName: cleanName } = playerDetails(params);
     const dup = db.players.find(
       (p) => p.roomId === room.id && !p.isKicked && p.displayName.toLowerCase() === cleanName.toLowerCase()
     );
@@ -640,10 +908,7 @@ const local: BackendAdapter = {
       roomId: room.id,
       teamId,
       displayName: cleanName,
-      studentMeta,
       sessionToken: `tok_${generateCode(16).toLowerCase()}`,
-      recoveryCode: null,
-      recoveryExpiresAt: null,
       lastSeenAt: new Date().toISOString(),
       isKicked: false,
     };
@@ -661,28 +926,6 @@ const local: BackendAdapter = {
     return { roomId: room.id, playerId: player.id, sessionToken: player.sessionToken };
   },
 
-  async recoverSession(roomCode: string, recoveryCode: string) {
-    const db = loadDb();
-    const room = db.rooms.find((r) => r.roomCode.toUpperCase() === roomCode.trim().toUpperCase());
-    if (!room) throw new Error('找不到此房間代碼');
-    const player = db.players.find(
-      (p) =>
-        p.roomId === room.id &&
-        !p.isKicked &&
-        p.recoveryCode &&
-        p.recoveryCode.toUpperCase() === recoveryCode.trim().toUpperCase() &&
-        p.recoveryExpiresAt &&
-        new Date(p.recoveryExpiresAt).getTime() > Date.now()
-    );
-    if (!player) throw new Error('重連碼無效或已過期，請向主持人索取');
-    player.sessionToken = `tok_${generateCode(16).toLowerCase()}`;
-    player.recoveryCode = null;
-    player.recoveryExpiresAt = null;
-    player.lastSeenAt = new Date().toISOString();
-    saveDb(db, room.id);
-    return { roomId: room.id, playerId: player.id, sessionToken: player.sessionToken };
-  },
-
   async getPlayerState(roomId: string, sessionToken: string): Promise<PlayerSessionState | null> {
     const db = loadDb();
     const room = db.rooms.find((r) => r.id === roomId);
@@ -690,6 +933,10 @@ const local: BackendAdapter = {
     const player = db.players.find((p) => p.roomId === roomId && p.sessionToken === sessionToken && !p.isKicked);
     if (!player) return null;
 
+    if (Date.now() - Date.parse(player.lastSeenAt) >= 20000) {
+      player.lastSeenAt = new Date().toISOString();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    }
     const participantId = room.playMode === 'TEAM' && player.teamId ? player.teamId : player.id;
     const team = player.teamId ? db.teams.find((t) => t.id === player.teamId) : null;
     const teamMembers = team
@@ -801,7 +1048,6 @@ const local: BackendAdapter = {
       player: {
         id: player.id,
         displayName: player.displayName,
-        studentMeta: player.studentMeta,
         teamId: player.teamId,
         teamName: team?.name ?? null,
         teamMembers,
@@ -826,232 +1072,58 @@ const local: BackendAdapter = {
     };
   },
 
-  async selectStage(roomId: string, sessionToken: string, stageId: string): Promise<void> {
+  selectStage: (...args) => directActions(args[0]).selectStage(...args),
+  verifyArrival: (...args) => directActions(args[0]).verifyArrival(...args),
+  submitAnswer: (...args) => directActions(args[0]).submitAnswer(...args),
+  unlockHint: (...args) => directActions(args[0]).unlockHint(...args),
+
+  async getOfflineKit({ roomId, sessionToken }) {
     const db = loadDb();
-    const room = db.rooms.find((r) => r.id === roomId);
-    const player = db.players.find((p) => p.roomId === roomId && p.sessionToken === sessionToken && !p.isKicked);
-    if (!room || !player) throw new Error('無效的玩家身分');
-    const participantId = room.playMode === 'TEAM' && player.teamId ? player.teamId : player.id;
-    const blocked = stageBlock(db, room, participantId, stageId);
-    if (blocked) throw new Error(blocked);
-    let prog = db.progress.find((p) => p.roomId === roomId && p.participantId === participantId && p.stageId === stageId);
-    if (!prog) {
-      prog = {
-        id: generateId('pr'),
-        roomId,
-        participantId,
-        stageId,
-        status: 'NAVIGATING',
-        startedNavigatingAt: new Date().toISOString(),
-        arrivedAt: null,
-        clearedAt: null,
-        wrongAttempts: 0,
-        consecutiveWrong: 0,
-        cooldownUntil: null,
-        unlockedHintIds: [],
-        unlockedRouteHintIds: [],
-        earnedScore: 0,
-        isFirstBlood: false,
-        clearedByPlayerId: null,
-      };
-      db.progress.push(prog);
-      saveDb(db, roomId);
-    } else if (prog.status === 'AVAILABLE' || prog.status === 'LOCKED') {
-      prog.status = 'NAVIGATING';
-      prog.startedNavigatingAt = new Date().toISOString();
-      saveDb(db, roomId);
+    const room = db.rooms.find(item => item.id === roomId);
+    if (!room || !db.players.some(item => item.roomId === roomId && item.sessionToken === sessionToken && !item.isKicked)) {
+      throw new Error('無效的玩家身分');
     }
+    return makeOfflineKit(room);
   },
 
-  async verifyArrival(roomId, sessionToken, stageId, proof) {
+  async syncPlayEvent({ roomId, sessionToken }, event) {
     const db = loadDb();
-    const room = db.rooms.find((r) => r.id === roomId);
-    const player = db.players.find((p) => p.roomId === roomId && p.sessionToken === sessionToken && !p.isKicked);
-    const stage = room?.blueprintSnapshot.stages.find((s) => s.id === stageId);
-    if (!room || !player || !stage) return { ok: false, message: '找不到關卡' };
-    const participantId = room.playMode === 'TEAM' && player.teamId ? player.teamId : player.id;
-    const blocked = stageBlock(db, room, participantId, stageId);
-    if (blocked) return { ok: false, message: blocked };
-
-    if (stage.arrivalMode === 'QR_CODE') {
-      if (!proof.qrToken || proof.qrToken.trim() !== stage.arrivalToken) {
-        return { ok: false, message: 'QR Code 不符合本關卡，請確認現場海報標示' };
+    const room = db.rooms.find(item => item.id === roomId);
+    const player = db.players.find(item => item.roomId === roomId && item.sessionToken === sessionToken && !item.isKicked);
+    if (!room || !player) return 'invalid';
+    const receipt = JSON.stringify([player.id, event.id]);
+    if (db.receipts?.includes(receipt)) return 'accepted';
+    const participant = room.playMode === 'TEAM' ? player.teamId : player.id;
+    if (participant !== event.participantId || room.status === 'ENDED' || room.status === 'ARCHIVED') return 'closed';
+    const { action } = event;
+    if (stageBlock(db, room, participant, action.stageId)) return 'retry';
+    const progress = db.progress.find(row => row.roomId === roomId && row.participantId === participant && row.stageId === action.stageId);
+    const actions = playerActions(db, () => {});
+    if (progress?.status !== 'CLEARED') {
+      switch (action.type) {
+        case 'select': await actions.selectStage(roomId, sessionToken, action.stageId); break;
+        case 'arrive': {
+          const result = await actions.verifyArrival(roomId, sessionToken, action.stageId, action.proof);
+          if (!result.ok && event.success) return 'closed';
+          break;
+        }
+        case 'answer': {
+          if (progress?.status !== 'SOLVING' || (progress.cooldownUntil && Date.parse(progress.cooldownUntil) > Date.now())) return 'retry';
+          const result = await actions.submitAnswer(roomId, sessionToken, action.stageId, action.submitted);
+          if (!result.correct && event.success) return 'closed';
+          break;
+        }
+        case 'hint': {
+          const result = await actions.unlockHint(roomId, sessionToken, action.stageId, action.hintId, action.kind);
+          if (!result.ok) return 'retry';
+          break;
+        }
       }
-    } else if (stage.arrivalMode === 'LOCATION_CODE') {
-      const ok =
-        normalizeAnswer(proof.locationCode ?? '', stage.matchOptions) ===
-        normalizeAnswer(stage.arrivalCode, stage.matchOptions);
-      if (!ok) return { ok: false, message: '地點暗號不正確，請再查看現場線索' };
     }
-
-    const now = new Date().toISOString();
-    let prog = db.progress.find((p) => p.roomId === roomId && p.participantId === participantId && p.stageId === stageId);
-    if (!prog) {
-      prog = {
-        id: generateId('pr'),
-        roomId,
-        participantId,
-        stageId,
-        status: 'SOLVING',
-        startedNavigatingAt: now,
-        arrivedAt: now,
-        clearedAt: null,
-        wrongAttempts: 0,
-        consecutiveWrong: 0,
-        cooldownUntil: null,
-        unlockedHintIds: [],
-        unlockedRouteHintIds: [],
-        earnedScore: 0,
-        isFirstBlood: false,
-        clearedByPlayerId: null,
-      };
-      db.progress.push(prog);
-    } else if (prog.status !== 'CLEARED') {
-      prog.status = 'SOLVING';
-      prog.arrivedAt = prog.arrivedAt ?? now;
-    }
-    db.eventLogs.unshift({
-      id: generateId('ev'),
-      roomId,
-      actorType: 'PLAYER',
-      actorId: player.id,
-      eventType: 'ARRIVE',
-      payload: { stageId, stageTitle: stage.title },
-      createdAt: now,
-    });
+    (db.receipts ??= []).push(receipt);
+    player.lastSeenAt = new Date().toISOString();
     saveDb(db, roomId);
-    return { ok: true, message: '抵達驗證成功，題目已解鎖！' };
-  },
-
-  async submitAnswer(roomId, sessionToken, stageId, submitted): Promise<SubmitAnswerResult> {
-    const db = loadDb();
-    const room = db.rooms.find((r) => r.id === roomId);
-    const player = db.players.find((p) => p.roomId === roomId && p.sessionToken === sessionToken && !p.isKicked);
-    const stage = room?.blueprintSnapshot.stages.find((s) => s.id === stageId);
-    if (!room || !player || !stage) throw new Error('無效的請求');
-    const participantId = room.playMode === 'TEAM' && player.teamId ? player.teamId : player.id;
-    const blocked = stageBlock(db, room, participantId, stageId);
-    if (blocked) return { correct: false, cooldownUntil: null, remainingAttemptsBeforeCooldown: 0, message: blocked };
-    const prog = db.progress.find((p) => p.roomId === roomId && p.participantId === participantId && p.stageId === stageId);
-    if (!prog || prog.status === 'NAVIGATING' || prog.status === 'AVAILABLE' || prog.status === 'LOCKED') {
-      return { correct: false, cooldownUntil: null, remainingAttemptsBeforeCooldown: 0, message: '請先完成抵達驗證再作答。' };
-    }
-    if (prog.status === 'CLEARED') {
-      return { correct: true, alreadyCleared: true, cooldownUntil: null, remainingAttemptsBeforeCooldown: 0, earnedScore: prog.earnedScore, message: '本關已經通關！' };
-    }
-
-    if (prog.cooldownUntil && new Date(prog.cooldownUntil).getTime() > Date.now()) {
-      return { correct: false, cooldownUntil: prog.cooldownUntil, remainingAttemptsBeforeCooldown: 0, message: '答錯冷卻中，請稍候再試。' };
-    }
-
-    const ac = room.blueprintSnapshot.antiCheatConfig;
-    const ok = checkAnswer(submitted, stage.acceptedAnswers, stage.matchOptions, stage.questionType);
-
-    if (!ok) {
-      prog.wrongAttempts += 1;
-      prog.consecutiveWrong += 1;
-      const cdSec = getCooldownDurationSec(
-        prog.consecutiveWrong,
-        ac.cooldownThreshold,
-        ac.cooldownSeconds,
-        ac.progressiveCooldown
-      );
-      if (cdSec > 0) {
-        prog.cooldownUntil = new Date(Date.now() + cdSec * 1000).toISOString();
-      }
-      const rem = cdSec > 0 ? 0 : Math.max(0, ac.cooldownThreshold - (prog.consecutiveWrong % ac.cooldownThreshold));
-      db.eventLogs.unshift({
-        id: generateId('ev'),
-        roomId,
-        actorType: 'PLAYER',
-        actorId: player.id,
-        eventType: 'ANSWER_WRONG',
-        payload: { stageId, wrongAttempts: prog.wrongAttempts },
-        createdAt: new Date().toISOString(),
-      });
-      saveDb(db, roomId);
-      return {
-        correct: false,
-        cooldownUntil: prog.cooldownUntil,
-        remainingAttemptsBeforeCooldown: rem,
-        message: cdSec > 0 ? `答案不正確，已啟動 ${cdSec} 秒冷卻保護。` : `答案不正確，再試試看（再錯 ${rem} 次將冷卻）。`,
-      };
-    }
-
-    const { earnedScore, isFirstBlood, clearedAt } = recordClear(db, room, stage, prog, true);
-    prog.clearedByPlayerId = player.id;
-
-    const totalRequired = room.blueprintSnapshot.stages.length;
-    const clearedNow = db.progress.filter((p) => p.roomId === roomId && p.participantId === participantId && p.status === 'CLEARED').length;
-    const isRoomCompleted = clearedNow >= totalRequired;
-
-    db.eventLogs.unshift({
-      id: generateId('ev'),
-      roomId,
-      actorType: 'PLAYER',
-      actorId: player.id,
-      eventType: 'ANSWER_CORRECT',
-      payload: { stageId, earnedScore, isFirstBlood },
-      createdAt: clearedAt,
-    });
-    saveDb(db, roomId);
-    return {
-      correct: true,
-      cooldownUntil: null,
-      remainingAttemptsBeforeCooldown: ac.cooldownThreshold,
-      earnedScore,
-      isFirstBlood,
-      isRoomCompleted,
-      message: `${isFirstBlood ? '首殺通關' : '答對了'}！獲得「${stage.badgeConfig.label}」，本關 ${earnedScore} 分！`,
-    };
-  },
-
-  async unlockHint(roomId, sessionToken, stageId, hintId, kind) {
-    const db = loadDb();
-    const room = db.rooms.find((r) => r.id === roomId);
-    const player = db.players.find((p) => p.roomId === roomId && p.sessionToken === sessionToken && !p.isKicked);
-    const stage = room?.blueprintSnapshot.stages.find((s) => s.id === stageId);
-    if (!room || !player || !stage) return { ok: false, message: '無效的提示請求' };
-    const participantId = room.playMode === 'TEAM' && player.teamId ? player.teamId : player.id;
-    const blocked = stageBlock(db, room, participantId, stageId);
-    if (blocked) return { ok: false, message: blocked };
-    const prog = db.progress.find((p) => p.roomId === roomId && p.participantId === participantId && p.stageId === stageId);
-    if (!prog || (prog.status !== 'SOLVING' && !(kind === 'route' && prog.status === 'NAVIGATING'))) {
-      return { ok: false, message: '目前無法開啟此提示。' };
-    }
-
-    if (kind === 'route') {
-      if (!stage.routeHints.some(hint => hint.id === hintId)) return { ok: false, message: '找不到提示' };
-      if (!prog.unlockedRouteHintIds.includes(hintId)) {
-        prog.unlockedRouteHintIds.push(hintId);
-        saveDb(db, roomId);
-      }
-      return { ok: true, message: '已開啟地點提示' };
-    }
-
-    const hint = stage.puzzleHints.find((h) => h.id === hintId);
-    if (!hint) return { ok: false, message: '找不到提示' };
-    if (prog.unlockedHintIds.includes(hintId)) return { ok: true, message: '此提示已開啟' };
-
-    if (prog.arrivedAt && hint.unlockDelaySec > 0) {
-      const waitMs = new Date(prog.arrivedAt).getTime() + hint.unlockDelaySec * 1000 - Date.now();
-      if (waitMs > 0) {
-        return { ok: false, message: `尚需等待 ${Math.ceil(waitMs / 1000)} 秒才能解鎖此提示` };
-      }
-    }
-
-    prog.unlockedHintIds.push(hintId);
-    db.eventLogs.unshift({
-      id: generateId('ev'),
-      roomId,
-      actorType: 'PLAYER',
-      actorId: player.id,
-      eventType: 'HINT_OPEN',
-      payload: { stageId, hintId, penaltyPoints: hint.penaltyPoints },
-      createdAt: new Date().toISOString(),
-    });
-    saveDb(db, roomId);
-    return { ok: true, message: '提示已解鎖！' };
+    return 'accepted';
   },
 
   async getAiSettings(): Promise<HostAiSettings> {
@@ -1310,10 +1382,12 @@ export const localAdapter: BackendAdapter = {
   overrideForceArrive: serialized(local.overrideForceArrive),
   overrideForceClear: serialized(local.overrideForceClear),
   adjustParticipantScore: serialized(local.adjustParticipantScore),
-  generateRecoveryCode: serialized(local.generateRecoveryCode),
   kickPlayer: serialized(local.kickPlayer),
+  requestResume: serialized(local.requestResume),
+  checkResume: serialized(local.checkResume),
+  decideResume: serialized(local.decideResume),
   joinRoom: serialized(local.joinRoom),
-  recoverSession: serialized(local.recoverSession),
+  syncPlayEvent: serialized(local.syncPlayEvent),
   selectStage: serialized(local.selectStage),
   verifyArrival: serialized(local.verifyArrival),
   submitAnswer: serialized(local.submitAnswer),

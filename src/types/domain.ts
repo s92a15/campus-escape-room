@@ -1,3 +1,5 @@
+import type { OfflineKit, PlayEvent } from '../lib/contracts';
+
 export type ThemeId = 'campus' | 'manor' | 'cyber' | 'archive';
 export type OrderMode = 'FREE' | 'SEQUENTIAL';
 export type PlayMode = 'SOLO' | 'TEAM';
@@ -150,7 +152,6 @@ export interface RoomSession {
   teamRule: TeamRule;
   allowSplitTeam: boolean;
   allowLateJoin: boolean;
-  requireClassSeat: boolean;
   status: RoomStatus;
   timeLimitSec: number;
   startedAt: string | null;
@@ -175,10 +176,7 @@ export interface Player {
   roomId: string;
   teamId: string | null;
   displayName: string;
-  studentMeta: string;
   sessionToken: string;
-  recoveryCode: string | null;
-  recoveryExpiresAt: string | null;
   lastSeenAt: string;
   isKicked: boolean;
 }
@@ -326,7 +324,6 @@ export interface PlayerSessionState {
   player: {
     id: string;
     displayName: string;
-    studentMeta: string;
     teamId: string | null;
     teamName: string | null;
     teamMembers: string[];
@@ -412,7 +409,6 @@ export interface HostConsoleState {
 export interface JoinRoomParams {
   roomCode: string;
   displayName: string;
-  studentMeta?: string;
   teamId?: string;
   newTeamName?: string;
 }
@@ -435,7 +431,6 @@ export interface CreateRoomParams {
   presetTeamNames?: string[];
   allowSplitTeam: boolean;
   allowLateJoin: boolean;
-  requireClassSeat: boolean;
   timeLimitSec?: number;
 }
 
@@ -447,11 +442,19 @@ export interface HostAccount {
   isAdmin: boolean;
 }
 
+export interface PlayerSession {
+  roomId: string;
+  playerId: string;
+  sessionToken: string;
+}
+
+export type ResumeResult = { status: 'pending' | 'denied' | 'expired' } | { status: 'approved'; session: PlayerSession };
+export type ResumeEntry = { id: string; displayName: string };
+
 export interface BackendAdapter {
   mode: 'local' | 'supabase';
   // Auth
   getHostAccount(): Promise<HostAccount | null>;
-  signInHostWithGoogle(): Promise<HostAccount>;
   signInHostWithEmail(email: string, password: string): Promise<HostAccount>;
   signUpHostWithEmail(
     email: string,
@@ -476,8 +479,9 @@ export interface BackendAdapter {
   overrideForceArrive(roomId: string, participantId: string, stageId: string): Promise<void>;
   overrideForceClear(roomId: string, participantId: string, stageId: string): Promise<void>;
   adjustParticipantScore(roomId: string, participantId: string, delta: number, note?: string): Promise<void>;
-  generateRecoveryCode(roomId: string, playerId: string): Promise<string>;
   kickPlayer(roomId: string, playerId: string): Promise<void>;
+  listResumeRequests(roomId: string): Promise<ResumeEntry[]>;
+  decideResume(roomId: string, requestId: string, approve: boolean): Promise<void>;
   // Media upload
   uploadMediaFile(file: File, folder: string): Promise<string>;
   // Projector
@@ -486,19 +490,23 @@ export interface BackendAdapter {
   peekRoomInfo(
     roomCode: string
   ): Promise<{
+    roomId: string;
+    players: ResumeEntry[];
     roomCode: string;
     title: string;
     themeId: ThemeId;
     playMode: PlayMode;
     teamRule: TeamRule;
-    requireClassSeat: boolean;
     allowLateJoin: boolean;
     status: RoomStatus;
     teams: { id: string; name: string; memberCount: number }[];
   } | null>;
-  joinRoom(params: JoinRoomParams): Promise<{ roomId: string; playerId: string; sessionToken: string }>;
-  recoverSession(roomCode: string, recoveryCode: string): Promise<{ roomId: string; playerId: string; sessionToken: string }>;
+  joinRoom(params: JoinRoomParams): Promise<PlayerSession>;
+  requestResume(roomCode: string, playerId: string): Promise<string>;
+  checkResume(receipt: string, cancel?: boolean): Promise<ResumeResult>;
   getPlayerState(roomId: string, sessionToken: string, signal?: AbortSignal): Promise<PlayerSessionState | null>;
+  getOfflineKit(session: PlayerSession, signal?: AbortSignal): Promise<OfflineKit>;
+  syncPlayEvent(session: PlayerSession, event: PlayEvent, signal?: AbortSignal): Promise<'accepted' | 'retry' | 'invalid' | 'closed'>;
   selectStage(roomId: string, sessionToken: string, stageId: string): Promise<void>;
   verifyArrival(
     roomId: string,

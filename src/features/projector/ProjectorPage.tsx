@@ -3,10 +3,11 @@ import { useParams } from 'react-router-dom';
 import { Clock, MapPin, Megaphone } from 'lucide-react';
 import { backend } from '../../services/backend';
 import { errorMessage } from '../../lib/useAction';
-import { applyTheme } from '../../themes/themes';
+import { applyTheme, themeArt } from '../../themes/themes';
 import { RoomCountdown, isEnded } from '../../components/ui/RoomCountdown';
 import { Standings } from '../../components/ui/Standings';
 import type { HostConsoleState } from '../../types/domain';
+import { roomJoinUrl } from '../../lib/joinForm';
 import { QrCodeCanvas } from '../../components/ui/QrCodeCanvas';
 
 export function ProjectorPage() {
@@ -42,12 +43,12 @@ export function ProjectorPage() {
 
   const { room, leaderboard, broadcasts, players } = state;
   const ended = isEnded(room);
-  const joinUrl = `${window.location.origin}${window.location.pathname}#/?room=${room.roomCode}`;
 
   return (
     <div className="projection min-h-dvh flex flex-col p-4 lg:p-10 gap-6">
       {error && <p role="alert">同步失敗，正在重試：{error}</p>}
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-strong)] pb-5">
+        {room.blueprintSnapshot.themeId !== 'campus' && <img className="projection-art" src={themeArt[room.blueprintSnapshot.themeId]} alt=""/>}
         <div>
           <h1 className="text-3xl lg:text-4xl font-bold">{room.blueprintSnapshot.title}</h1>
           <p className="text-lg text-[var(--ink-muted)] mt-1">
@@ -70,8 +71,8 @@ export function ProjectorPage() {
 
       <main className={`grid gap-6 items-start ${ended ? 'final-board' : 'lg:grid-cols-[310px_minmax(0,1fr)]'}`}>
         {!ended && <section className="qr-sign surface-panel p-6 flex flex-col items-center text-center gap-4">
-          <p className="text-xl font-bold flex items-center gap-2"><MapPin/>掃描加入遊戲</p>
-          <QrCodeCanvas value={joinUrl} size={240} />
+          <p className="text-xl font-bold flex items-center gap-2"><MapPin/>掃描加入或接續遊戲</p>
+          <QrCodeCanvas value={roomJoinUrl(room.roomCode)} size={240} />
           <p className="text-4xl font-bold font-mono-code tracking-widest">{room.roomCode}</p>
         </section>}
         <div className="surface-panel p-4 lg:p-7"><Standings entries={leaderboard.slice(0, 10)} podium final={ended} /></div>

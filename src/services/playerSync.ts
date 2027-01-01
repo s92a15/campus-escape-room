@@ -79,10 +79,15 @@ export function startPlayerSync({ backend, session, onState, onInvalid, onError 
     if (document.visibilityState === 'visible') void refresh();
   }
 
+  function cancelOfflineRead() {
+    request?.abort();
+  }
+
   const unsubscribe = backend.subscribeRoom(session.roomId, () => { if (!retry) void refresh(); }, 'player', onError);
   const poll = setInterval(() => { if (!retry) refreshIfVisible(); }, 30000);
   window.addEventListener('focus', refresh);
   window.addEventListener('online', refresh);
+  window.addEventListener('offline', cancelOfflineRead);
   document.addEventListener('visibilitychange', refreshIfVisible);
   void refresh();
 
@@ -96,6 +101,7 @@ export function startPlayerSync({ backend, session, onState, onInvalid, onError 
     clearInterval(poll);
     window.removeEventListener('focus', refresh);
     window.removeEventListener('online', refresh);
+    window.removeEventListener('offline', cancelOfflineRead);
     document.removeEventListener('visibilitychange', refreshIfVisible);
     unsubscribe();
   }

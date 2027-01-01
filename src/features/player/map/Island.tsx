@@ -1,8 +1,52 @@
 import { shore, trail, type Marker } from './cartography';
+import type { ThemeId } from '../../../types/domain';
+import { worlds } from './worlds';
 
-export function Island({ nodes }: { nodes: Marker[] }) {
+export function Island({ nodes, theme = 'campus' }: { nodes: Marker[]; theme?: ThemeId }) {
   const coast = shore.map(pair => pair.join(',')).join(' ');
   const route = trail(nodes);
+  if (theme !== 'campus') {
+    const { strata, wood, brass, glow, accent } = worlds[theme];
+    const terminal = theme === 'cyber';
+    const dossier = theme === 'archive';
+    const line = dossier ? wood : brass;
+    const track = terminal ? nodes.map(({ point: [left, top] }, index) => index
+      ? `H${left - 52}L${left} ${top}` : `M${left} ${top}`).join(' ') : route;
+    return <svg className="island-art" aria-hidden="true" viewBox="0 0 640 440" xmlns="http://www.w3.org/2000/svg" width="1280" height="880" strokeLinejoin="round" strokeLinecap="round">
+      <defs>
+        <polygon id="coast" points={coast}/>
+        <clipPath id="coastline"><use href="#coast"/></clipPath>
+        <pattern id="ground" width={terminal ? 40 : 32} height={terminal ? 40 : 32} patternUnits="userSpaceOnUse" fill="none" stroke={line}>
+          {terminal ? <path d="M0 0H40V40H0ZM17 20h6m-3-3v6"/> : dossier
+            ? <path d="M0 0H32M0 6h14m3 0h8M3 12h21M0 20H32M0 26h9m6 0h8"/>
+            : <path d="M16 0 32 16 16 32 0 16ZM16 9l4 7-4 7-4-7Z"/>}
+        </pattern>
+        <g id="plot" stroke={line} strokeWidth="1.8" fill={dossier ? glow : wood}>
+          {terminal ? <><path d="M-21 0v-20l16-10 18 8V0L-3 10Z"/><path d="M-21-20-3-12 13-22M-3-12v22M-17-12l9 4m-9 3 9 4M1-7l7-4m-7 11 7-4"/></>
+            : dossier ? <><path d="M-23 6v-20l23-14 23 14V6Z"/><path d="M-25-13h50M-18 2v-12m8 12v-12m10 12v-12m10 12v-12m8 12v-12M-26 6h52m-49 4h46"/><circle cy="-19" r="2" fill={accent}/></>
+            : <><path d="M-9 5v-29L0-44l9 20V5l-9 4Z"/><path d="M-12-23 0-46l12 23Z" fill={accent}/><path d="M-2-5v-8l2-4 2 4v8Z" fill={glow}/></>}
+        </g>
+      </defs>
+      <g data-flat="true"><use href="#coast" y="16" fill={strata[0]} stroke={line} strokeWidth="4"/><use href="#coast" y="9" fill={strata[1]} stroke={line} strokeWidth="2"/></g>
+      <use href="#coast" fill={terminal ? '#103255' : dossier ? '#f2dba6' : '#583543'} stroke={line} strokeWidth="5"/>
+      <g clipPath="url(#coastline)">
+        <use href="#coast" fill="url(#ground)" opacity={terminal ? .39 : .17}/>
+        {[.96, .92, .83, .74].map(scale => <use key={scale} href="#coast" fill="none" stroke={line} opacity={scale > .9 ? .8 : .34} strokeWidth={scale > .9 ? 2 : 1.2} transform={`translate(320 220) scale(${scale}) translate(-320 -220)`}/>)}
+        {terminal ? <g fill="none" stroke={line} opacity=".7">
+          {[42,65,88,111].map(radius => <circle key={radius} cx="322" cy="220" r={radius} strokeDasharray={radius === 88 ? '2 6' : 'none'}/>)}
+          <path d="M322 220l-34-107a112 112 0 0 1 111 25Z" fill={brass} opacity=".24"/><path d="M322 50v340M42 220h575M107 171h108l41-41h125l49 49h171M31 290h211l42 42h198" strokeWidth="2"/>
+        </g> : <g fill="none">
+          <path id="channel" d="M280 12Q213 91 301 147T327 250Q268 294 413 409" stroke={line} strokeWidth="29"/>
+          <use href="#channel" stroke={dossier ? '#8ab2ae' : '#1c2836'} strokeWidth="25"/><use href="#channel" stroke={glow} strokeWidth="2" strokeDasharray="16 8 4 5"/>
+          <path d="M73 276 205 175 369 193 565 103M105 143 153 202 417 335 523 245 576 254" stroke={line} strokeWidth="3" opacity=".5"/>
+        </g>}
+        <path d={track} fill="none" stroke={dossier ? glow : wood} strokeWidth="15"/>
+        <path d={track} fill="none" stroke={theme === 'manor' ? glow : accent} strokeWidth="5" strokeDasharray={terminal ? '20 5 3 5' : '8 10'}/>
+        {nodes.map(({ point, stage }) => <circle key={stage.id} cx={point[0]} cy={point[1]} r="34" fill="none" stroke={line} strokeDasharray="3 5" strokeWidth="3"/>)}
+        {[[91,196],[151,322],[261,115],[372,115],[431,232],[542,204],[406,336],[205,251]].map(([left, top]) => <use key={left} href="#plot" x={left} y={top}/>)}
+      </g>
+    </svg>;
+  }
   return <svg className="island-art" aria-hidden="true" viewBox="0 0 640 440" xmlns="http://www.w3.org/2000/svg" width="1280" height="880" strokeLinejoin="round" strokeLinecap="round">
     <defs>
       <polygon id="coast" points={coast}/>

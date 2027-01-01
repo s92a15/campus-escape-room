@@ -28,7 +28,7 @@ async function fixture(params: Partial<CreateRoomParams> = {}, orderMode: GameBl
     scoringConfig: { ...seed.scoringConfig, completionBonus: 50 } });
   const room = await game.createRoom({
     blueprintId: seed.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT', presetTeamNames: ['A', 'B'],
-    timeLimitSec: 60, allowSplitTeam: false, allowLateJoin: true, requireClassSeat: false, ...params,
+    timeLimitSec: 60, allowSplitTeam: false, allowLateJoin: true, ...params,
   });
   const join = (displayName: string, teamId?: string, newTeamName?: string) => game.joinRoom({
     roomCode: room.roomCode, displayName, teamId, newTeamName,
@@ -54,14 +54,13 @@ describe('game rules', () => {
     expect((await host()).progress).toEqual(before.progress);
   });
 
-  it('requires class and seat before creating a player or team when the host requests them', async () => {
-    const { join, host, room } = await fixture({ requireClassSeat: true, playMode: 'TEAM', teamRule: 'PLAYER_CREATE' });
-    await expect(join('A', undefined, 'Group')).rejects.toThrow(/班級座號/);
-    const params = { roomCode: room.roomCode, displayName: ' A ', newTeamName: 'Group' };
-    await expect(game.joinRoom({ ...params, studentMeta: '　 ' })).rejects.toThrow(/班級座號/);
-    expect((await host()).players).toHaveLength(0);
-    await game.joinRoom({ ...params, studentMeta: ' 602-15 ' });
-    expect((await host()).players).toMatchObject([{ displayName: 'A', studentMeta: '602-15' }]);
+  it('checks the nickname before creating a team', async () => {
+    const { join, host } = await fixture({ playMode: 'TEAM', teamRule: 'PLAYER_CREATE' });
+    const before = await host();
+    await expect(join('　 ', undefined, 'Group')).rejects.toThrow(/暱稱/);
+    expect(await host()).toEqual(before);
+    await join(' A ', undefined, 'Group');
+    expect((await host()).players).toMatchObject([{ displayName: 'A' }]);
   });
 
   it('resumes even if the host extends after a long delay at zero', async () => {
@@ -162,11 +161,50 @@ describe('game rules', () => {
     expect(await host()).toEqual(before);
   });
 
-  it('does not issue unusable recovery codes for removed players', async () => {
+  it('rejects resume requests for removed players', async () => {
     const { room, join } = await fixture();
     const { playerId } = await join('A');
     await game.kickPlayer(room.id, playerId);
-    await expect(game.generateRecoveryCode(room.id, playerId)).rejects.toThrow();
+    await expect(game.requestResume(room.roomCode, playerId)).rejects.toThrow();
+  });
+
+  it('lists only public names and transfers the same progress once after host approval', async () => {
+    const { room, join, play, arrive, answer } = await fixture({ allowLateJoin: false });
+    const original = await join('小鹿');
+    await play();
+    await arrive(original.sessionToken);
+    await answer(original.sessionToken);
+    const info = await game.peekRoomInfo(room.roomCode);
+    expect(info?.players).toEqual([{ id: original.playerId, displayName: '小鹿' }]);
+    const receipt = await game.requestResume(room.roomCode, original.playerId);
+    const [entry] = await game.listResumeRequests(room.id);
+    expect(entry).toEqual({ displayName: '小鹿', id: expect.any(String) });
+    expect(await game.checkResume(receipt)).toEqual({ status: 'pending' });
+    await expect(game.requestResume(room.roomCode, original.playerId)).rejects.toThrow('已有接續申請');
+    await game.decideResume(room.id, entry.id, true);
+    expect(await game.listResumeRequests(room.id)).toEqual([]);
+    const result = await game.checkResume(receipt);
+    if (result.status !== 'approved') throw new Error('接續申請未核准');
+    expect(result.session.playerId).toBe(original.playerId);
+    expect(await game.getPlayerState(room.id, original.sessionToken)).toBeNull();
+    expect(await game.getPlayerState(room.id, result.session.sessionToken)).toMatchObject({ clearedCount: 1, totalScore: 170 });
+    expect(await game.checkResume(receipt)).toEqual({ status: 'expired' });
+  });
+
+  it('does not transfer a rejected, cancelled or expired request', async () => {
+    const { room, join } = await fixture();
+    const original = await join('小樹');
+    const request = () => game.requestResume(room.roomCode, original.playerId);
+    const denied = await request();
+    const [entry] = await game.listResumeRequests(room.id);
+    await game.decideResume(room.id, entry.id, false);
+    expect(await game.checkResume(denied)).toEqual({ status: 'denied' });
+    expect(await game.checkResume(await request(), true)).toEqual({ status: 'denied' });
+    const expired = await request();
+    vi.advanceTimersByTime(300001);
+    expect(await game.checkResume(expired)).toEqual({ status: 'expired' });
+    expect(await game.listResumeRequests(room.id)).toEqual([]);
+    expect(await game.getPlayerState(room.id, original.sessionToken)).not.toBeNull();
   });
 
   it('enforces sequential and final gates even on direct arrival; recommends only an unlocked start', async () => {

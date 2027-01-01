@@ -49,8 +49,13 @@ it.each([
 
 it.each([
   ['join', () => remote.joinRoom({ roomCode: 'ABCDEF', displayName: 'A' })],
-  ['recover', () => remote.recoverSession('ABCDEF', 'GHT234')],
-  ['recovery code', () => remote.generateRecoveryCode('room', 'player')],
+  ['request resume', () => remote.requestResume('ABCDEF', 'player')],
+  ['check resume', () => remote.checkResume('receipt')],
+  ['pending requests', () => remote.listResumeRequests('room')],
+  ['offline kit', () => remote.getOfflineKit({ roomId: 'room', sessionToken: 'session', playerId: 'A' })],
+  ['offline acknowledgement', () => remote.syncPlayEvent({ roomId: 'room', sessionToken: 'session', playerId: 'A' }, {
+    id: 'event', at: 1234, participantId: 'A', success: true, action: { type: 'select', stageId: 'gate' },
+  })],
   ['arrival', () => remote.verifyArrival('room', 'session', 'stage', {})],
   ['hint', () => remote.unlockHint('room', 'session', 'stage', 'hint', 'route')],
   ['answer', () => remote.submitAnswer('room', 'session', 'stage', 'yes')],
@@ -70,18 +75,6 @@ it('preserves valid sessions, rejected actions and first-clear results returned 
   await expect(remote.joinRoom({ roomCode: 'ABCDEF', displayName: 'A' })).resolves.toEqual(session);
   await expect(remote.verifyArrival('room', 'session', 'stage', {})).resolves.toEqual(denied);
   await expect(remote.submitAnswer('room', 'session', 'stage', 'yes')).resolves.toEqual(clear);
-});
-
-it('does not display a recovery code for a player the RPC failed to update', async () => {
-  client.rpc.mockResolvedValue({ data: 'GHT234', error: null });
-  await expect(remote.generateRecoveryCode('room', 'gone')).rejects.toThrow();
-  client.from.mockReturnValue({
-    select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
-    single: vi.fn().mockResolvedValueOnce({ data: { recovery_code: null }, error: null })
-      .mockResolvedValueOnce({ data: { recovery_code: 'GHT234' }, error: null }),
-  });
-  await expect(remote.generateRecoveryCode('room', 'stale')).rejects.toThrow();
-  await expect(remote.generateRecoveryCode('room', 'active')).resolves.toBe('GHT234');
 });
 
 it('does not treat a malformed AI response as usable suggestions', async () => {
@@ -130,7 +123,7 @@ it.each(['PRESET_SELECT', 'PLAYER_CREATE', 'HOST_RANDOM'] as const)('creates onl
     insert: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(), single: () => ({ data: { id: 'room' }, error: null }),
   });
   const create = () => remote.createRoom({ playMode: 'TEAM', teamRule, presetTeamNames: ['A', 'B'],
-    blueprintId: bp.id, allowLateJoin: true, allowSplitTeam: false, requireClassSeat: false });
+    blueprintId: bp.id, allowLateJoin: true, allowSplitTeam: false });
   await create();
   if (teamRule === 'PRESET_SELECT') {
     expect(addTeams.mock.calls[0][0]).toMatchObject([
@@ -145,7 +138,7 @@ it.each([[' ', ''], ['A', ' A ']])('rejects invalid presets (%s, %s) before inse
   const blueprint = createSeedBlueprint();
   vi.spyOn(remote, 'getBlueprint').mockResolvedValue(blueprint);
   await expect(remote.createRoom({ playMode: 'TEAM', teamRule: 'PRESET_SELECT', presetTeamNames: [first, second],
-    blueprintId: blueprint.id, allowLateJoin: true, allowSplitTeam: false, requireClassSeat: false })).rejects.toThrow(/隊伍/);
+    blueprintId: blueprint.id, allowLateJoin: true, allowSplitTeam: false })).rejects.toThrow(/隊伍/);
   expect(client.from).not.toHaveBeenCalledWith('room_sessions');
 });
 

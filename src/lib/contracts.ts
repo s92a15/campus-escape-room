@@ -90,7 +90,7 @@ export function parseLeaderboard(data: unknown) {
   return leaderboard.parse(data);
 }
 
-const playerState = z.object({
+export const playerState = z.object({
   serverNowMs: z.optional(numeric),
   room: z.object({
     ...storyFields,
@@ -100,7 +100,7 @@ const playerState = z.object({
     startedAt: nullableText, pausedAt: nullableText, totalPausedMs: numeric, endedAt: nullableText,
   }),
   player: z.object({
-    id: text, displayName: text, studentMeta: text, teamId: nullableText, teamName: nullableText, teamMembers: strings,
+    id: text, displayName: text, teamId: nullableText, teamName: nullableText, teamMembers: strings,
   }),
   participantId: text,
   stages: z.array(playerStage),
@@ -116,6 +116,31 @@ const playerState = z.object({
 export function parsePlayerState(data: unknown): PlayerSessionState {
   return playerState.parse(data);
 }
+
+export const offlineKit = z.array(z.object({
+  id: nonEmpty, routeRiddle: text, routeRiddleImageUrl: z.optional(nullableText),
+  questionContent: text, mediaAttachments: stageFields.mediaAttachments, choices: strings,
+  explanation: text, storyFragment: text,
+  routeHints: z.array(z.object({ id: text, content: text })),
+  puzzleHints: z.array(z.object({ id: text, content: text, imageUrl: z.optional(nullableText) })),
+  matchOptions: z.object({ ignoreCase: flag, ignoreWhitespace: flag, normalizeFullWidth: flag, ignorePunctuation: flag }),
+  arrivalDigest: text, answerDigests: strings,
+})).check(z.minLength(1));
+
+export const playAction = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('select'), stageId: nonEmpty }),
+  z.object({ type: z.literal('arrive'), stageId: nonEmpty, proof: z.object({
+    locationCode: z.optional(text), qrToken: z.optional(text), selfConfirm: z.optional(flag),
+  }) }),
+  z.object({ type: z.literal('answer'), stageId: nonEmpty, submitted: z.union([text, strings]) }),
+  z.object({ type: z.literal('hint'), stageId: nonEmpty, hintId: nonEmpty, kind: z.enum(['route', 'puzzle']) }),
+]);
+export const playEvent = z.object({
+  id: nonEmpty, at: numeric, participantId: nonEmpty, action: playAction, success: flag,
+});
+export type OfflineKit = z.infer<typeof offlineKit>;
+export type PlayAction = z.infer<typeof playAction>;
+export type PlayEvent = z.infer<typeof playEvent>;
 
 const blueprint = z.object({
   ...storyFields,

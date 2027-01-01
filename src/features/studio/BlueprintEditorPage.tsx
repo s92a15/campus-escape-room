@@ -3,7 +3,8 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, BookOpen, Flag, Link2, Map, Plus, Printer, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
 import { backend } from '../../services/backend';
 import { errorMessage, showError, useAction } from '../../lib/useAction';
-import { applyTheme, THEME_LIST, THEMES } from '../../themes/themes';
+import { applyTheme, themeArt, THEME_LIST, THEMES } from '../../themes/themes';
+import { BadgeEmblem } from '../../components/ui/BadgeEmblem';
 import { computeAnswerSlotCount, generateArrivalToken, generateId } from '../../lib/gameLogic';
 import type {
   AiFieldAssistRequest,
@@ -208,6 +209,14 @@ export function BlueprintEditorPage() {
               </button>
             ))}
             </div>
+            <figure className="skin-proof surface-panel" key={bp.themeId} aria-live="polite">
+              <img src={themeArt[bp.themeId]} alt=""/>
+              <figcaption>
+                {activeStage && <BadgeEmblem badge={activeStage.badgeConfig} themeId={bp.themeId} size="sm" unlocked/>}
+                <span><small>{THEMES[bp.themeId].name} · 玩家預覽</small><strong>{activeStage?.title || bp.title}</strong></span>
+              </figcaption>
+              <span className="btn-primary">前往挑戰</span>
+            </figure>
           </fieldset>
           <h2 className="field-heading border-t border-dashed border-[var(--border-strong)] pt-4"><Map />關卡清單 · {bp.stages.length} 關</h2>
           <div className="stage-directory">
