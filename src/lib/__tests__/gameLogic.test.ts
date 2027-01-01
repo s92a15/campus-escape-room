@@ -8,8 +8,8 @@ import {
   computeStageScore,
   exportLeaderboardCsv,
   generateCode,
-  getCooldownDurationSec,
   normalizeAnswer,
+  recordWrongAnswer,
   sortLeaderboard,
 } from '../gameLogic';
 import type { LeaderboardEntry, MatchOptions, RoomSession } from '../../types/domain';
@@ -140,11 +140,14 @@ describe('generateCode & cooldown', () => {
     }
   });
 
-  it('computes progressive cooldown seconds', () => {
-    expect(getCooldownDurationSec(2, 3, 20, true)).toBe(0);
-    expect(getCooldownDurationSec(3, 3, 20, true)).toBe(20);
-    expect(getCooldownDurationSec(6, 3, 20, true)).toBe(40);
-    expect(getCooldownDurationSec(6, 3, 20, false)).toBe(20);
+  it('discards a legacy streak on expiry even when the saved blueprint used progressive cooldowns', () => {
+    const config = { cooldownThreshold: 3, cooldownSeconds: 20, progressiveCooldown: true, stuckAlertMinutes: 8 };
+    const now = Date.now();
+    const progress = { wrongAttempts: 6, consecutiveWrong: 6, cooldownUntil: new Date(now).toISOString() };
+    expect(recordWrongAnswer(progress, config, now)).toMatchObject({ remainingAttemptsBeforeCooldown: 2, cooldownUntil: null });
+    expect(progress).toMatchObject({ wrongAttempts: 7, consecutiveWrong: 1 });
+    expect(recordWrongAnswer(progress, config, now).remainingAttemptsBeforeCooldown).toBe(1);
+    expect(recordWrongAnswer(progress, config, now).cooldownUntil).toBe(new Date(now + 20_000).toISOString());
   });
 });
 

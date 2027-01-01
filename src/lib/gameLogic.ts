@@ -1,4 +1,5 @@
 import type {
+  AntiCheatConfig,
   CreateRoomParams,
   GameBlueprint,
   LeaderboardEntry,
@@ -9,6 +10,7 @@ import type {
   RoomSession,
   StageBlueprint,
   StageProgress,
+  SubmitAnswerResult,
   Team,
 } from '../types/domain';
 import { THEMES } from '../themes/themes';
@@ -330,16 +332,22 @@ export function buildPropImagePrompt(
   return { promptEn, negativePrompt };
 }
 
-export function getCooldownDurationSec(
-  consecutiveWrong: number,
-  threshold: number,
-  baseSeconds: number,
-  progressive: boolean
-): number {
-  if (consecutiveWrong < threshold) return 0;
-  if (!progressive) return baseSeconds;
-  const triggerCount = Math.floor(consecutiveWrong / threshold);
-  return Math.min(180, baseSeconds * Math.pow(2, Math.max(0, triggerCount - 1)));
+export function recordWrongAnswer(
+  progress: Pick<StageProgress, 'wrongAttempts' | 'consecutiveWrong' | 'cooldownUntil'>,
+  { cooldownThreshold, cooldownSeconds }: AntiCheatConfig,
+  now: number
+): SubmitAnswerResult {
+  const streak = progress.cooldownUntil ? 1 : progress.consecutiveWrong + 1;
+  const remaining = Math.max(0, cooldownThreshold - streak);
+  progress.wrongAttempts++;
+  progress.consecutiveWrong = remaining ? streak : 0;
+  progress.cooldownUntil = !remaining && cooldownSeconds > 0 ? new Date(now + cooldownSeconds * 1000).toISOString() : null;
+  return {
+    correct: false,
+    cooldownUntil: progress.cooldownUntil,
+    remainingAttemptsBeforeCooldown: remaining,
+    message: progress.cooldownUntil ? `答案不正確，已啟動 ${cooldownSeconds} 秒冷卻保護。` : `答案不正確，再試試看（再錯 ${remaining} 次將冷卻）。`,
+  };
 }
 
 export function exportLeaderboardCsv(_room: RoomSession, entries: LeaderboardEntry[]): string {

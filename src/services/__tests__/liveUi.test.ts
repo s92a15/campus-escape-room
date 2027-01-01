@@ -824,26 +824,58 @@ it.each(['SEQUENTIAL', 'FREE'] as const)('shows the correct map and keeps cleare
   expect(choice(current.title)).toBeDefined();
   expect(choice(current.title)?.attributes.get('aria-label')).toContain(`基礎 ${current.baseScore} 分`);
   expect(container.find(element => element.attributes.get('class') === 'stage-choices')).toBeUndefined();
+  expect(container.find(element => element.tagName === 'HEADER')?.text).not.toContain('徽章');
+  expect(container.find(element => element.tagName === 'NAV')?.text).toContain(`徽章牆 (1/${blueprint.stages.length})`);
+  expect(choice(cleared.title)?.attributes.get('data-stage')).toBe('CLEARED');
+  expect(choice(cleared.title)?.text).toContain('1已過關');
+  expect(choice(cleared.title)?.attributes.get('aria-label')).toContain('已過關 · 回顧');
+  expect(choice(cleared.title)?.attributes.get('aria-label')).not.toContain('推薦起點');
   if (orderMode === 'SEQUENTIAL') {
-    expect(container.text).not.toContain(cleared.title);
-    expect(container.text).not.toContain(later.title);
-    expect(container.find(labelled('目前關卡地圖'))?.text).toBe(`2${current.title}`);
-    await press('徽章牆');
-    await press('回顧');
+    expect(choice(later.title)).toBeUndefined();
+    expect(container.find(labelled('目前關卡地圖'))?.text).toContain(`2${current.title}`);
   } else {
     expect(choice(later.title)?.attributes.has('disabled')).toBe(false);
-    expect(choice(cleared.title)?.text).toContain('回顧');
-    expect(choice(cleared.title)?.attributes.get('aria-label')).not.toContain('推薦起點');
-    expect(container.find(labelled('探險選關地圖'))?.text).toContain('回顧');
-    await press(cleared.title);
+    expect(container.find(labelled('探險選關地圖'))?.text).toContain('已過關');
   }
+  await press(cleared.title);
   expect(container.text).toContain('回顧題目');
   expect(container.text).toContain(cleared.questionContent);
+  expect(container.text).not.toContain('提交答案');
+  await press('徽章牆');
+  await press('回顧');
+  expect(container.text).toContain('回顧題目');
   expect(container.text).not.toContain('提交答案');
   await press('目前關卡');
   expect(choice(current.title)).toBeDefined();
   await press(current.title);
   expect(container.text).toContain(current.routeRiddle);
+});
+
+it('opens a paged sequential map at the current challenge and labels previous clears by number', async () => {
+  Object.assign(window, { innerWidth: 390 });
+  const [blueprint] = await backend.listBlueprints();
+  const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
+    allowLateJoin: true, allowSplitTeam: false });
+  const session = await backend.joinRoom({ roomCode: room.roomCode, displayName: '小溪' });
+  await backend.updateRoomStatus(room.id, 'PLAYING');
+  const state = await backend.getPlayerState(room.id, session.sessionToken);
+  if (!state) throw new Error('missing map');
+  state.room.orderMode = 'SEQUENTIAL';
+  state.stages = Array.from({ length: 12 }, (_, index) => ({
+    ...state.stages[0], id: `gate-${index}`, title: `關卡${index + 1}`, locationNote: '', orderIndex: index,
+    status: index < 9 ? 'CLEARED' : index === 9 ? 'AVAILABLE' : 'LOCKED',
+  }));
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
+    state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null,
+  }))));
+  const map = () => container.find(labelled('目前關卡地圖'))?.text;
+  expect(map()).toContain('9已過關關卡9');
+  expect(map()).toContain('10關卡10');
+  expect(map()).not.toContain('關卡11');
+  await press('上一區');
+  for (const number of [5, 6, 7, 8]) expect(map()).toContain(`${number}已過關關卡${number}`);
+  await press('下一區');
+  expect(map()).toContain('10關卡10');
 });
 
 it('shows custom hint titles before unlocking without exposing the clue, and omits empty hint sections', async () => {
@@ -895,7 +927,42 @@ it('shows custom hint titles before unlocking without exposing the clue, and omi
   expect(container.text).not.toMatch(/解題提示|已開啟 0 \/ 0/);
 });
 
-it.each(['春夏秋冬', '一二三四五六七八九十'])('keeps the answer %s and submit button above the visible keyboard', async answer => {
+it('unlocks the answer and removes the cooldown warning at the exact deadline', async () => {
+  const { players, room } = await backend.getHostConsoleState(SEED_ROOM_ID);
+  const player = players[0];
+  const session = { roomId: room.id, sessionToken: player.sessionToken, playerId: player.id };
+  const state = await backend.getPlayerState(room.id, session.sessionToken);
+  const stage = state?.stages.find(item => item.questionType === 'PASSWORD');
+  if (!state || !stage) throw new Error('Missing stage');
+  stage.status = 'SOLVING';
+  stage.wrongAttempts = 2;
+  stage.consecutiveWrong = 2;
+  const viewKey = `expedition:view:${room.id}:${session.playerId}`;
+  localStorage.setItem(viewKey, 'stage');
+  localStorage.setItem(`${viewKey}:stage`, stage.id);
+  const dispatch = vi.fn().mockResolvedValue({ ok: false, message: '已啟動 20 秒冷卻保護。' });
+  const view = (nowMs: number) => act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
+    state, session, nowMs, refresh: vi.fn(), syncWarning: null, dispatch,
+  }))));
+  const input = (element: TestElement) => element.id === 'puzzle-answer-input';
+  await view(Date.now());
+  await fire('input', input, '答');
+  await press('提交答案');
+  const until = Date.now() + 20_000;
+  stage.cooldownUntil = new Date(until).toISOString();
+  stage.consecutiveWrong = 0;
+  stage.wrongAttempts = 3;
+  await view(until - 1);
+  expect(container.find(input)?.attributes.has('disabled')).toBe(true);
+  expect(container.text).toContain('冷卻 1 秒');
+  await view(until);
+  expect(container.find(input)?.attributes.has('disabled')).toBe(false);
+  expect(container.text).not.toContain('冷卻');
+  await press('提交答案');
+  expect(dispatch).toHaveBeenCalledTimes(2);
+});
+
+it.each(['春夏秋冬', '一二三四五六', '一二三四五六七八九十'])('keeps the answer %s and submit button above the visible keyboard', async answer => {
   const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 });
   Object.assign(window, { innerHeight: 844, innerWidth: 390, visualViewport: viewport });
   const { players, room } = await backend.getHostConsoleState(SEED_ROOM_ID);
@@ -916,20 +983,31 @@ it.each(['春夏秋冬', '一二三四五六七八九十'])('keeps the answer %s
     state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null, dispatch,
   }))));
   const dock = container.find(element => element.attributes.get('class') === 'player-dock');
+  const shell = container.find(element => element.attributes.get('class')?.includes('player-shell') === true);
+  const nav = container.find(element => element.tagName === 'NAV');
   expect(dock?.text).toMatch(/輸入通關答案.*提交答案/);
+  expect(dock?.text).not.toMatch(/（[共約]\s*\d+\s*字）/);
   await fire('input', element => element.id === 'puzzle-answer-input', `${answer}多`);
   viewport.height = 480;
   act(() => { viewport.dispatchEvent(new Event('resize')); });
-  expect(dock?.style).toMatchObject({ bottom: '364px' });
+  expect(shell?.style).toMatchObject({ height: '480px' });
+  expect(nav?.attributes.has('hidden')).toBe(true);
   viewport.offsetTop = 44;
   act(() => { viewport.dispatchEvent(new Event('scroll')); });
-  expect(dock?.style).toMatchObject({ bottom: '320px' });
+  expect(shell?.style).toMatchObject({ height: '480px', top: '44px' });
+  viewport.offsetTop = 364;
+  act(() => { viewport.dispatchEvent(new Event('scroll')); });
+  expect(nav?.attributes.has('hidden')).toBe(true);
   await press('提交答案');
   expect(dispatch).toHaveBeenCalledWith({ type: 'answer', stageId: stage.id, submitted: answer });
   expect(dock?.text).toContain('再試一次');
   Object.assign(viewport, { height: 844, offsetTop: 0 });
   act(() => { viewport.dispatchEvent(new Event('resize')); });
-  expect(Number(dock?.style.bottom)).toBe(0);
+  expect(shell?.style).toMatchObject({ height: '', top: '' });
+  expect(nav?.attributes.has('hidden')).toBe(false);
+  Object.assign(viewport, { height: 422, scale: 2 });
+  act(() => { viewport.dispatchEvent(new Event('resize')); });
+  expect(nav?.attributes.has('hidden')).toBe(false);
 });
 
 it('routes QR help to the right team, including in the join dialog, and can undo arrival and score', async () => {

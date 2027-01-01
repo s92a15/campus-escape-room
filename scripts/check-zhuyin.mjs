@@ -402,6 +402,9 @@ try {
   assert.equal(await page.locator('.arrival-bar .btn-primary').innerText(), '繼續冒險');
   await press('.arrival-bar .btn-primary');
   await ready('.map-pin[data-stage="CLEARED"]');
+  assert.equal(await page.locator('.map-pin[data-stage="CLEARED"] .cleared-label').first().textContent(), '已過關');
+  assert.doesNotMatch(await page.locator('.player-hud').textContent(), /徽章/);
+  assert.match(await page.locator('.player-nav').textContent(), /徽章牆/);
   assert.equal(await page.locator('.map-pin[data-stage="NAVIGATING"], #arrival-code-input').count(), 0);
   await press('.map-pin[aria-label^="第 2 關"]');
   await check('arrival code', '#arrival-code-input', ['.puzzle-note > p', '.hint-strip button', '.arrival-bar label']);
@@ -410,8 +413,37 @@ try {
   await press('.arrival-bar .btn-primary');
   await check('password', '#puzzle-answer-input', ['.puzzle-note > p', '.puzzle-hints summary', '.answer-bar label']);
   assert.equal(await page.locator('.answer-bar .code-slots > div').count(), 6);
-  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.locator('.answer-bar label').textContent(), '輸入通關答案');
   await enter('#puzzle-answer-input', '樹');
+  for (const [width, height, top] of [[320, 290, 36], [390, 450, 0], [390, 450, 394]]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.locator('#puzzle-answer-input').focus();
+    const slots = page.locator('.answer-bar .code-slots > div');
+    const slotSizes = () => slots.evaluateAll(items => items.map(item => [item.offsetWidth, item.offsetHeight]));
+    const before = await slotSizes();
+    await page.evaluate(({ height, top }) => {
+      Object.defineProperties(visualViewport, {
+        height: { configurable: true, value: height }, offsetTop: { configurable: true, value: top },
+      });
+      visualViewport.dispatchEvent(new Event('resize'));
+    }, { height, top });
+    await ready('.player-nav[hidden]');
+    assert.deepEqual(await slotSizes(), before);
+    assert.ok(before.every(([width, height]) => width >= 44 && height >= 44));
+    for (const selector of ['#puzzle-answer-input', '.answer-bar button']) {
+      assert.ok(await page.locator(selector).evaluate((element, { height, top }) => {
+        const box = element.getBoundingClientRect();
+        return box.top >= top && box.bottom <= top + height && box.left >= 0 && box.right <= innerWidth
+          && element.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      }, { height, top }), `${width}px ${selector} obscured by keyboard`);
+    }
+    await page.evaluate(() => {
+      delete visualViewport.height;
+      delete visualViewport.offsetTop;
+      visualViewport.dispatchEvent(new Event('resize'));
+    });
+    await ready('.player-nav:not([hidden])');
+  }
   const compose = (value, type, options) => page.locator('#puzzle-answer-input').evaluate((input, { value, type, options }) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
     const NativeEvent = type === 'input' ? InputEvent : CompositionEvent;

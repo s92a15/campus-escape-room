@@ -258,7 +258,7 @@ export function createSeedBlueprint(ownerId = 'host_demo'): GameBlueprint {
     antiCheatConfig: {
       cooldownThreshold: 3,
       cooldownSeconds: 20,
-      progressiveCooldown: true,
+      progressiveCooldown: false,
       stuckAlertMinutes: 8,
     },
     stages,

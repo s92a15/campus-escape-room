@@ -36,7 +36,7 @@ export function blankBlueprint(ownerId: string): GameBlueprint {
       defaultBaseScore: 100, defaultFirstBloodBonus: 20, completionBonus: 50, minStageScore: 10,
       wrongAnswerPenalty: 5, freeWrongAttempts: 2,
     },
-    antiCheatConfig: { cooldownThreshold: 3, cooldownSeconds: 20, progressiveCooldown: true, stuckAlertMinutes: 8 },
+    antiCheatConfig: { cooldownThreshold: 3, cooldownSeconds: 20, progressiveCooldown: false, stuckAlertMinutes: 8 },
     stages: [], props: [], createdAt: now, updatedAt: now,
   };
   return { ...blueprint, stages: [blankStage(blueprint)] };

@@ -1,9 +1,11 @@
-.player-shell { height: 100dvh; background: var(--paper), linear-gradient(90deg,#a86a241c,transparent 22% 78%,#a86a241c); }
+.player-shell { height: 100vh; height: 100dvh; background: var(--paper), linear-gradient(90deg,#a86a241c,transparent 22% 78%,#a86a241c); }
+.player-shell:has(.player-nav[hidden]) { position: fixed; inset-inline: 0; }
+.player-shell:has(.player-nav[hidden], .answer-bar:focus-within) { container: answering / size; }
 .player-hud, .player-dock, .player-nav { flex: none; }
 .player-nav { margin-top: auto; }
 .player-content:has(.stage-page,.badge-collection) { flex: 0 1 auto; margin-top: auto; }
 .player-shell:has(.answer-bar) .player-content { padding-bottom: 8px; }
-.player-shell:has(.player-nav[hidden]) .player-content { margin-top: 0; }
+.player-shell:has(.player-nav[hidden]) .player-content { flex: 1 1 0; margin-top: 0; }
 .player-broadcast { max-height: 14dvh; overflow: auto; }
 .player-broadcast button { position: sticky; top: 0; align-self: start; }
 .player-hud, .player-nav { box-shadow: 0 3px 14px var(--cast); background: var(--paper),var(--surface); }
@@ -18,26 +20,26 @@
 .player-content > section { flex: none; animation: note-arrive .45s var(--spring); }
 .player-content > section:not(.map-section), .arrival-bar { width: min(100%,650px); margin-inline: auto; }
 .player-content h1 { font-size: clamp(1.35rem,3.3vw,1.85rem); }
-.player-dock { position: sticky; z-index: 30; }
+.player-dock { z-index: 30; }
 .arrival-bar { flex: none; display: grid; gap: 8px; }
 .arrival-bar > .flex { gap: 8px; }
 .arrival-bar:has(.btn-outline) { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .arrival-bar button { padding-inline: 8px; }
 .arrival-bar .code-slots { flex-wrap: nowrap; }
 .arrival-bar .code-slots > div { min-width: 0; }
-.player-dock:has(+ nav[hidden]) { padding-bottom: env(safe-area-inset-bottom); }
 .answer-bar { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 6px 10px; max-width: 680px; margin: auto; padding: 8px 12px 10px; }
+.answer-bar > div { min-width: 0; }
 .answer-bar > span { align-self: center; }
 .answer-bar button { min-height: 48px; padding-inline: 12px; }
 .answer-bar label { line-height: 1.35; }
-.answer-bar input { font-size: 1rem; }
+.answer-bar input { min-width: 0; font-size: max(16px, 1rem); }
 .answer-bar .text-xs, .player-content .text-xs, .report-scroll .standings li small { font-size: .875rem; }
 .answer-bar .code-slots { flex-wrap: nowrap; gap: 4px; }
-.answer-bar .code-slots > div { flex: 1 1 0; max-width: 50px; padding: 0; }
+.answer-bar .code-slots > div { flex: 0 1 50px; min-width: 0; padding: 0; }
 .answer-bar [data-feedback] { grid-column: 1 / -1; max-height: 4.5em; overflow-y: auto; text-align: center; font-size: .875rem; }
 .answer-bar [data-feedback='err'] { color: var(--danger); }
-@media (min-height: 780px) {
-  .player-dock:not(:has(+ nav[hidden])) .answer-bar:has(#puzzle-answer-input) { grid-template-columns: minmax(0,1fr); max-width: 480px; }
+@media (max-width: 520px), (min-height: 780px) {
+  .answer-bar:has(#puzzle-answer-input) { grid-template-columns: minmax(0,1fr); max-width: 480px; }
 }
 .puzzle-hints summary, .report-details summary { min-height: 44px; cursor: pointer; font-weight: 700; color: var(--secondary); }
 .puzzle-hints summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-block: 1px dashed var(--border-strong); }
@@ -96,7 +98,16 @@
 [data-stage] { --sign: #a23a24; }
 [data-stage='LOCKED'] { --sign: #605f54; }
 [data-stage='NAVIGATING'], [data-stage='SOLVING'] { --sign: #285946; }
-[data-stage='CLEARED'] { --sign: #8c581a; }
+.map-pin[data-stage='CLEARED'] { --sign: var(--success); }
+.map-pin[data-stage='CLEARED'] > span {
+  flex: none; width: max-content; gap: 3px; padding-inline: 5px; white-space: nowrap;
+  background: var(--success); color: var(--success-bg); border: 2px solid var(--success-bg);
+  box-shadow: 0 2px 4px var(--cast);
+}
+.map-pin[data-stage='CLEARED'] > span > svg:not(.flat-landmark) { stroke-width: 2.5; }
+@container (max-width: 350px) {
+  .map-pin .cleared-label { display: none; }
+}
 .puzzle-note { position: relative; padding: 26px 22px 22px; }
 .puzzle-note > p { background-image: repeating-linear-gradient(transparent 0 29px,var(--border) 30px); line-height: 30px; }
 .puzzle-note h2 { font-size: 19px; }
@@ -235,13 +246,14 @@
   .zhuyin-on .puzzle-note { padding: 8px 14px; gap: 4px; }
 }
 @media (max-width: 600px) {
-  .zhuyin-on .hud-row { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding-block: 2px; gap: 0; }
+  .zhuyin-on .hud-row { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); padding-block: 2px; gap: 0; }
+  .zhuyin-on .hud-row > div { grid-column: span 3; justify-content: center; }
+  .zhuyin-on .hud-row > button { grid-column: span 2; }
   .hud-row:has(.fullscreen-button) { display: grid; grid-template-columns: repeat(12,minmax(0,1fr)); padding-block: 2px; gap: 0; }
-  .hud-row:has(.fullscreen-button) > div { grid-column: span 4; justify-content: center; }
+  .hud-row:has(.fullscreen-button) > div { grid-column: span 6; justify-content: center; }
   .hud-row:has(.fullscreen-button) > button { grid-column: span 3; justify-self: stretch; width: auto; }
   .hud-row:has(.fullscreen-button) > .zhuyin-button { grid-column: span 4; }
   .hud-row > button.fullscreen-button { grid-column: span 2; }
-  .zhuyin-on .hud-row > div { justify-content: center; }
   .zhuyin-on .player-hud .hud-row > button { flex-direction: row; justify-content: center; }
   .zhuyin-on .player-hud .hud-row > .sound-button svg { display: none; }
   .player-hud .sync-chip { padding-block: 0; min-height: 23px; }
@@ -261,4 +273,13 @@
   .zhuyin-on .player-nav button { gap: 0; }
   .zhuyin-on .player-nav button > svg { height: 17px; }
   .zhuyin-on .report-summary .btn-outline { font-size: 14px; padding-inline: 6px; }
+}
+@container answering (max-height: 520px) {
+  .player-nav { display: none; }
+  .player-content:has(.stage-page) { flex: 1 1 0; margin-top: 0; }
+  .answer-bar > div > p { max-height: 2.8em; overflow-wrap: anywhere; overflow-y: auto; }
+}
+@container answering (max-height: 360px) {
+  .player-hud, .player-broadcast { display: none; }
+  .player-shell .answer-bar [data-feedback] { max-height: 2.8em; }
 }

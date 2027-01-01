@@ -159,6 +159,26 @@ it('waits for the scoring read even with an older refresh in flight and a compet
   }
 });
 
+it('starts a fresh offline streak after each cooldown and ignores blocked submissions', async () => {
+  const { first, latest, session } = await start();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+  const wrong = () => game.dispatch({ type: 'answer', stageId: first.id, submitted: ['不正確'] });
+  for (const total of [3, 6]) {
+    for (const consecutiveWrong of [1, 2]) {
+      expect((await wrong()).ok).toBe(false);
+      expect(latest()?.state.stages[0]).toMatchObject({ consecutiveWrong, cooldownUntil: null });
+    }
+    const until = Date.now() + 20_000;
+    expect((await wrong()).message).toContain('20 秒');
+    expect(latest()?.state.stages[0].cooldownUntil).toBe(new Date(until + (latest()?.offset ?? 0)).toISOString());
+    clock.mockReturnValue(until - 1);
+    await expect(wrong()).rejects.toThrow('冷卻中');
+    clock.mockReturnValue(until);
+    expect(restoreGame(session)?.state.stages[0]).toMatchObject({ consecutiveWrong: 0, wrongAttempts: total });
+  }
+  expect((await game.dispatch({ type: 'answer', stageId: first.id, submitted: first.acceptedAnswers })).ok).toBe(true);
+});
+
 it('retries lost receipts without double-counting mistakes, badges or points', async () => {
   const { first, room, session, sent, latest } = await start();
   const answer = (submitted: string[]) => game.dispatch({ type: 'answer', stageId: first.id, submitted });

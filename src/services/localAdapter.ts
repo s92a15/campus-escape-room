@@ -9,12 +9,12 @@ import {
   countUnicodeChars,
   generateCode,
   generateId,
-  getCooldownDurationSec,
   hostRescueBlock,
   isStageUnlockedForParticipant,
   normalizeAnswer,
   presetTeamNames,
   recommendedStart,
+  recordWrongAnswer,
 } from '../lib/gameLogic';
 import { prepareNewBlueprint } from './importBlueprint';
 import { checkPublishable, publishIssues } from '../lib/blueprint';
@@ -325,18 +325,7 @@ function playerActions(db: LocalDb, commit: () => void): Pick<BackendAdapter, 's
       const ok = checkAnswer(submitted, stage.acceptedAnswers, stage.matchOptions, stage.questionType);
 
       if (!ok) {
-        prog.wrongAttempts += 1;
-        prog.consecutiveWrong += 1;
-        const cdSec = getCooldownDurationSec(
-          prog.consecutiveWrong,
-          ac.cooldownThreshold,
-          ac.cooldownSeconds,
-          ac.progressiveCooldown
-        );
-        if (cdSec > 0) {
-          prog.cooldownUntil = new Date(Date.now() + cdSec * 1000).toISOString();
-        }
-        const rem = cdSec > 0 ? 0 : Math.max(0, ac.cooldownThreshold - (prog.consecutiveWrong % ac.cooldownThreshold));
+        const result = recordWrongAnswer(prog, ac, Date.now());
         db.eventLogs.unshift({
           id: generateId('ev'),
           roomId,
@@ -347,12 +336,7 @@ function playerActions(db: LocalDb, commit: () => void): Pick<BackendAdapter, 's
           createdAt: new Date().toISOString(),
         });
         commit();
-        return {
-          correct: false,
-          cooldownUntil: prog.cooldownUntil,
-          remainingAttemptsBeforeCooldown: rem,
-          message: cdSec > 0 ? `答案不正確，已啟動 ${cdSec} 秒冷卻保護。` : `答案不正確，再試試看（再錯 ${rem} 次將冷卻）。`,
-        };
+        return result;
       }
 
       const { earnedScore, isFirstBlood, clearedAt } = recordClear(db, room, stage, prog, true);

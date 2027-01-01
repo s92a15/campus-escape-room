@@ -1,6 +1,6 @@
 import { Reading, useReading } from '../../../components/ui/Reading';
 import { useEffect, useRef, useState } from 'react';
-import { Award, BookOpen, Castle, ChevronLeft, ChevronRight, Flag, Lock, MapPin, Navigation, Flame, Radar, LibraryBig, RadioTower, ScrollText } from 'lucide-react';
+import { BadgeCheck, BookOpen, Castle, ChevronLeft, ChevronRight, Flag, Lock, MapPin, Navigation, Flame, Radar, LibraryBig, RadioTower, ScrollText } from 'lucide-react';
 import { WindRose } from '../../../components/ui/Adventure';
 import { effectsTier } from '../effects';
 import type { PlayerSafeStageView, PlayerSessionState, ThemeId } from '../../../types/domain';
@@ -8,7 +8,7 @@ import { Island } from './Island';
 import { markers, perIsland, shore, type Marker } from './cartography';
 import type { IslandScene } from './scene';
 
-const symbols = { LOCKED: Lock, AVAILABLE: Flag, SOLVING: BookOpen, NAVIGATING: Navigation, CLEARED: Award };
+const symbols = { LOCKED: Lock, AVAILABLE: Flag, SOLVING: BookOpen, NAVIGATING: Navigation, CLEARED: BadgeCheck };
 
 interface MapProps extends Pick<PlayerSessionState, 'room' | 'stages'> {
   teamBusy: boolean;
@@ -23,7 +23,8 @@ export function ExpeditionMap({ room, stages, pending, teamBusy, unlocked, onSel
   const reading = useReading();
   const pageSize = compact ? (reading ? 3 : 4) : perIsland;
   const all = markers(stages, teamBusy, pageSize);
-  const [first, setFirst] = useState(() => Math.max(0, stages.findIndex(stage => unlocked.includes(stage.id))));
+  const [first, setFirst] = useState(() => Math.max(0, stages.findIndex(stage => room.orderMode === 'SEQUENTIAL'
+    ? stage.status !== 'CLEARED' : unlocked.includes(stage.id))));
   const pages = Math.ceil(all.length / pageSize);
   const page = Math.min(pages - 1, Math.floor(first / pageSize));
   const nodes = all.slice(page * pageSize, (page + 1) * pageSize);
@@ -136,7 +137,9 @@ function MapViewport({ name, nodes, scene, select, pending, paused, unlocked, th
         disabled={pending || status === 'LOCKED'} onClick={() => select(node)} title={description} aria-label={description}>
         <span>
           <Landmark className="flat-landmark" size={stage.isFinalStage ? 43 : 34}/>
-          <Icon size={15}/><Reading>{status === 'CLEARED' ? '回顧' : stage.isFinalStage ? '終' : stage.orderIndex + 1}</Reading>
+          <Icon size={status === 'CLEARED' ? 20 : 15} aria-hidden="true"/>
+          <Reading>{stage.isFinalStage ? '終' : stage.orderIndex + 1}</Reading>
+          {status === 'CLEARED' && <span className="cleared-label"><Reading>已過關</Reading></span>}
         </span>
         <small><Reading>{caption}</Reading></small>
       </button>;

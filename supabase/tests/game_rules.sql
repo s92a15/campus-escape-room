@@ -17,6 +17,8 @@ declare
   v_rescue uuid;
   v_event jsonb;
   v_frozen bigint;
+  v_before timestamptz;
+  v_until timestamptz;
   v_blueprint jsonb := '{
     "title":"Clock", "outroTimeoutContent":"Time up", "scoringConfig":{"completionBonus":50},
     "stages":[{"id":"gate","orderIndex":0,"title":"Gate","arrivalMode":"SELF_CONFIRM",
@@ -146,6 +148,27 @@ begin
   perform public.rpc_submit_answer(v_team_room, v_second->>'sessionToken', 'gate', '["no"]');
   if (select wrong_attempts from public.stage_progress where room_id = v_team_room and stage_id = 'gate') is distinct from 2
     then raise exception 'lost team attempts'; end if;
+  for round_number in 1..2 loop
+    if round_number = 2 then
+      for remaining in reverse 2..1 loop
+        v_state := public.rpc_submit_answer(v_team_room, v_token, 'gate', '["no"]');
+        if (v_state->>'remainingAttemptsBeforeCooldown')::integer is distinct from remaining
+          or v_state->>'cooldownUntil' is not null then raise exception 'cooldown streak did not restart'; end if;
+      end loop;
+    end if;
+    v_before := clock_timestamp();
+    v_state := public.rpc_submit_answer(v_team_room, v_token, 'gate', '["no"]');
+    v_until := (v_state->>'cooldownUntil')::timestamptz;
+    if v_until is null or v_until not between v_before + interval '20 seconds' and clock_timestamp() + interval '20 seconds'
+      or v_state->>'remainingAttemptsBeforeCooldown' is distinct from '0' then raise exception 'incorrect cooldown duration'; end if;
+    v_state := public.rpc_submit_answer(v_team_room, v_token, 'gate', '["yes"]');
+    if v_state->>'correct' is distinct from 'false' or (v_state->>'cooldownUntil')::timestamptz is distinct from v_until
+      then raise exception 'accepted or prolonged blocked answer'; end if;
+    update public.stage_progress set cooldown_until = clock_timestamp() - interval '1 millisecond'
+      where room_id = v_team_room and stage_id = 'gate';
+    if not exists (select from public.stage_progress where room_id = v_team_room and stage_id = 'gate'
+      and consecutive_wrong = 0 and wrong_attempts = round_number * 3) then raise exception 'incorrect team streak or total'; end if;
+  end loop;
   perform public.rpc_host_override_progress(v_team_room, v_team, 'gate', 'clear');
   perform public.rpc_select_stage(v_team_room, v_token, 'second');
   perform public.rpc_request_arrival_help(v_team_room, v_token, 'second');

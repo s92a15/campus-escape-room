@@ -35,7 +35,7 @@ import './player.css';
 import { applyTheme } from '../../themes/themes';
 import type { PlayerSafeStageView, PlayerSessionState } from '../../types/domain';
 import { clearPlayerSession, loadPlayerSession } from './playerSession';
-import { useKeyboardInset } from './useKeyboardInset';
+import { useKeyboardViewport } from './useKeyboardViewport';
 import { BadgeEmblem } from '../../components/ui/BadgeEmblem';
 import { CharacterSlotInput } from '../../components/ui/CharacterSlotInput';
 import { QrScannerModal } from '../../components/ui/QrScannerModal';
@@ -130,7 +130,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
   const reading = useReading();
   const [confirmLeave, setConfirmLeave] = useState(false);
   const navigate = useNavigate();
-  const keyboardInset = useKeyboardInset();
+  const keyboardViewport = useKeyboardViewport();
   const viewKey = `expedition:view:${session.roomId}:${session.playerId}`;
   const [activeTab, setActiveTab] = useState<PlayerTab>(() => {
     const tab = localStorage.getItem(viewKey);
@@ -186,7 +186,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
   const nextStage = inProgress ?? state.stages.find(stage => stage.status === 'AVAILABLE');
   const activeStage = state.stages.find(stage => stage.id === selectedStageId) ?? teamStage
     ?? state.stages.find(stage => stage.status === 'SOLVING') ?? state.stages[0];
-  const mapStages = sequential ? state.stages.filter(stage => stage === nextStage) : state.stages;
+  const mapStages = sequential ? state.stages.filter(stage => stage.status === 'CLEARED' || stage === nextStage) : state.stages;
   const content = useRef<HTMLElement>(null);
   useEffect(() => { content.current?.scrollTo?.(0, 0); }, [activeTab, activeStage?.id, activeStage?.status]);
   useEffect(() => {
@@ -221,6 +221,12 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
 
   const cooldownRemainingSec =
     activeStage?.cooldownUntil ? Math.max(0, Math.ceil((new Date(activeStage.cooldownUntil).getTime() - nowMs) / 1000)) : 0;
+  const coolingDown = cooldownRemainingSec > 0;
+  useEffect(() => {
+    if (activeStage?.cooldownUntil && !coolingDown) {
+      setFeedback(current => current?.kind === 'err' ? null : current);
+    }
+  }, [activeStage?.cooldownUntil, coolingDown]);
 
   const handleSelectStage = (stage: PlayerSafeStageView, transition: Promise<void>) => run(async () => {
     if (!dispatch || stage.status === 'LOCKED') return;
@@ -273,7 +279,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
   const submitted = activeStage?.questionType === 'PASSWORD' ? answerText : selectedChoices;
   const hasAnswer = typeof submitted === 'string' ? Boolean(submitted.trim()) : submitted.length > 0;
   const handleSubmitAnswer = () => run(async () => {
-    if (!dispatch || !activeStage || cooldownRemainingSec > 0 || !hasAnswer) return;
+    if (!dispatch || !activeStage || coolingDown || !hasAnswer) return;
     const res = await dispatch({ type: 'answer', stageId: activeStage.id, submitted });
     setAttempt(value => value + 1);
     if (!res.ok) chime('wrong');
@@ -399,9 +405,9 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
   }
 
   const answering = activeTab === 'stage' && activeStage?.status === 'SOLVING' && state.room.status === 'PLAYING';
-  const answerDisabled = pending || cooldownRemainingSec > 0;
+  const answerDisabled = pending || coolingDown;
   return (
-    <div className="player-shell flex flex-col" style={{ paddingBottom: keyboardInset }}>
+    <div className="player-shell flex flex-col" style={keyboardViewport}>
       <GameBackdrop theme={state.room.themeId} flat={activeTab === 'map'} />
       {leaveDialog}
       <header className="player-hud sticky top-0 z-30">
@@ -419,12 +425,6 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
           <div className="flex items-center gap-1.5 text-sm font-semibold tabular-nums">
             <Sparkles size={15} className="text-[var(--secondary)]" />
             <span><Reading>{state.totalScore} 分</Reading></span>
-          </div>
-          <div className="flex items-center gap-1.5 text-sm font-semibold tabular-nums">
-            <Award size={16} className="hidden min-[481px]:block text-[var(--primary)]" />
-            <span>
-              <Reading>徽章 {state.clearedCount}/{state.totalRequired}</Reading>
-            </span>
           </div>
           <SoundButton compact />
           <ZhuyinButton compact />
@@ -640,7 +640,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
                     );
                   })}
                 </details>}
-                {answering && activeStage.wrongAttempts > 0 && <p className="text-sm text-[var(--ink-muted)] flex items-center justify-center gap-1.5">
+                {answering && activeStage.consecutiveWrong > 0 && !activeStage.cooldownUntil && <p className="text-sm text-[var(--ink-muted)] flex items-center justify-center gap-1.5">
                   <ShieldAlert size={16} />
                   <Reading>連續答錯 {state.room.antiCheatConfig.cooldownThreshold} 次將冷卻 {state.room.antiCheatConfig.cooldownSeconds} 秒</Reading>
                 </p>}
@@ -741,7 +741,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
         </div>}
       </main>
 
-      {answering && <div className="player-dock" style={{ bottom: keyboardInset }}>
+      {answering && <div className="player-dock">
         <div className="answer-bar">
           {feedback && <p role="status" key={attempt} data-feedback={feedback.kind}><Reading>{feedback.text}</Reading></p>}
           {activeStage.questionType === 'PASSWORD' ? (
@@ -759,11 +759,11 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
             />
           ) : <span className="text-sm" role="status"><Reading>已選 {selectedChoices.length} 項</Reading></span>}
           <button type="button" className="btn-primary" disabled={answerDisabled || !hasAnswer} onClick={handleSubmitAnswer}>
-            <Reading>{pending ? '提交中…' : cooldownRemainingSec > 0 ? `冷卻 ${cooldownRemainingSec}s` : '提交答案'}</Reading>
+            <Reading>{pending ? '提交中…' : coolingDown ? `冷卻 ${cooldownRemainingSec} 秒` : '提交答案'}</Reading>
           </button>
         </div>
       </div>}
-      <nav hidden={keyboardInset > 0} className="player-nav bg-[var(--surface)] border-t border-[var(--border)]">
+      <nav hidden={Boolean(keyboardViewport)} className="player-nav bg-[var(--surface)] border-t border-[var(--border)]">
           <div className="max-w-2xl mx-auto grid grid-cols-3">
             {[
               { id: 'map' as const, label: sequential ? '闖關地圖' : '選關地圖', icon: Map },

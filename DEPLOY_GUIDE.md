@@ -8,7 +8,7 @@
 
 1. 前往 [Supabase](https://supabase.com/)，直接用 **GitHub 帳號登入**。
 2. 點擊 **New project**，選擇離台灣最近的區域（如 `Northeast Asia (Tokyo)` 或 `Southeast Asia (Singapore)`），設定資料庫密碼並建立專案。
-3. 進入 **SQL Editor**，依序執行尚未套用的 migration。若已套用到 `000010`，只需依序執行 `000011` 至 `000014`，不要重跑舊檔：
+3. 進入 **SQL Editor**，依序執行尚未套用的 migration，直到 `000017`。若已套用到 `000016`，只需執行 `000017`，不要重跑舊檔：
    - [20261231000001_init_schema.sql](supabase/migrations/20261231000001_init_schema.sql)（建立資料表、Realtime、Storage Bucket `escape-media` 與 RLS 防作弊規則）
    - [20261231000002_game_rpcs.sql](supabase/migrations/20261231000002_game_rpcs.sql)（建立加入房間、安全讀取字數方格等 RPC）
    - [20261231000003_auth_host_trigger.sql](supabase/migrations/20261231000003_auth_host_trigger.sql)（主持人帳號建立流程）
@@ -23,10 +23,13 @@
    - [20261231000012_offline_play.sql](supabase/migrations/20261231000012_offline_play.sql)（玩家離線資料包、依序補送操作與防重複計分收據。）
    - [20261231000013_ai_usage_writer.sql](supabase/migrations/20261231000013_ai_usage_writer.sql)（授予 Edge Function 寫入 AI 使用紀錄及取用流水號的權限，不開放玩家或主持人直接寫入。）
    - [20270101000014_live_play.sql](supabase/migrations/20270101000014_live_play.sql)（部署前端前先套用。加入玩家名單、地點與首通狀態，支援掃碼求助及主持人救援復原。）
+   - [20270101000015_host_rescue_status.sql](supabase/migrations/20270101000015_host_rescue_status.sql)（依場次狀態限制主持人救援與調分。）
+   - [20270101000016_player_sync.sql](supabase/migrations/20270101000016_player_sync.sql)（更新玩家狀態同步。）
+   - [20270102000017_answer_cooldown.sql](supabase/migrations/20270102000017_answer_cooldown.sql)（先套用再部署前端。預設每連錯 3 次冷卻 20 秒，冷卻後重新計次，保留排行榜累計錯答。）
 
    選擇沒有進行中場次的時段升級。`000007` 會回填舊通關紀錄；舊資料只有累計暫停時間，無法精確還原完賽後才發生的暫停。舊關卡得分不會重算。部署後請主持人重新載入編輯器，避免舊頁面沿用分次儲存流程。
 
-   在隔離測試專案依序執行 `supabase/tests/player_room.sql`、`supabase/tests/game_rules.sql`、`supabase/tests/save_blueprint.sql`。三份測試都以 `rollback` 結束，不屬於 migration。再用兩個獨立連線同時答對同一關，確認 `stage_first_clears` 只有一筆、排行榜只有一方取得加分。
+   在隔離測試專案依序執行 `supabase/tests/player_room.sql`、`supabase/tests/game_rules.sql`、`supabase/tests/save_blueprint.sql`、`supabase/tests/player_sync.sql`。四份測試都以 `rollback` 結束，不屬於 migration。再用兩個獨立連線同時答對同一關，確認 `stage_first_clears` 只有一筆、排行榜只有一方取得加分。
 
    先更新資料庫再部署前端。玩家即時通知使用 Realtime 的公開 Broadcast 頻道 `player-room:<房間 ID>`，只傳送 `changed` 空通知，不需要開放資料表讀取權限。若專案只允許私人頻道，請保留既有的權限要求；此時玩家改由前景每 30 秒輪詢，以及回到頁面或恢復連線時重新同步。請先在測試環境用兩台裝置驗證開始、暫停、廣播與隊友進度，確認不需等待輪詢就能更新後再上線。
 

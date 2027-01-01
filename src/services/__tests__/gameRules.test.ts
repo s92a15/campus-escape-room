@@ -343,6 +343,28 @@ describe('game rules', () => {
     expect((await host()).leaderboard[0]).toMatchObject({ totalWrongAttempts: 3, totalScore: 170 });
   });
 
+  it('requires three fresh mistakes for each 20-second cooldown without losing lifetime mistakes', async () => {
+    const { join, play, arrive, answer, host } = await fixture();
+    const { sessionToken } = await join('A');
+    await play();
+    await arrive(sessionToken);
+    for (const total of [3, 6]) {
+      for (const remaining of [2, 1]) {
+        expect(await answer(sessionToken, 0, 'no')).toMatchObject({
+          correct: false, cooldownUntil: null, remainingAttemptsBeforeCooldown: remaining,
+        });
+      }
+      const until = new Date(Date.now() + 20_000).toISOString();
+      expect(await answer(sessionToken, 0, 'no')).toMatchObject({ cooldownUntil: until, remainingAttemptsBeforeCooldown: 0 });
+      vi.advanceTimersByTime(19_999);
+      expect(await answer(sessionToken)).toMatchObject({ correct: false, cooldownUntil: until });
+      vi.advanceTimersByTime(1);
+      expect((await host()).progress[0]).toMatchObject({ consecutiveWrong: 0, wrongAttempts: total });
+    }
+    expect((await answer(sessionToken)).correct).toBe(true);
+    expect((await host()).leaderboard[0].totalWrongAttempts).toBe(6);
+  });
+
   it.runIf(Boolean(globalThis.navigator?.locks))('waits for another tab writing the room before racing two first clears', async () => {
     const { join, play, host, arrive, answer } = await fixture();
     const players = [await join('A'), await join('B')];

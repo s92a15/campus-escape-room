@@ -150,7 +150,7 @@ export function CharacterSlotInput({
     <div className="flex flex-col items-center gap-2">
       {label && (
         <label htmlFor={id} className="text-sm font-medium text-[var(--ink-muted)]">
-          <Reading>{label}（{allowOverflow ? '約' : '共'} {slotCount} 字）</Reading>
+          <Reading>{label}</Reading>
         </label>
       )}
       <div

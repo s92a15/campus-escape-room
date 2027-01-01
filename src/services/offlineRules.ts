@@ -1,5 +1,5 @@
 import { offlineKit, type OfflineKit, type PlayAction } from '../lib/contracts';
-import { computeEffectiveElapsedMs, computeRemainingSeconds, computeStageScore, getCooldownDurationSec, isStageUnlockedForParticipant, normalizeAnswer, sortLeaderboard } from '../lib/gameLogic';
+import { computeEffectiveElapsedMs, computeRemainingSeconds, computeStageScore, isStageUnlockedForParticipant, normalizeAnswer, recordWrongAnswer, sortLeaderboard } from '../lib/gameLogic';
 import type { PlayerSessionState, RoomSession } from '../types/domain';
 
 async function digest(room: string, stage: string, value: string) {
@@ -80,12 +80,7 @@ export async function applyPlayAction(previous: PlayerSessionState, kit: Offline
         ? hashes.sort().join() === [...rule.answerDigests].sort().join()
         : rule.answerDigests.includes(hashes[0]));
       if (!correct) {
-        stage.wrongAttempts++;
-        stage.consecutiveWrong++;
-        const { cooldownThreshold, cooldownSeconds, progressiveCooldown } = room.antiCheatConfig;
-        const delay = getCooldownDurationSec(stage.consecutiveWrong, cooldownThreshold, cooldownSeconds, progressiveCooldown);
-        stage.cooldownUntil = delay ? new Date(now + delay * 1000).toISOString() : null;
-        return result(false, delay ? `答案不正確，已啟動 ${delay} 秒冷卻保護。` : '答案不正確，再試試看。');
+        return result(false, recordWrongAnswer(stage, room.antiCheatConfig, now).message);
       }
       stage.status = 'CLEARED';
       stage.clearedAt = iso;
