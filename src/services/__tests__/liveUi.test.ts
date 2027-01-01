@@ -1,7 +1,8 @@
-import { act, createElement } from 'react';
+import { act, createElement, useState } from 'react';
 import type { Root } from 'react-dom/client';
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { CharacterSlotInput } from '../../components/ui/CharacterSlotInput';
 import { QrScannerModal } from '../../components/ui/QrScannerModal';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import { ReadingProvider } from '../../components/ui/Reading';
@@ -46,6 +47,12 @@ class TestElement extends EventTarget {
   get options() { return this.children.filter(child => child.tagName === 'OPTION'); }
   textContent = '';
   value = '';
+  selectionStart = 0;
+  selectionEnd = 0;
+  setSelectionRange(start: number, end: number) {
+    this.selectionStart = start;
+    this.selectionEnd = end;
+  }
   set defaultValue(value: string) {
     if (this.tagName === 'TEXTAREA' && !this.value) this.value = value;
   }
@@ -104,7 +111,7 @@ let container: TestElement;
 beforeEach(async () => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {}, location: { origin: '', pathname: '/' } }));
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {}, CompositionEvent: class {}, location: { origin: '', pathname: '/' } }));
   vi.stubGlobal('HTMLDialogElement', class { showModal() {} });
   vi.stubGlobal('document', Object.assign(new EventTarget(), {
     oninput: null,
@@ -147,11 +154,11 @@ async function advance(ms: number) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
 
-async function fire(type: string, match: (element: TestElement) => boolean, value?: string) {
+async function fire(type: string, match: (element: TestElement) => boolean, value?: string, fields: InputEventInit & KeyboardEventInit = {}) {
   const target = container.find(match);
   if (!target) throw new Error(`Missing ${type} target`);
   if (value !== undefined) target.value = value;
-  const event = new Event(type, { bubbles: true, cancelable: true });
+  const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), fields);
   Object.defineProperty(event, 'target', { value: target });
   await act(async () => { container.dispatchEvent(event); });
 }
@@ -159,6 +166,97 @@ async function fire(type: string, match: (element: TestElement) => boolean, valu
 const press = (text: string) => fire('click', element => element.tagName === 'BUTTON' && element.text.includes(text));
 const submit = () => fire('submit', element => element.tagName === 'FORM');
 const disclosure = (title: string) => container.find(element => element.tagName === 'DETAILS' && element.text.includes(title));
+
+async function renderAnswerSlots() {
+  const changes: string[] = [];
+  const onEnter = vi.fn();
+  function Answer() {
+    const [value, setValue] = useState('');
+    return createElement(CharacterSlotInput, {
+      compact: true, slotCount: 2, value, onEnter,
+      onChange: next => { changes.push(next); setValue(next); },
+    });
+  }
+  await act(async () => root.render(createElement(Answer)));
+  const input = container.find(element => element.tagName === 'INPUT');
+  if (!input) throw new Error('Missing answer input');
+  const send = (type: string, value?: string, fields?: InputEventInit & KeyboardEventInit) =>
+    fire(type, element => element === input, value, fields);
+  const slots = () => container.find(element => element.children.includes(input))?.children.slice(1).map(slot => slot.text);
+  return { input, send, slots, changes, onEnter };
+}
+
+it('advances past the marked character when composing 重 then 複 in two answer slots', async () => {
+  const { input, send, slots, changes } = await renderAnswerSlots();
+  for (const [phonetics, character] of [['ㄔㄨㄥˊ', '重'], ['ㄈㄨˋ', '複']]) {
+    const prefix = input.value.slice(0, input.selectionStart);
+    const suffix = input.value.slice(input.selectionEnd);
+    await send('compositionstart');
+    await send('input', prefix + phonetics + suffix, { isComposing: true, inputType: 'insertCompositionText' });
+    input.setSelectionRange(prefix.length, prefix.length + character.length);
+    await send('input', prefix + character + suffix, { isComposing: true, inputType: 'insertCompositionText' });
+    expect([input.selectionStart, input.selectionEnd]).toEqual([prefix.length, prefix.length + character.length]);
+    await send('compositionend', undefined, { data: character });
+  }
+  expect(input.value).toBe('重複');
+  expect(slots()).toEqual(['重', '複']);
+  expect(changes).toEqual(['重', '重複']);
+});
+
+it('keeps Zhuyin drafts intact and out of the answer across different final input orders', async () => {
+  const { input, send, slots, changes, onEnter } = await renderAnswerSlots();
+  await send('compositionstart');
+  await send('input', 'ㄔㄨㄥˊ');
+  expect(input.value).toBe('ㄔㄨㄥˊ');
+  expect(slots()).toEqual(['', '']);
+  expect(changes).toEqual([]);
+  await send('compositionend', undefined, { data: '重' });
+  await send('input', '重', { inputType: 'insertFromComposition' });
+  await send('keydown', undefined, { key: 'Enter', keyCode: 229 });
+  await send('input', '重ㄈㄨ', { isComposing: true });
+  await send('input', '重ㄈㄨˋ', { inputType: 'insertCompositionText' });
+  expect(input.value).toBe('重ㄈㄨˋ');
+  expect(slots()).toEqual(['重', '']);
+  expect(changes).toEqual(['重']);
+  await send('keydown', undefined, { key: 'Enter' });
+  expect(onEnter).not.toHaveBeenCalled();
+  await send('compositionend', '重複', { data: '複' });
+  await send('input', '重複', { inputType: 'insertCompositionText', isComposing: false });
+  expect(slots()).toEqual(['重', '複']);
+  expect(changes).toEqual(['重', '重複']);
+  await send('keydown', undefined, { key: 'Enter' });
+  expect(onEnter).toHaveBeenCalledOnce();
+});
+
+it('preserves the prefix for a candidate-only commit but honors an explicit replacement', async () => {
+  const { input, send, slots } = await renderAnswerSlots();
+  await send('input', '重');
+  input.setSelectionRange(1, 1);
+  await send('compositionstart');
+  await send('input', 'ㄈㄨˋ', { isComposing: true });
+  await send('compositionend', '複', { data: '複' });
+  expect(slots()).toEqual(['重', '複']);
+  input.setSelectionRange(0, 2);
+  await send('compositionstart');
+  await send('compositionend', '重', { data: '重' });
+  expect(slots()).toEqual(['重', '']);
+});
+
+it('accepts a whole phrase on a final native input and resumes ordinary editing', async () => {
+  const { input, send, changes, slots } = await renderAnswerSlots();
+  await send('compositionstart');
+  await send('input', '重ㄈㄨˋ', { isComposing: true });
+  await send('input', '重複', { inputType: 'insertFromComposition', isComposing: false });
+  expect(slots()).toEqual(['重', '複']);
+  await send('input', '重', { inputType: 'deleteContentBackward' });
+  input.setSelectionRange(1, 1);
+  await send('compositionstart');
+  await send('input', '重ㄈㄨˋ', { isComposing: true });
+  await send('compositionend', '重', { data: '' });
+  expect(changes).toEqual(['重複', '重']);
+  await send('input', '重 複多', { inputType: 'insertFromPaste' });
+  expect(input.value).toBe('重複');
+});
 
 it('hides fullscreen when unavailable and keeps it off on rejection', async () => {
   await act(async () => root.render(createElement(FullscreenButton)));

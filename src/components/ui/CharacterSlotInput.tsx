@@ -47,7 +47,8 @@ export function CharacterSlotInput({
   const inputRef = useRef<HTMLInputElement>(null);
   const reading = useReading();
   const [focused, setFocused] = useState(false);
-  const [isComposing, setIsComposing] = useState(false);
+  const compositionStart = useRef<number | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
 
   if (mode === 'TEXT') {
     return (
@@ -82,21 +83,27 @@ export function CharacterSlotInput({
   const visibleSlots = Math.max(slotCount, allowOverflow ? chars.length : slotCount);
   const activeIndex = Math.min(chars.length, Math.max(0, visibleSlots - 1));
 
-  const handleChange = (raw: string, composing: boolean) => {
+  const commit = (raw: string) => {
+    setDraft(null);
+    let next: string;
     if (filterInput) {
-      onChange(filterInput(raw));
-      return;
-    }
-    const next = uppercase ? raw.toUpperCase() : raw;
-    if (composing) {
-      onChange(next);
-      return;
-    }
-    const clean = next.replace(/\s+/g, '');
-    if (!allowOverflow) {
-      onChange(Array.from(clean).slice(0, slotCount).join(''));
+      next = filterInput(raw);
     } else {
-      onChange(clean);
+      const clean = (uppercase ? raw.toUpperCase() : raw).replace(/\s+/g, '');
+      next = allowOverflow ? clean : Array.from(clean).slice(0, slotCount).join('');
+    }
+    if (next !== value) onChange(next);
+    return next;
+  };
+
+  const finishComposition = (input: HTMLInputElement, candidate = '') => {
+    const appending = compositionStart.current === value.length;
+    compositionStart.current = null;
+    const raw = input.value;
+    const hasFullAnswer = raw.startsWith(value) && raw.endsWith(candidate);
+    const answer = commit(appending && candidate && !hasFullAnswer ? value + candidate : raw);
+    if (!continuous && input.selectionStart !== answer.length) {
+      input.setSelectionRange(answer.length, answer.length);
     }
   };
 
@@ -115,7 +122,7 @@ export function CharacterSlotInput({
           ref={inputRef}
           id={id}
           type="text"
-          value={value}
+          value={draft ?? value}
           disabled={disabled}
           autoComplete="off"
           autoCapitalize={uppercase ? 'characters' : 'off'}
@@ -127,14 +134,27 @@ export function CharacterSlotInput({
           className={continuous ? 'field-input' : 'absolute inset-0 w-full h-full opacity-0 cursor-text z-10'}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          onCompositionStart={() => setIsComposing(true)}
-          onCompositionEnd={(e) => {
-            setIsComposing(false);
-            handleChange(e.currentTarget.value, false);
+          onCompositionStart={({ currentTarget }) => {
+            compositionStart.current = currentTarget.selectionStart ?? currentTarget.value.length;
+            setDraft(currentTarget.value);
           }}
-          onChange={(e) => handleChange(e.target.value, isComposing)}
+          onCompositionEnd={({ currentTarget, data }) => finishComposition(currentTarget, data)}
+          onChange={({ currentTarget, nativeEvent }) => {
+            const inputType = 'inputType' in nativeEvent ? nativeEvent.inputType : undefined;
+            const composing = 'isComposing' in nativeEvent && nativeEvent.isComposing;
+            const nativeDraft = (composing || inputType === 'insertCompositionText') && currentTarget.value !== value;
+            if (inputType === 'insertFromComposition' && !composing) {
+              const candidate = 'data' in nativeEvent && typeof nativeEvent.data === 'string' ? nativeEvent.data : '';
+              finishComposition(currentTarget, candidate);
+            } else if (compositionStart.current !== null || nativeDraft) {
+              setDraft(currentTarget.value);
+            } else {
+              commit(currentTarget.value);
+            }
+          }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !isComposing && !e.nativeEvent.isComposing && onEnter) {
+            if (e.key === 'Enter' && compositionStart.current === null && draft === null
+              && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 && onEnter) {
               e.preventDefault();
               onEnter();
             }
@@ -164,8 +184,8 @@ export function CharacterSlotInput({
           );
         })}
       </div>
-      {isComposing && (
-        <p className="text-xs text-[var(--ink-muted)]"><Reading>組字中：</Reading>{value}</p>
+      {draft !== null && (
+        <p className="text-xs text-[var(--ink-muted)]"><Reading>組字中：</Reading>{draft}</p>
       )}
     </div>
   );
