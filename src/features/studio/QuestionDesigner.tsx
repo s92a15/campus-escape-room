@@ -17,7 +17,7 @@ export interface QuestionWork {
   draft?: { previous: string; generated: string; prompts: AiFieldAssistResult['imagePrompts'] };
 }
 
-interface QuestionDesignerProps extends Omit<ComponentProps<typeof QuestionMedia>, 'manual' | 'propPrompt'> {
+interface QuestionDesignerProps extends Omit<ComponentProps<typeof QuestionMedia>, 'manual' | 'plan'> {
   work: QuestionWork;
   onWork: (patch: QuestionWork) => void;
   onQuestion: (value: string) => void;
@@ -91,20 +91,25 @@ export function QuestionDesigner({ work, onWork, onQuestion, ...media }: Questio
       <InlineAssist blueprint={blueprint} stage={stage} field="questionContent" label="解謎題目內容" htmlFor="question-content" onApply={applyDraft}/>
       <textarea ref={question} className="field-input" id="question-content" rows={4} value={stage.questionContent}
         placeholder="在這裡直接寫題目，或編輯 AI 草稿" onChange={event => onQuestion(event.target.value)}/>
-      <p className="question-note">確認題目後，請到「答案」設定正解。圖片提示詞可複製到生圖工具使用。</p>
+      <p className="question-note">確認題目後，請到「答案」設定正解。道具分層生圖，數量與位置留到後製。</p>
+      <p><strong>道具拆解：</strong>{prompts.breakdown}</p>
       <div className="question-prompts">
+        <CopyPrompt label="底圖提示詞" text={prompts.base}/>
         <CopyPrompt label="道具圖片提示詞" text={prompts.prop}/>
+        <CopyPrompt label="干擾層提示詞" text={prompts.distractors}/>
         <CopyPrompt label="關卡圖片提示詞" text={prompts.stage}/>
       </div>
+      <p className="question-note"><strong>後製合成：</strong>{prompts.assembly}</p>
+      <p className="question-note"><strong>複用防呆：</strong>{prompts.reuse}</p>
       <section id="stage-props" tabIndex={-1} aria-label="道具工坊">
         <Suspense fallback={<p role="status">正在載入道具工坊…</p>}>
-          <PropWorkshop blueprint={blueprint} stage={stage} propPrompt={prompts.prop}
+          <PropWorkshop blueprint={blueprint} stage={stage} plan={prompts}
             onUpdateProps={update => setBlueprint(current => current.stages.some(item => item.id === stage.id)
               ? { ...current, props: update(current.props) } : current)}/>
         </Suspense>
       </section>
     </section>
 
-    <QuestionMedia {...media} manual={manual} propPrompt={prompts.prop}/>
+    <QuestionMedia {...media} manual={manual} plan={prompts}/>
   </>;
 }

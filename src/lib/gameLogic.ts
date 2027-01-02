@@ -1,3 +1,4 @@
+import { isReusableArt } from '../../supabase/functions/ai-copilot/art';
 import type {
   AntiCheatConfig,
   BroadcastMessage,
@@ -293,6 +294,12 @@ export function sortLeaderboard(entries: LeaderboardEntry[]): LeaderboardEntry[]
   });
 }
 
+export function printableLayers(prop: Pick<PropAsset, 'usageType' | 'clueSpec' | 'aspectRatio'>) {
+  if (prop.usageType !== 'PRINTABLE_POSTER' || prop.clueSpec.length !== 3 || !prop.clueSpec.every(isReusableArt)) return;
+  const [library, base, distractors] = prop.clueSpec.map(prompt => prompt.replace(/\b(?:3:4|4:3|1:1|16:9)\b/g, prop.aspectRatio));
+  return { library, base, distractors };
+}
+
 export function buildPropImagePrompt(
   prop: Pick<PropAsset, 'title' | 'usageType' | 'clueSpec' | 'aspectRatio' | 'textOverlayMode' | 'overlayText'>,
   blueprint: Pick<GameBlueprint, 'themeId' | 'styleAnchor' | 'targetAudience'>,
@@ -300,7 +307,14 @@ export function buildPropImagePrompt(
 ): { promptEn: string; negativePrompt: string } {
   const theme = THEMES[blueprint.themeId];
   const anchor = blueprint.styleAnchor.trim() || theme.styleAnchor;
-  const cluePart = prop.clueSpec.length > 0 ? `Key visual clues that must be clearly depicted: ${prop.clueSpec.join('; ')}.` : '';
+  const printable = prop.usageType === 'PRINTABLE_POSTER';
+  const layers = printableLayers(prop);
+  const title = printable ? '' : prop.title;
+  const style = layers ? '' : printable && !isReusableArt(anchor) ? theme.englishName : anchor;
+  const clues = printable
+    ? layers?.library ?? 'Reusable A4 cutout assets mixed with varied distractors, flat front view, plain solid background for removal, cut margins and bleed. No fixed layout, groupings, hands, tabletop or 3D render.'
+    : prop.clueSpec.join(format === 'tagged' ? ', ' : '; ');
+  const cluePart = !printable && clues ? `Key visual clues that must be clearly depicted: ${clues}.` : clues;
   const usageDesc =
     prop.usageType === 'BADGE'
       ? 'Clean centered emblem icon suitable for a collectible game badge.'
@@ -319,9 +333,9 @@ export function buildPropImagePrompt(
 
   if (format === 'tagged') {
     const promptEn = [
-      prop.title,
-      anchor,
-      prop.clueSpec.join(', '),
+      title,
+      style,
+      clues,
       prop.textOverlayMode === 'BLANK_ZONE_OVERLAY' ? 'blank clean center space for overlay' : 'no text',
       'high contrast, print-ready',
       `--ar ${prop.aspectRatio}`,
@@ -332,7 +346,7 @@ export function buildPropImagePrompt(
     return { promptEn, negativePrompt };
   }
 
-  const promptEn = [usageDesc, prop.title + '.', cluePart, `Visual style: ${anchor}.`, textRule, ratioDesc]
+  const promptEn = [usageDesc, title && `${title}.`, cluePart, style && `Visual style: ${style}.`, textRule, ratioDesc]
     .filter(Boolean)
     .join(' ');
   return { promptEn, negativePrompt };

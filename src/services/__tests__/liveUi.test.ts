@@ -22,6 +22,7 @@ import { startOfflineGame } from '../offlineGame';
 import { ProjectorPage } from '../../features/projector/ProjectorPage';
 import { SEED_ROOM_CODE, SEED_ROOM_ID } from '../../data/seedBlueprint';
 import { backend } from '../backend';
+import { questionImagePrompts } from '../questionProps';
 
 const camera = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), scanFile: vi.fn() }));
 vi.mock('html5-qrcode', () => ({
@@ -1706,14 +1707,23 @@ it('由白話想法產生可編輯的題目，分開複製兩種提示詞，切�
   const instruction = '我想讓學生數一數牆上的海星';
   await fire('input', idea, instruction);
   await exactButton('AI 產生題目草稿');
-  expect(container.find(question)?.value).toContain('牆上的海星');
+  expect(container.find(question)?.value).toMatch(/牆.*五.*伸/);
+  expect(container.find(question)?.value).not.toMatch(/海星|數一數/);
+  expect(container.find(labelled('道具圖片提示詞'))?.value).toMatch(/shells.*starfish/);
+  expect(container.text).toMatch(/道具拆解.*後製合成.*複用防呆/s);
   expect(container.find(question)?.value).not.toBe(instruction);
   await fire('input', question, '灰牆上有幾顆藍色海星？');
   expect(container.find(labelled('玩家預覽'))?.text).toContain('灰牆上有幾顆藍色海星？');
   await fire('click', labelled('複製道具圖片提示詞'));
   await fire('click', labelled('複製關卡圖片提示詞'));
-  expect(writeText).toHaveBeenNthCalledWith(1, expect.stringMatching(/A4.*藍色海星/));
-  expect(writeText).toHaveBeenNthCalledWith(2, expect.stringMatching(/4:3.*藍色海星/));
+  expect(writeText).toHaveBeenNthCalledWith(1, expect.stringMatching(/starfish.*A4/));
+  expect(writeText).toHaveBeenNthCalledWith(2, expect.stringMatching(/4:3.*牆/));
+  expect(writeText.mock.calls[1][0]).not.toContain('海星');
+  await fire('click', labelled('複製底圖提示詞'));
+  await fire('click', labelled('複製干擾層提示詞'));
+  expect(writeText).toHaveBeenNthCalledWith(3, expect.stringContaining('blank background'));
+  expect(writeText).toHaveBeenNthCalledWith(4, expect.stringContaining('Dense mixed'));
+  for (const index of [0, 2, 3]) expect(writeText.mock.calls[index][0]).not.toMatch(/後製|拆解|答案|海星/);
   writeText.mockRejectedValueOnce(new Error());
   await fire('click', labelled('複製道具圖片提示詞'));
   expect(container.text).toContain('手動複製');
@@ -1741,7 +1751,10 @@ it('原地改寫保留 AI 的道具規格，工坊與手動改題使用當下這
   await act(async () => { await vi.dynamicImportSettled(); });
   const question = (element: TestElement) => element.id === 'question-content';
   await fire('input', question, '骰子下面藏了什麼？');
-  const imagePrompts = { prop: 'A4 骰子展開圖，每面印一枚不同的金色葉紋。', stage: '4:3 林間的遊戲桌。' };
+  const imagePrompts = {
+    ...questionImagePrompts(blueprint, blueprint.stages[0], '骰子下面藏了什麼？'),
+    prop: 'A4 cutout library of golden leaf motifs and varied botanical distractors.', stage: '4:3 林間的遊戲區。',
+  };
   vi.spyOn(backend, 'runFieldAssist').mockResolvedValueOnce({
     suggestions: ['桌面吻住了哪一片葉？'], imagePrompts, providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false,
   });
@@ -1749,12 +1762,23 @@ it('原地改寫保留 AI 的道具規格，工坊與手動改題使用當下這
   expect(container.find(labelled('道具圖片提示詞'))?.value).toBe(imagePrompts.prop);
   expect(container.find(labelled('關卡圖片提示詞'))?.value).toBe(imagePrompts.stage);
   await press('AI 規劃新道具');
-  expect(container.find(labelled('生圖提示詞'))?.value).toContain('金色葉紋');
+  expect(container.find(labelled('生圖提示詞'))?.value).toContain('golden leaf');
+  expect(container.find(labelled('工坊底圖提示詞'))?.value).toBe(imagePrompts.base);
+  expect(container.find(labelled('工坊干擾層提示詞'))?.value).toBe(imagePrompts.distractors);
+  await exactButton('參數標籤');
+  expect(container.find(labelled('生圖提示詞'))?.value).toMatch(/golden leaf.*--ar/);
+  expect(container.find(labelled('生圖提示詞'))?.value).not.toMatch(/Dense mixed|blank background|後製合成/);
+  await exactButton('16:9');
+  for (const label of ['生圖提示詞', '工坊底圖提示詞', '工坊干擾層提示詞']) {
+    expect(container.find(labelled(label))?.value).toContain('16:9');
+    expect(container.find(labelled(label))?.value).not.toContain('3:4');
+  }
   await fire('input', question, '牆上的動物各藏了幾顆糖？');
-  expect(container.find(labelled('道具圖片提示詞'))?.value).not.toContain('骰子');
+  expect(container.find(labelled('道具圖片提示詞'))?.value).not.toContain('golden leaf');
   await fire('click', labelled('儲存劇本'));
   const saved = await backend.getBlueprint(blueprint.id);
-  expect(saved?.props[0]).toMatchObject({ promptZh: imagePrompts.prop, textOverlayMode: 'NO_TEXT' });
+  expect(saved?.props[0]).toMatchObject({ clueSpec: [imagePrompts.prop, imagePrompts.base, imagePrompts.distractors], textOverlayMode: 'NO_TEXT' });
+  expect(saved?.props[0].promptZh).toMatch(/道具拆解.*複用防呆/s);
   expect(saved?.props[0].printNote).toMatch(/裁.*摺.*黏/);
 });
 

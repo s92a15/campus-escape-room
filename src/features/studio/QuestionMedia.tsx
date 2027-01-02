@@ -4,7 +4,7 @@ import { downloadBlob, generateId } from '../../lib/gameLogic';
 import { printableProp } from '../../services/questionProps';
 import { errorMessage, useAction } from '../../lib/useAction';
 import { backend } from '../../services/backend';
-import type { GameBlueprint, MediaAttachment, PropAsset, StageBlueprint } from '../../types/domain';
+import type { GameBlueprint, MediaAttachment, PropAsset, PropPlan, StageBlueprint } from '../../types/domain';
 
 export type LinkInputs = { linkTitle?: string; linkUrl?: string };
 
@@ -13,7 +13,7 @@ interface QuestionMediaProps {
   stage: StageBlueprint;
   setBlueprint: Dispatch<SetStateAction<GameBlueprint>>;
   manual?: boolean;
-  propPrompt: string;
+  plan: PropPlan;
   inputs: LinkInputs;
   onInputs: (patch: LinkInputs) => void;
 }
@@ -53,7 +53,7 @@ function restoreAt<Item>(items: Item[], index: number, item: Item) {
   return [...items.slice(0, index), item, ...items.slice(index)];
 }
 
-export function QuestionMedia({ blueprint, stage, setBlueprint, manual, propPrompt, inputs, onInputs }: QuestionMediaProps) {
+export function QuestionMedia({ blueprint, stage, setBlueprint, manual, plan, inputs, onInputs }: QuestionMediaProps) {
   const { linkTitle = '', linkUrl = '' } = inputs;
   const [error, setError] = useState('');
   const [removed, setRemoved] = useState<RemovedMedia>();
@@ -79,7 +79,7 @@ export function QuestionMedia({ blueprint, stage, setBlueprint, manual, propProm
       if (!file.size || !type || (target !== 'file' && type !== 'image')) {
         throw new Error(target === 'file' ? '請選擇非空白的圖片、音訊或 PDF 檔。' : '請選擇非空白的圖片檔。');
       }
-      const prop = target === 'poster' ? printableProp(blueprint, stage, propPrompt, file.name)
+      const prop = target === 'poster' ? printableProp(blueprint, stage, plan, file.name)
         : typeof target === 'object' ? target : undefined;
       const folder = `${prop ? 'props' : 'clues'}/${blueprint.id}/${stage.id}`;
       const url = await backend.uploadMediaFile(file, folder);

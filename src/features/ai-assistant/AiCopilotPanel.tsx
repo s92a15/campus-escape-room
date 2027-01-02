@@ -2,13 +2,14 @@ import { useState } from 'react';
 import { CircleAlert, CircleCheck, ShieldCheck, Sparkles, TriangleAlert } from 'lucide-react';
 import type { PublishIssue } from '../../lib/blueprint';
 import { backend } from '../../services/backend';
-import { buildPropImagePrompt } from '../../lib/gameLogic';
+import { buildPropImagePrompt, printableLayers } from '../../lib/gameLogic';
 import type {
   AiQaIssue,
   AiQaReport,
   AspectRatioOption,
   GameBlueprint,
   PropAsset,
+  PropPlan,
   StageBlueprint,
 } from '../../types/domain';
 import { showError } from '../../lib/useAction';
@@ -17,17 +18,17 @@ import { CopyPrompt } from './CopyPrompt';
 interface PropWorkshopProps {
   blueprint: GameBlueprint;
   stage: StageBlueprint;
-  propPrompt: string;
+  plan: PropPlan;
   onUpdateProps: (update: (props: PropAsset[]) => PropAsset[]) => void;
 }
 
-export function PropWorkshop({ blueprint, stage, propPrompt, onUpdateProps }: PropWorkshopProps) {
+export function PropWorkshop({ blueprint, stage, plan, onUpdateProps }: PropWorkshopProps) {
   const [promptFormat, setPromptFormat] = useState<'natural' | 'tagged'>('natural');
 
   const stageProps = blueprint.props.filter((p) => p.stageId === stage.id);
 
   const handlePlanProps = async () => {
-    const suggested = await backend.planStageProps(blueprint, stage, propPrompt);
+    const suggested = await backend.planStageProps(blueprint, stage, plan);
     onUpdateProps(props => [...props, ...suggested]);
   };
 
@@ -59,6 +60,7 @@ export function PropWorkshop({ blueprint, stage, propPrompt, onUpdateProps }: Pr
       ) : (
         stageProps.map((prop) => {
           const { promptEn } = buildPropImagePrompt(prop, blueprint, promptFormat);
+          const layers = printableLayers(prop);
           return (
             <details key={prop.id} className="prop-sheet">
               <summary className="cursor-pointer font-bold text-sm">
@@ -141,11 +143,16 @@ export function PropWorkshop({ blueprint, stage, propPrompt, onUpdateProps }: Pr
                   </div>
                 </div>
                 <CopyPrompt label="生圖提示詞" text={promptEn}/>
+                {layers && <div className="question-prompts">
+                  <CopyPrompt label="工坊底圖提示詞" text={layers.base}/>
+                  <CopyPrompt label="工坊干擾層提示詞" text={layers.distractors}/>
+                </div>}
               </div>
 
               <div className="text-xs text-[var(--ink-muted)] bg-[var(--surface-muted)] p-2.5 rounded-[var(--radius-sm)]">
-                <p className="font-semibold text-[var(--ink)] mb-1">中文對照</p>
-                <p>{prop.promptZh}</p>
+                <p className="font-semibold text-[var(--ink)] mb-1">{layers ? '製作說明' : '中文對照'}</p>
+                <p className="whitespace-pre-line">{prop.promptZh}</p>
+                {layers && <p>{prop.printNote}</p>}
               </div>
 
               </div>

@@ -16,6 +16,7 @@ import type {
   Player,
   PlayerSessionState,
   PropAsset,
+  PropPlan,
   RoomSession,
   RoomStatus,
   StageBlueprint,
@@ -28,7 +29,7 @@ import { checkPublishable } from '../lib/blueprint';
 import { answerResult, offlineKit, parseLeaderboard, parsePlayerState, playerSession, stageActionResult } from '../lib/contracts';
 import { aiFailure, invalidResponse, parseSuggestions } from '../../supabase/functions/ai-copilot/contract';
 import { localAdapter } from './localAdapter';
-import { fieldAssistPrompt } from './fieldAssist';
+import { fieldAssistPrompt, questionImagePrompts } from './fieldAssist';
 import { prepareNewBlueprint } from './importBlueprint';
 import * as z from 'zod/v4/mini';
 
@@ -612,14 +613,17 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       if (failure.success) throw new Error(failure.data.message);
       const result = parseSuggestions(data, req.field);
       if (!result) throw new Error(invalidResponse);
+      if (req.field === 'questionContent' && req.stage && !result.imagePrompts) {
+        result.imagePrompts = questionImagePrompts(req.blueprint, req.stage, req.userPrompt || req.stage.questionContent || result.suggestions[0]);
+      }
       return {
         ...result, providerLabel: result.providerLabel ?? 'AI 助手',
         fallbackPrompt: result.fallbackPrompt ?? userPrompt, isFallbackCopyOnly: false,
       };
     },
 
-    async planStageProps(blueprint: GameBlueprint, stage: StageBlueprint, propPrompt?: string): Promise<PropAsset[]> {
-      return localAdapter.planStageProps(blueprint, stage, propPrompt);
+    async planStageProps(blueprint: GameBlueprint, stage: StageBlueprint, plan?: PropPlan): Promise<PropAsset[]> {
+      return localAdapter.planStageProps(blueprint, stage, plan);
     },
 
     async runBlueprintQa(blueprint: GameBlueprint): Promise<AiQaReport> {

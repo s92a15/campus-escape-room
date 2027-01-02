@@ -39,6 +39,7 @@ import type {
   PlayerSafeStageView,
   PlayerSessionState,
   PropAsset,
+  PropPlan,
   RoomSession,
   RoomStatus,
   StageBlueprint,
@@ -1186,8 +1187,8 @@ const local: BackendAdapter = {
     };
   },
 
-  async planStageProps(blueprint: GameBlueprint, stage: StageBlueprint, propPrompt?: string): Promise<PropAsset[]> {
-    return [printableProp(blueprint, stage, propPrompt)];
+  async planStageProps(blueprint: GameBlueprint, stage: StageBlueprint, plan?: PropPlan): Promise<PropAsset[]> {
+    return [printableProp(blueprint, stage, plan)];
   },
 
   async runBlueprintQa(blueprint: GameBlueprint): Promise<AiQaReport> {

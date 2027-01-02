@@ -388,12 +388,22 @@ export type AiFieldAssistRequest = {
   }
 );
 
+export interface PropPlan {
+  kind: 'count' | 'dice' | 'solid' | 'overlay' | 'cards' | 'map' | 'detail';
+  base: string;
+  prop: string;
+  distractors: string;
+  breakdown: string;
+  assembly: string;
+  reuse: string;
+}
+
 export interface AiFieldAssistResult {
   providerLabel: string;
   fallbackPrompt: string;
   isFallbackCopyOnly: boolean;
   suggestions: string[];
-  imagePrompts?: { prop: string; stage: string };
+  imagePrompts?: PropPlan & { stage: string };
   hintsDraft?: { title: string; content: string; unlockDelaySec: number; penaltyPoints: number }[];
   answersDraft?: string[];
   note?: string;
@@ -549,7 +559,7 @@ export interface BackendAdapter {
   getAiSettings(): Promise<HostAiSettings>;
   saveAiSettings(settings: HostAiSettings): Promise<HostAiSettings>;
   runFieldAssist(req: AiFieldAssistRequest): Promise<AiFieldAssistResult>;
-  planStageProps(blueprint: GameBlueprint, stage: StageBlueprint, propPrompt?: string): Promise<PropAsset[]>;
+  planStageProps(blueprint: GameBlueprint, stage: StageBlueprint, plan?: PropPlan): Promise<PropAsset[]>;
   runBlueprintQa(blueprint: GameBlueprint): Promise<AiQaReport>;
   // Realtime subscription
   subscribeRoom(roomId: string, onChange: () => void, audience?: 'host' | 'player', onDisconnect?: () => void): () => void;
