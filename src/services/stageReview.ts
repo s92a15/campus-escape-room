@@ -1,5 +1,5 @@
-import { echo, hasQuestionSteps } from '../../supabase/functions/ai-copilot/contract';
-import { derivationProblem, deriveAnswer, fieldProblems, leaksAnswer, themeProblem, titleKey, type PuzzleFacts } from '../../supabase/functions/ai-copilot/puzzle';
+import { echo, writingWarnings } from '../../supabase/functions/ai-copilot/contract';
+import { derivationProblem, deriveAnswer, fieldProblems, fieldWarnings, leaksAnswer, stageMechanism, titleKey, type PuzzleFacts } from '../../supabase/functions/ai-copilot/puzzle';
 import { specAnswers } from '../../supabase/functions/ai-copilot/spec';
 import { computeAnswerSlotCount } from '../lib/gameLogic';
 import type { AiFieldAssistRequest, AiFieldAssistResult, GameBlueprint, StageBlueprint } from '../types/domain';
@@ -24,42 +24,39 @@ const labels = {
   propPrompt: '道具', acceptedAnswers: '正解', routeRiddle: '抵達謎語', routeHint: '抵達提示', hintContent: '提示', explanation: '解析',
 };
 type ReviewField = keyof typeof labels;
-export type Finding = { field: ReviewField; label: string; problem: string; index: number };
+export type Finding = { field: ReviewField; label: string; problem: string; index: number; severity: 'error' | 'warning' };
 
 export function reviewStage(blueprint: GameBlueprint, stage?: StageBlueprint) {
   const issues: Finding[] = [];
-  function add(field: ReviewField, problem: string, index = 0) {
+  function add(field: ReviewField, problem: string, index = 0, severity: Finding['severity'] = 'error') {
     const label = field === 'hintContent' || field === 'routeHint' ? `${labels[field]} ${index + 1}` : labels[field];
-    issues.push({ field, label, problem, index });
+    issues.push({ field, label, problem, index, severity });
   }
   if (!stage) {
     const answers = blueprint.stages.flatMap(item => item.puzzleSpec ? [item.puzzleSpec.answer, ...item.acceptedAnswers] : item.acceptedAnswers);
     for (const field of ['scriptTitle', 'scriptDescription'] as const) {
-      const title = field === 'scriptTitle';
-      const value = title ? blueprint.title : blueprint.description;
+      const value = field === 'scriptTitle' ? blueprint.title : blueprint.description;
       if (!value.trim()) continue;
       if (leaksAnswer(value, answers)) add(field, '內容洩漏正解');
-      if (echo(value)) add(field, '內容是指令而非成稿');
-      const problem = themeProblem(value, blueprint.stages);
-      if (problem) add(field, problem);
-      if (title && blueprint.stages.some(item => titleKey(item.title) === titleKey(value))) add(field, '與關名相同');
+      else if (echo(value, '', undefined, field)) add(field, '內容是指令而非成稿');
+      else for (const problem of writingWarnings(field, value, blueprint.stages)) add(field, problem, 0, 'warning');
     }
     return issues;
   }
   const facts = puzzleFacts(blueprint, stage);
   function check(field: ReviewField, value: string, index = 0) {
     if (!value.trim()) return;
-    if (echo(value)) add(field, '內容是指令而非成稿', index);
+    if (echo(value, '', facts.questionIdea, field)) add(field, '內容是指令而非成稿', index);
     for (const problem of fieldProblems(field, value, facts)) add(field, problem, index);
+    for (const problem of [...writingWarnings(field, value), ...fieldWarnings(field, value, facts)]) add(field, problem, index, 'warning');
   }
   if (stage.title.trim() && blueprint.stages.some(item => item.id !== stage.id && titleKey(item.title) === titleKey(stage.title))) add('stageTitle', '與其他關卡重名');
   check('stageTitle', stage.title);
   check('routeRiddle', stage.routeRiddle);
   stage.routeHints.forEach((hint, index) => check('routeHint', hint.content, index));
   check('questionContent', stage.questionContent);
-  if (hasQuestionSteps(stage.questionContent)) add('questionContent', '謎面含操作步驟');
   const design = blueprint.props.find(prop => prop.stageId === stage.id && prop.isDesign);
-  if (facts.questionIdea.trim() || stage.puzzleSpec) {
+  if (facts.questionIdea.trim() || stage.puzzleSpec || stageMechanism(facts).kind === 'order') {
     const prompt = design?.promptZh ?? (stage.puzzleSpec ? '' : facts.props.join('\n'));
     check('propPrompt', prompt);
     if (stage.questionContent.trim() && !prompt.trim()) add('propPrompt', '尚無可核對的道具配置');

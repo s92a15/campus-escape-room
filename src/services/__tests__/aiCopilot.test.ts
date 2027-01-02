@@ -132,11 +132,16 @@ it('模擬正式介面從三個想法到規格、題目、道具、提示、解�
     expect(html).toContain(scenario.spec.format.type === 'digits' ? '位數字' : '格文字');
     expect(html).not.toContain(scenario.spec.answer);
   }
-  const { turns, assist } = simulateModel([suggestion('羽翼之謎'), suggestion('羽翼與書脊的暗語'), suggestion('請撰寫讓玩家入局的簡介。'), suggestion('書脊微光下，遺失的名牌牽動了羽翼的命運。')]);
+  const { turns, assist } = simulateModel([suggestion('羽翼與書脊的暗語'), suggestion('羽翼、書脊與名牌的暗語'), suggestion('請撰寫讓玩家入局的簡介。'), suggestion('書脊微光下，遺失的名牌牽動了羽翼的命運。')]);
   blueprint.title = (await assist({ field: 'scriptTitle', blueprint })).suggestions[0];
-  blueprint.description = (await assist({ field: 'scriptDescription', blueprint })).suggestions[0];
-  expect(turns[1].system).toContain('多數關卡');
   expect(blueprint.title).toBe('羽翼與書脊的暗語');
+  expect(turns).toHaveLength(1);
+  expect(turns[0].system).toContain('每一關');
+  const [issue] = reviewStage(blueprint);
+  expect(issue).toMatchObject({ field: 'scriptTitle', severity: 'warning', problem: expect.stringContaining('第 3 關') });
+  const request = repairRequest(blueprint, undefined, issue);
+  blueprint.title = applyRepair(blueprint, undefined, issue, await assist(request)).title;
+  blueprint.description = (await assist({ field: 'scriptDescription', blueprint })).suggestions[0];
   expect(blueprint.description).toContain('遺失的名牌');
   for (const turn of turns) expect(turn.input.stages).toMatchObject(blueprint.stages.map(({ title, puzzleSpec }) => ({ title, puzzleSpec })));
   expect(reviewStage(blueprint)).toEqual([]);
@@ -153,6 +158,123 @@ it.each(scenarios)('規格錯解不能進入衍生步驟：$idea', async scenari
   await expect(designPuzzle(blueprint, stage, assist, {})).rejects.toThrow(/已重試一次.*驗算不符/);
   expect(turns.map(turn => turn.input.field)).toEqual(['puzzleSpec', 'puzzleSpec']);
   expect(stage.acceptedAnswers).toEqual([]);
+});
+
+it.each([
+  [1, '書櫃左側的書脊並肩，開頭的微光從左至右相連。', '書架右邊，角落的影子在等誰？'],
+  [2, '小美排在小安的後面，小明比小安更早抵達。名牌在桌子旁邊。', '請到牆上找找，誰把歲月摺進了影子？'],
+] as const)('模擬真模型：第 %i 組可用的謎面與抵達謎語一次填入，不為空間詞、別名或已知顏色重試', async (index, question, riddle) => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = blueprint.stages[0];
+  const scenario = scenarios[index];
+  stage.locationNote = '門口、書架及書桌，綠色';
+  stage.questionIdea = `${scenario.idea}藍色背景。`;
+  const { assist, turns } = simulateModel([
+    { puzzleSpec: scenario.spec }, suggestion(question), suggestion(`黃色紙張。${scenario.layout}`),
+    suggestion(riddle), suggestion('門口牆上，綠色、黃色和藍色的影子在角落相遇。'),
+  ]);
+  const { patch, prompt } = await designPuzzle(blueprint, stage, assist, {});
+  Object.assign(stage, patch);
+  blueprint.props = designProps(blueprint, stage, prompt);
+  stage.routeRiddle = (await assist({ field: 'routeRiddle', blueprint, stage })).suggestions[0];
+  const hint = await assist({ field: 'routeHint', blueprint, stage });
+  expect(hint.warnings ?? []).toEqual([]);
+  expect(stage.questionContent).toBe(question);
+  expect(stage.routeRiddle).toBe(riddle);
+  expect(reviewStage(blueprint, stage)).toEqual([]);
+  expect(turns).toHaveLength(5);
+  expect(privileged).toHaveBeenCalledTimes(5);
+});
+
+it('缺書名時明列要補的書與全部書名，修好後即使有連續軟警告也可保存、發布及一鍵重生', async () => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = blueprint.stages[0];
+  const books = scenarios[1];
+  stage.questionIdea = books.idea;
+  stage.locationNote = '書架';
+  stage.title = books.title;
+  stage.puzzleHints = [{ ...blankHint(0), content: '書脊的祕密。' }];
+  blueprint.title = '書脊的微光';
+  blueprint.description = '書脊的微光留下了信。';
+  const { assist, turns } = simulateModel([
+    { puzzleSpec: books.spec }, suggestion(`噴水池旁，${books.question}`), suggestion(books.missing), suggestion(books.layout),
+    suggestion('雕像旁的影子在等誰？'), suggestion('風車旁的影子在等誰？'), suggestion('書櫃旁的影子在等誰？'),
+  ]);
+  const { patch, prompt } = await designPuzzle(blueprint, stage, assist, {});
+  Object.assign(stage, patch);
+  blueprint.props = designProps(blueprint, stage, prompt);
+  expect(turns[3].system).toMatch(/缺少書名：《河岸》.*原樣.*《星光》.*《河岸》.*《夜行》/s);
+  stage.routeRiddle = (await assist({ blueprint, field: 'routeRiddle', stage })).suggestions[0];
+  const [first] = reviewStage(blueprint, stage).filter(item => item.field === 'routeRiddle');
+  expect(first).toMatchObject({ severity: 'warning', problem: expect.stringMatching(/雕像.*書架/) });
+  const second = await assist(repairRequest(blueprint, stage, first));
+  expect(second.warnings?.join()).toContain('風車');
+  const updated = parseBlueprint(JSON.parse(JSON.stringify(applyRepair(blueprint, stage, first, second))));
+  const saved = updated.stages[0];
+  expect(saved.routeRiddle).toContain('風車');
+  expect(reviewStage(updated, saved).map(issue => issue.severity)).toEqual(['warning', 'warning']);
+  expect(publishIssues(updated)).toEqual([]);
+  const [next] = reviewStage(updated, saved);
+  const fixed = applyRepair(updated, saved, next, await assist(repairRequest(updated, saved, next)));
+  expect(reviewStage(fixed, fixed.stages[0]).map(issue => issue.field)).toEqual(['questionContent']);
+  expect(turns).toHaveLength(7);
+  expect(privileged).toHaveBeenCalledTimes(7);
+});
+
+it.each(['stageTitle', 'routeRiddle'] as const)('%s 的整段導航指令兩次均拒絕且不回填', async field => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = blueprint.stages[0];
+  const { assist, turns } = simulateModel([suggestion('前往圖書館，找出三本書。'), suggestion('請到書架旁完成任務。')]);
+  await expect(assist({ field, stage, blueprint })).rejects.toThrow(/已重試一次.*指令/);
+  expect(turns[1].system).toContain('前往');
+  expect(turns).toHaveLength(2);
+});
+
+it.each(['循著光走，誰把無聲的話排成一列？', '請到書香沉睡的地方，聽聽哪一頁在唱歌。', '前往光與影交會之處，誰在等你？', '請留意門口，無聲的守衛在牆上睜眼。', '請觀察那只在雨中開花的影子。'])('保留有線索的引導語氣：%s', text => {
+  expect(reviewSuggestions(suggestion(text), 'routeRiddle').value?.suggestions).toEqual([text]);
+});
+
+it('道具成稿本身是繪圖指令，不等於要求模型撰寫提示詞的回聲', () => {
+  const blueprint = blankBlueprint('teacher');
+  const books = scenarios[1];
+  const stage = { ...blueprint.stages[0], puzzleSpec: puzzleSpec.parse(books.spec), questionContent: books.question };
+  const { systemPrompt, userPrompt } = fieldAssistPrompt({ field: 'propPrompt', blueprint, stage, userPrompt: books.idea, questionDraft: books.question });
+  const validate = (text: string) => reviewSuggestions(suggestion(text), 'propPrompt', systemPrompt, userPrompt);
+  expect(validate(`請生成一張直式 A4 插畫，${books.layout}。`).value).toBeDefined();
+  expect(validate(`請生成一段道具提示詞，${books.layout}。`).error).toContain('指令');
+});
+
+it.each(['前往圖書館。', '「請到圖書館。」', '請到書櫃旁，依序輸入密碼。', '請到操場，按照提示完成任務。'])('純任務沒有謎語線索：%s', text => {
+  expect(reviewSuggestions(suggestion(text), 'routeRiddle').error).toContain('指令');
+});
+
+it.each([[1, '用四本書的書名做藏頭。'], [2, '四張名牌的人物排序。']] as const)('原文指定實體數量，不接受自洽但少一項的規格：%s', (index, instruction) => {
+  const review = reviewSuggestions({ puzzleSpec: scenarios[index].spec }, 'puzzleSpec', '', JSON.stringify({ instruction }));
+  expect(review.error).toContain('4');
+});
+
+it('每一本書、第二本書不是要求更改藏頭書本總數', () => {
+  const instruction = '藏頭：每一本書的書名取第一字，第二本書放在中間。';
+  const review = reviewSuggestions({ puzzleSpec: scenarios[1].spec }, 'puzzleSpec', '', JSON.stringify({ instruction }));
+  expect(review.value?.puzzleSpec?.answer).toBe('星河夜');
+});
+
+it('同一則回覆同時有未知地標和錯誤數量時，仍硬拒絕錯誤數量', () => {
+  const blueprint = blankBlueprint('teacher');
+  const count = scenarios[0];
+  const stage = { ...blueprint.stages[0], puzzleSpec: puzzleSpec.parse(count.spec) };
+  const { systemPrompt, userPrompt } = fieldAssistPrompt({ field: 'questionContent', stage, blueprint });
+  const result = reviewSuggestions(suggestion('噴水池旁有5隻鳥，羽翼、鱗片與捲尾在窗上相遇。'), 'questionContent', systemPrompt, userPrompt);
+  expect(result.error).toContain('鳥數量應為 3');
+  expect(result.value).toBeUndefined();
+});
+
+it.each(['stageTitle', 'routeRiddle', 'questionContent', 'hintContent', 'storyFragment', 'scriptTitle', 'scriptDescription', 'introOutro'] as const)('%s 不得以軟警告掩蓋洩答', field => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = blueprint.stages[0];
+  stage.puzzleSpec = puzzleSpec.parse(scenarios[1].spec);
+  const request = fieldAssistPrompt({ field, blueprint, stage, hintIndex: 0 });
+  expect(reviewSuggestions(suggestion('噴水池旁的書脊開頭寫著星河夜。'), field, request.systemPrompt, request.userPrompt).error).toContain('洩漏');
 });
 
 it.each(scenarios)('道具連續缺漏指出具體缺項，不提交部分成果：$title', async scenario => {
@@ -238,7 +360,7 @@ it('指令句二次失敗不覆蓋關名，壞格式後可直接接受合格的�
   expect(turns).toHaveLength(4);
 });
 
-it('場景只信地點備註和規格，題目、想法或道具中的幽靈實體不構成依據，修復只動單段', async () => {
+it('規格、想法、道具和地點都是錨定依據，未提供的物件只警告，修復只動單段', async () => {
   const blueprint = blankBlueprint('teacher');
   const stage = blueprint.stages[0];
   stage.puzzleSpec = puzzleSpec.parse(scenarios[0].spec);
@@ -247,15 +369,16 @@ it('場景只信地點備註和規格，題目、想法或道具中的幽靈實�
   stage.questionContent = '圖騰柱旁的羽翼、鱗片與捲尾。';
   stage.routeRiddle = '噴水池旁有什麼？';
   stage.puzzleHints = [{ ...blankHint(0), content: '留意圖騰柱旁的羽翼。' }, { ...blankHint(1), content: '鱗片有什麼不同？' }];
-  blueprint.props = designProps(blueprint, stage, '圖騰柱和噴水池');
+  blueprint.props = designProps(blueprint, stage, '雨傘');
   const issues = reviewStage(blueprint, stage);
-  expect(issues.find(issue => issue.field === 'routeRiddle')?.problem).toContain('噴水池');
+  expect(issues.find(issue => issue.field === 'routeRiddle')).toBeUndefined();
   const issue = issues.find(issue => issue.field === 'hintContent');
   if (!issue) throw new Error('應列出幽靈提示');
   expect(issue.problem).toContain('圖騰柱');
   const request = repairRequest(blueprint, stage, issue);
   const { systemPrompt, userPrompt } = fieldAssistPrompt(request);
-  expect(reviewSuggestions(suggestion('羽翼旁的噴水池。'), 'hintContent', systemPrompt, userPrompt).error).toContain('噴水池');
+  expect(issue.severity).toBe('warning');
+  expect(reviewSuggestions(suggestion('羽翼旁的噴水池。'), 'hintContent', systemPrompt, userPrompt).value).toBeDefined();
   const { assist } = simulateModel([suggestion('紅磚牆旁的羽翼有什麼不同？')]);
   const updated = applyRepair(blueprint, stage, issue, await assist(request));
   expect(updated.stages[0].puzzleHints[0].content).toContain('紅磚牆');

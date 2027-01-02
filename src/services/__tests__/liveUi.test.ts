@@ -1783,6 +1783,62 @@ it('計數題從規格建立道具與正解；重進後原文與手修提示詞�
   expect(container.find(input)?.value).toBe('修改想法');
 });
 
+it('抵達謎語有錨定警告仍填入、可儲存，重生只更新此欄並重新判斷警告', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const draft = blankBlueprint(host.id);
+  draft.stages[0].locationNote = '書架';
+  draft.stages[0].title = '書頁裡的旅行';
+  const blueprint = await backend.saveBlueprint(draft, 'insert');
+  const assist = vi.spyOn(backend, 'runFieldAssist');
+  const replies = ['噴水池旁的影子在等誰？', '雕像旁的影子在等誰？', '書櫃旁的影子在等誰？'];
+  for (const text of replies) assist.mockResolvedValueOnce({ suggestions: [text], providerLabel: '測試', fallbackPrompt: '', isFallbackCopyOnly: false });
+  await openEditor(blueprint.id);
+  await exactButton('抵達');
+  await fire('click', labelled('AI 輔助：前往目的地謎語'));
+  const riddle = () => container.find(element => element.id === 'route-riddle')?.value;
+  expect(riddle()).toBe(replies[0]);
+  const review = container.find(labelled('一致性檢查'));
+  expect(review?.find(element => element.tagName === 'SUMMARY')?.text).toBe('警告：抵達謎語 · 請確認：噴水池');
+  expect(review?.find(element => element.tagName === 'DETAILS')?.text).toMatch(/噴水池.*書架.*不影響儲存或發布/s);
+  expect(review?.find(element => element.tagName === 'DETAILS')?.attributes.has('open')).toBe(false);
+  await fire('click', labelled('重新生成抵達謎語'));
+  expect(riddle()).toBe(replies[1]);
+  expect(assist.mock.calls[1][0].correction).toContain('噴水池');
+  await fire('click', labelled('儲存劇本'));
+  expect((await backend.getBlueprint(blueprint.id))?.stages[0]).toMatchObject({ title: '書頁裡的旅行', routeRiddle: replies[1] });
+  await fire('click', labelled('重新生成抵達謎語'));
+  expect(riddle()).toBe(replies[2]);
+  expect(container.find(labelled('一致性檢查'))).toBeUndefined();
+  expect(assist).toHaveBeenCalledTimes(3);
+});
+
+it('軟警告只顯示在當頁與 AI 助手，同欄多項合併一次重生', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const draft = blankBlueprint(host.id);
+  const stage = draft.stages[0];
+  stage.locationNote = '書架';
+  stage.routeRiddle = '噴水池旁的影子在等誰？';
+  stage.questionContent = '雕像在雨中沉睡。請觀察它的影子。';
+  const blueprint = await backend.saveBlueprint(draft, 'insert');
+  await openEditor(blueprint.id);
+  const review = () => container.find(labelled('一致性檢查'));
+  await exactButton('抵達');
+  expect(review()?.text).toContain('噴水池');
+  expect(review()?.text).not.toContain('雕像');
+  await exactButton('答案');
+  expect(review()).toBeUndefined();
+  await exactButton('AI 助手');
+  expect(review()?.text).toMatch(/噴水池.*雕像/s);
+  await exactButton('題目');
+  expect(review()?.text).not.toContain('噴水池');
+  expect(review()?.text.match(/重新生成/g)).toHaveLength(1);
+  const assist = vi.spyOn(backend, 'runFieldAssist').mockResolvedValueOnce({ suggestions: ['書頁裡的故事醒了。'], providerLabel: '測試', fallbackPrompt: '', isFallbackCopyOnly: false });
+  await fire('click', labelled('重新生成題目'));
+  expect(assist).toHaveBeenCalledOnce();
+  expect(assist.mock.calls[0][0].correction).toMatch(/操作步驟.*雕像/s);
+  expect(review()).toBeUndefined();
+});
+
 it('密碼題保留手稿與覆寫格數，規格流程失敗時可只重試道具，復原一起撤銷答案', async () => {
   const host = await backend.signInHostWithEmail('', '');
   const draft = blankBlueprint(host.id);

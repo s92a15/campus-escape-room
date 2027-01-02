@@ -82,6 +82,7 @@ export function publishIssues(blueprint: GameBlueprint) {
     if (stage.puzzleSpec) {
       if (!stage.questionDraft) add('題目', '題目', '想法已變更，請重新產生規格與題目');
       for (const issue of reviewStage(blueprint, stage)) {
+        if (issue.severity === 'warning') continue;
         if (issue.field === 'propPrompt') add('題目', '道具', issue.problem);
         if (issue.field === 'questionContent') add('題目', '題目', issue.problem);
         if (issue.field === 'acceptedAnswers') add('答案', '答案', issue.problem);

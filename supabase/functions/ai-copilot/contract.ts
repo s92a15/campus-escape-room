@@ -1,6 +1,6 @@
 import * as z from 'zod/v4/mini';
 import { isAttachmentPrompt } from './art.ts';
-import { derivationProblem, deriveAnswer, fieldProblems, leaksAnswer, mechanism, specIdeaProblem, themeProblem, titleKey } from './puzzle.ts';
+import { derivationProblem, deriveAnswer, fieldProblems, fieldWarnings, leaksAnswer, mechanism, specIdeaProblem, themeProblem, titleKey, type StageTheme } from './puzzle.ts';
 import { puzzleSpec, specRule } from './spec.ts';
 
 const text = z.string().check(z.trim(), z.minLength(1));
@@ -72,23 +72,58 @@ function instructionSentence(line: string) {
     && command.test(clean) && /標題|關卡|關名|劇名|簡介|劇本|謎面|謎語|提示|故事|文案|題目|成稿|內容|名稱|JSON/i.test(clean);
 }
 
-export function echo(value: string, system = '', instruction?: string) {
-  const key = titleKey(value);
-  if (value.normalize('NFKC').split(/[。!?\n]/).some(instructionSentence)) return true;
-  return !key || /^(?:系統(?:指令|提示)|任務(?:說明|目標|要求)?[：:]|你是(?:一位|一名|實境)|請(?:依據|根據|生成|產生|撰寫|改寫|提供|輸出|回傳|設計|創作)|(?:system|instruction|task|prompt)\b|you are (?:a|an)\b)|(?:suggestions|answersDraft|hintsDraft|questionDraft|systemPrompt|instruction)\b|只(?:能)?(?:輸出|回傳|交付)|(?:輸出|回傳)\s*JSON|(?:撰寫|改寫|生成|取一個|寫一段|設計一個).{0,12}(?:劇名|關名|抵達謎語|過關故事|劇本簡介|漸進提示)/i.test(value)
-    || (instruction && key === titleKey(instruction)) || (key.length >= 8 && titleKey(system).includes(key))
-    || system.split(/[。\n]/).some(line => line.length >= 12 && key.includes(titleKey(line)));
+function taskOnly(value: string, field: string) {
+  const clean = value.normalize('NFKC').replace(/\s+/g, '').replace(/^[「『【"*#]+/u, '').replace(/^(?:關卡名稱|關名|標題|抵達謎語|謎語):/, '');
+  const clauses = clean.split(/[,。!?;、]/).filter(part => /[\p{L}\d]/u.test(part));
+  if (!clauses.length) return false;
+  if (field === 'questionContent') return clauses.every(hasQuestionSteps);
+  if (!['stageTitle', 'scriptTitle', 'routeRiddle'].includes(field)) return false;
+  const travel = /^(?:請(?:你們?|大家)?|現在|先|接著|再|一起|立刻|馬上|讓我們|玩家|你們|並且?|然後|試著|依序|(?:按照|依照|根據)提示)*(?:前往|到達|來到|走到|移動到|前去|去找|到(?!.+時)|進入|尋找|找出|找到|完成|解開|蒐集|收集|掃描|輸入|排列|觀察|查看|取得|確認|挑戰)/;
+  if (field !== 'routeRiddle') return /^(?:請|前往|走到|到達|移動到|前去|現在|玩家|你們)/.test(clean) && travel.test(clean);
+  if (!/前往|到達|來到|走到|移動到|前去|請到|進入|完成任務|輸入密碼|掃描/.test(clean)) return false;
+  const clue = /誰|哪[裡兒一個座扇邊]|什麼|為何|何處|能否|猜|彷彿|好像|猶如|沉睡|低語|交會|交織|守候|藏著|不會.+卻|沒有.+卻|會說話|的地方|之處/;
+  return clauses.every(part => travel.test(part) && !clue.test(part));
 }
 
-export function repairInstruction(field: string, reason: string) {
+export function echo(value: string, system = '', instruction?: string, field = '') {
+  const key = titleKey(value);
+  if (!key || (instruction && key === titleKey(instruction)) || (key.length >= 8 && titleKey(system).includes(key))) return true;
+  if (field === 'propPrompt' && /^請(?:生成|產生|設計|創作|繪製)(?:一張|一幅|一份)/.test(value) && !/提示詞|指令|JSON/i.test(value)) return false;
+  if (taskOnly(value, field) || value.normalize('NFKC').split(/[。!?\n]/).filter(line => line.trim()).every(instructionSentence)) return true;
+  return /^(?:系統(?:指令|提示)|任務(?:說明|目標|要求)?[：:]|你是(?:一位|一名|實境)|請(?:生成|產生|撰寫|改寫|輸出|回傳|設計|創作)|(?:system|instruction|task|prompt)\b|you are (?:a|an)\b)|(?:suggestions|answersDraft|hintsDraft|questionDraft|systemPrompt|instruction)\b|只(?:能)?(?:輸出|回傳|交付)|(?:輸出|回傳)\s*JSON|(?:撰寫|改寫|生成|取一個|寫一段|設計一個).{0,12}(?:劇名|關名|抵達謎語|過關故事|劇本簡介|漸進提示)/i.test(value);
+}
+
+export function writingWarnings(field: string, value: string, stages: StageTheme[] = []) {
+  const warnings: string[] = [];
+  if (field === 'scriptTitle' || field === 'scriptDescription') {
+    const problem = themeProblem(value, stages, field === 'scriptTitle');
+    if (problem) warnings.push(problem);
+    if (field === 'scriptTitle' && stages.some(stage => titleKey(stage.title) === titleKey(value))) warnings.push('劇名與關名相同，建議結合不同關卡的意象。');
+  }
+  if (['scriptTitle', 'stageTitle'].includes(field) && (/\n|^(?:劇本標題|關名|標題|劇名)[：:]/.test(value) || Array.from(value).length > 36)) warnings.push('建議使用單行短標題，不加標籤或說明。');
+  if (field === 'questionContent' && hasQuestionSteps(value) && !taskOnly(value, field)) warnings.push('謎面含操作步驟，建議改為故事線索。');
+  return warnings;
+}
+
+export function repairInstruction(field: string, reason: string, user = '') {
   const shape = field === 'puzzleSpec' ? specRule : field === 'puzzleHints'
     ? JSON.stringify({ suggestions: ['三段提示'], hintsDraft: [1, 2, 3].map(index => ({ title: `提示 ${index}`, content: '提示內文', unlockDelaySec: 0, penaltyPoints: 0 })) })
     : field === 'acceptedAnswers' ? '{"suggestions":["答案"],"answersDraft":["答案"]}，推導時另附 derivation'
     : field === 'locationCode' ? '{"suggestions":["暗號一","暗號二","暗號三"]}' : '{"suggestions":["本欄位的實際成稿"]}';
-  return `上次驗證未通過：${reason}\n只修復此欄，重新核對原始規格與所有缺項。只回傳合法 JSON，字串內的雙引號與換行必須跳脫，不加說明、指令或 Markdown。格式：${shape}。勿照抄範例佔位文字。`;
+  const spec = context.safeParse(decode(user)).data?.stage?.puzzleSpec;
+  const fix = [
+    /指令|任務說明/.test(reason) ? '刪除「前往」「請到」等任務指令，關名用名詞短語，謎語用可辨認的景物或隱喻提問。' : '',
+    /洩漏|標出正解/.test(reason) ? '刪除正解、答案標記與完整作答序列，只保留可供推理的線索。' : '',
+    spec && (field === 'propPrompt' || field === 'explanation') ? `請原樣包含全部${spec.kind === 'books' ? '書名，按閱讀順序排列' : spec.kind === 'order' ? '人名、物品與代碼的對應，打散名牌' : '區位、物件、數量和特徵'}：${spec.requiredProps.join('、')}。` : '',
+    spec?.kind === 'order' && field === 'questionContent' ? `保留全部人名，用「甲早於乙」逐對表達：${spec.order.slice(1).map((name, index) => `${spec.order[index]}早於${name}`).join('，')}。不得直接列出隊伍。` : '',
+    spec?.kind === 'count' && field === 'questionContent' ? `依次描寫${spec.entities.map(entity => entity.clue).join('、')}，不要寫出實際數量。` : '',
+  ].filter(Boolean).join('\n');
+  return `上次驗證未通過：${reason}\n${fix}\n只修復此欄，重新核對原始規格與所有缺項。只回傳合法 JSON，字串內的雙引號與換行必須跳脫，不加說明、指令或 Markdown。格式：${shape}。勿照抄範例佔位文字。`;
 }
 
-export function reviewSuggestions(data: unknown, field: string, system = '', user = '') {
+type Review = { value: z.infer<typeof suggestions> & { warnings?: string[] }; error?: never } | { error: string; value?: never };
+
+export function reviewSuggestions(data: unknown, field: string, system = '', user = ''): Review {
   const parsed = context.safeParse(decode(user));
   if (user && !parsed.success) return { error: '關卡資料或謎題規格無效，請重新產生規格。' };
   const input = parsed.success ? parsed.data : undefined;
@@ -113,22 +148,14 @@ export function reviewSuggestions(data: unknown, field: string, system = '', use
   if ((field === 'puzzleHints') !== Boolean(hintsDraft)) return { error: '僅三段提示須附恰好三項 hintsDraft。' };
   if ((field === 'acceptedAnswers') !== Boolean(answersDraft)) return { error: '僅答案欄須附非空 answersDraft。' };
   if (field === 'locationCode' && (new Set(values).size !== 3 || values.length !== 3 || values.some(code => !/^[A-HJ-NP-Z2-9]{4,6}$/.test(code)))) return { error: '請提供三個不同的 4–6 碼地點暗號，避免 0/O/1/I。' };
-  if (field === 'questionContent' && values.some(hasQuestionSteps)) return { error: '謎面不得包含操作步驟或作答指令。' };
   if (field === 'propPrompt' && (values.length !== 1 || !isAttachmentPrompt(values[0], mechanism(input?.instruction ?? '').labels))) return { error: '只要一段完整附件提示詞，不能標出正解。' };
   const hints = hintsDraft?.flatMap(hint => [hint.title, hint.content]) ?? [];
-  if ([...values, ...hints, ...answersDraft ?? []].some(value => echo(value, system, input?.instruction || input?.stage?.questionIdea))) return { error: '回覆重複了指令或任務說明，請只寫實際成稿。' };
+  if ([...values, ...hints, ...answersDraft ?? []].some(value => echo(value, system, input?.instruction || input?.stage?.questionIdea, field))) return { error: '回覆重複了指令或任務說明，請只寫實際成稿。' };
   const facts = input?.stage;
   const stages = input?.stages ?? [];
-  if (field === 'scriptTitle' || field === 'scriptDescription') {
-    for (const value of values) {
-      if (leaksAnswer(value, input?.hiddenAnswers ?? [])) return { error: '劇本資訊不可洩漏任何一關答案。' };
-      const problem = themeProblem(value, stages);
-      if (problem) return { error: problem };
-      if (field === 'scriptTitle' && stages.some(stage => titleKey(stage.title) === titleKey(value))) return { error: '劇名不能直接複製關名。' };
-    }
-  }
+  const warnings = values.flatMap(value => writingWarnings(field, value, stages));
+  if (values.some(value => leaksAnswer(value, input?.hiddenAnswers ?? []))) return { error: '劇本資訊不可洩漏任何一關答案。' };
   if (field === 'stageTitle' && values.some(value => input?.otherTitles?.some(title => titleKey(title) === titleKey(value)))) return { error: '關名與其他關卡重複，請用本關獨有的意象命名。' };
-  if (['scriptTitle', 'stageTitle'].includes(field) && values.some(value => /\n|^(?:劇本標題|關名|標題|劇名)[：:]/.test(value) || Array.from(value).length > 36)) return { error: '只交付單行短標題，勿加標籤或說明。' };
   if (facts) {
     const deriving = answersDraft && !facts.acceptedAnswers.length;
     if (deriving) {
@@ -140,6 +167,7 @@ export function reviewSuggestions(data: unknown, field: string, system = '', use
     for (const value of content) {
       const problems = fieldProblems(field, value, facts);
       if (problems.length) return { error: problems.join('；') };
+      warnings.push(...fieldWarnings(field, value, facts));
     }
     if (deriving && (derivation?.certain === false || !deriveAnswer(facts))) {
       const sources = [facts.questionIdea, facts.questionContent, ...facts.props].filter(Boolean);
@@ -157,7 +185,7 @@ export function reviewSuggestions(data: unknown, field: string, system = '', use
       if (answersDraft.some(answer => /[、，,;；]/.test(answer))) return { error: '不可將名詞清單當成等價答案。' };
     }
   }
-  return { value: result.data };
+  return { value: warnings.length ? { ...result.data, warnings: [...new Set(warnings)] } : result.data };
 }
 
 export function parseSuggestions(data: unknown, field: string, system = '', user = '') {

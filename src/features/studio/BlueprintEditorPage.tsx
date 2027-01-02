@@ -732,9 +732,9 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                 qaReport={qaResult?.source === bp ? qaResult.report : null} qaLoading={qaLoading} onRunQa={handleRunQa} />
             </Suspense>
           )}
-          {(section === '劇本' || section === 'AI 助手') && <StageReview blueprint={bp} onChange={setBp}/>}
+          {(section === '劇本' || section === 'AI 助手') && <StageReview blueprint={bp} section={section === '劇本' ? section : undefined} onChange={setBp}/>}
           {section === 'AI 助手' ? bp.stages.map(stage => <StageReview key={stage.id} blueprint={bp} stage={stage} onChange={setBp}/>)
-            : section !== '劇本' && activeStage && <StageReview blueprint={bp} stage={activeStage} onChange={setBp}/>}
+            : section !== '劇本' && activeStage && <StageReview key={activeStage.id} blueprint={bp} stage={activeStage} section={section} onChange={setBp}/>}
           </section>
         </main>
         <figure className="skin-proof surface-panel" aria-label="玩家預覽">

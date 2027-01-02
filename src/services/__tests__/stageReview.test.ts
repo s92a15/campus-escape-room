@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { reviewSuggestions } from '../../../supabase/functions/ai-copilot/contract';
 import { deriveAnswer, fieldProblems } from '../../../supabase/functions/ai-copilot/puzzle';
+import { puzzleSpec } from '../../../supabase/functions/ai-copilot/spec';
 import { PropSheets } from '../../features/printable-kit/PrintableKitPage';
 import { blankBlueprint, blankHint, blankStage, publishIssues } from '../../lib/blueprint';
 import { parseBlueprint } from '../../lib/contracts';
@@ -21,7 +22,7 @@ const puzzles = [
 
 function fixture() {
   const blueprint = blankBlueprint('teacher');
-  blueprint.title = '玻璃與書脊的奇遇';
+  blueprint.title = '玻璃、書脊與名牌的奇遇';
   blueprint.description = '玻璃訪客留下的信封中，裝著散落名牌與古老書脊的拓印。';
   blueprint.stages = [];
   for (const puzzle of puzzles) {
@@ -91,7 +92,71 @@ describe('題目、附件與答案同源', () => {
     expect(JSON.parse(fieldAssistPrompt({ ...request, userPrompt: userPrompt + '闖關題卡，保留作答格。' }).userPrompt).layoutMode).toBe('闖關題卡模式');
   });
 
-  it('容忍圍欄與單筆字串，拒收提示內容中的指令與未提供的物件', () => {
+  it.each([true, false])('排序檢查實際題面、人物物品與代碼，不只信任答案（有規格：%s）', withSpec => {
+    const blueprint = fixture();
+    const stage = blueprint.stages[2];
+    stage.questionIdea = '人名排序：小安、小美、小明。小安→水壺→1、小美→雨傘→2、小明→鉛筆→3。依序輸入物品代碼。';
+    stage.questionContent = '名牌散落一地，小美站在小安的後方，小明比小安更早到。';
+    stage.acceptedAnswers = ['312'];
+    stage.puzzleHints[0].content = '留意名牌。';
+    blueprint.props[2].promptZh = '小安：水壺（代碼 1）、小美拿著雨傘（代碼 2）、小明手持鉛筆（代碼 3）。';
+    if (withSpec) stage.puzzleSpec = puzzleSpec.parse({ kind: 'order', order: ['小明', '小安', '小美'], readout: 'codes', answer: '312', format: { type: 'digits', slots: 3 }, entities: [
+      { name: '小安', quantity: 1, item: '水壺', code: '1' }, { name: '小美', quantity: 1, item: '雨傘', code: '2' }, { name: '小明', quantity: 1, item: '鉛筆', code: '3' },
+    ] });
+    expect(reviewStage(blueprint, stage)).toEqual([]);
+    stage.acceptedAnswers = ['132'];
+    expect(reviewStage(blueprint, stage).some(issue => issue.field === 'acceptedAnswers')).toBe(true);
+    stage.acceptedAnswers = ['312'];
+    blueprint.props[2].promptZh = '小安→雨傘→2、小美→水壺→1、小明→鉛筆→3';
+    expect(reviewStage(blueprint, stage).find(issue => issue.field === 'propPrompt')?.problem).toContain('小安');
+    blueprint.props[2].promptZh = '小安→水壺→1、小美→雨傘→2、小明→鉛筆→4';
+    expect(reviewStage(blueprint, stage).find(issue => issue.field === 'propPrompt')?.problem).toContain('小明');
+    stage.questionContent = '小明比小美晚到。';
+    expect(reviewStage(blueprint, stage).find(issue => issue.field === 'questionContent')?.problem).toContain('小安');
+    stage.questionContent = '小美站在小安後方，小明也在小安後面。';
+    expect(reviewStage(blueprint, stage).some(issue => issue.field === 'questionContent' && issue.problem.includes('順序'))).toBe(true);
+  });
+
+  it('規格全文包含的顏色、空間用語與同義詞不顯示警告，未知顏色才請教師確認', () => {
+    const blueprint = fixture();
+    const stage = blueprint.stages[1];
+    stage.puzzleSpec = puzzleSpec.parse({ kind: 'books', entities: [{ name: '紅色星光', quantity: 1 }, { name: '河岸', quantity: 1 }], answer: '紅河', format: { type: 'text', slots: 2 } });
+    stage.locationNote = '書櫃和桌子';
+    stage.routeRiddle = '門口牆上，紅色書架旁邊，書桌右側的角落藏著什麼？';
+    expect(reviewStage(blueprint, stage).filter(issue => issue.field === 'routeRiddle')).toEqual([]);
+    stage.routeRiddle = '左邊，藍色的影子留下了什麼？';
+    expect(reviewStage(blueprint, stage).find(issue => issue.field === 'routeRiddle')).toMatchObject({ severity: 'warning', problem: expect.stringContaining('藍色') });
+  });
+
+  it('沒留下想法或規格的手打排序，用題面先後和道具實際配對驗算，缺代碼不猜', () => {
+    const blueprint = fixture();
+    const stage = blueprint.stages[2];
+    stage.questionIdea = '';
+    stage.questionContent = '小安在小美前，小明在小安前。隊伍的物品代碼連成一線。';
+    stage.acceptedAnswers = ['312'];
+    blueprint.props[2].promptZh = '小明（鉛筆，代碼3）、小美（雨傘，代碼2）、小安（水壺，代碼1）';
+    expect(deriveAnswer(puzzleFacts(blueprint, stage))).toBe('312');
+    expect(reviewStage(blueprint, stage)).toEqual([]);
+    blueprint.props[2].promptZh = '小明→鉛筆→3、小美→雨傘→2、小安→水壺';
+    expect(reviewStage(blueprint, stage).some(issue => issue.field === 'propPrompt' && issue.problem.includes('小安'))).toBe(true);
+    expect(deriveAnswer(puzzleFacts(blueprint, stage))).toBeUndefined();
+  });
+
+  it('名牌配對接受自然句和同義物品，保留真正的錯配', () => {
+    const blueprint = fixture();
+    const stage = blueprint.stages[2];
+    stage.puzzleSpec = puzzleSpec.parse({ kind: 'order', entities: [
+      { name: '小安', quantity: 1, item: '書架' }, { name: '小美', quantity: 1, item: '書桌' }, { name: '小明', quantity: 1, item: '鉛筆' },
+    ], order: ['小明', '小安', '小美'], readout: 'last', answer: '明安美', format: { type: 'text', slots: 3 } });
+    const facts = puzzleFacts(blueprint, stage);
+    expect(fieldProblems('propPrompt', '小明手持一支鉛筆、小安對應書櫃、小美對應桌子', facts)).toEqual([]);
+    expect(fieldProblems('questionContent', '小明拿著鉛筆走在小安前面，小美排在小安後面。', facts)).toEqual([]);
+    expect(fieldProblems('questionContent', '小明拿著書架走在小安前面，小美排在小安後面。', facts).join()).toContain('鉛筆');
+    expect(fieldProblems('hintContent', '小安比小美早到。', facts)).toEqual([]);
+    expect(fieldProblems('hintContent', '小安比小明早到。', facts).join()).toContain('小明在小安前');
+  });
+
+  it('容忍圍欄與單筆字串，拒收提示指令，未提供的物件只警告', () => {
     expect(reviewSuggestions('以下是結果：```JSON\n{"suggestions":"圖書館的信"}\n```', 'stageTitle').value?.suggestions).toEqual(['圖書館的信']);
     const blueprint = fixture();
     const stage = blueprint.stages[0];
@@ -99,7 +164,9 @@ describe('題目、附件與答案同源', () => {
     const hintsDraft = ['留意共同點', '請根據想法產生謎語', '回想先後關係'].map(content => ({ title: '觀察', content, unlockDelaySec: 1, penaltyPoints: 0 }));
     expect(reviewSuggestions({ suggestions: ['漸進提示'], hintsDraft }, 'puzzleHints', systemPrompt, userPrompt).error).toContain('指令');
     hintsDraft[1].content = '留意圖騰柱旁的印記。';
-    expect(reviewSuggestions({ suggestions: ['漸進提示'], hintsDraft }, 'puzzleHints', systemPrompt, userPrompt).error).toContain('圖騰柱');
+    const review = reviewSuggestions({ suggestions: ['漸進提示'], hintsDraft }, 'puzzleHints', systemPrompt, userPrompt);
+    expect(review.value?.hintsDraft).toEqual(hintsDraft);
+    expect(review.value?.warnings?.join()).toContain('圖騰柱');
   });
 
   it.each([1, 2])('文字機制 %i 的提示詞保留每個精確標籤並拒絕禁字', index => {

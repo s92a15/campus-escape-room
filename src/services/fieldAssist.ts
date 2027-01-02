@@ -24,10 +24,10 @@ const answerRules = {
 } satisfies Record<QuestionType, string>;
 
 const tasks = {
-  scriptTitle: '從各關反覆出現的意象與未解事件取一個精短劇名，讓人想追查。不列地點、不寫解法、不加書名號。',
+  scriptTitle: '從 stages 的每一關各選一個可辨認的意象（優先取自各關 puzzleSpec），串成一個精短劇名。三關就要呼應三關，別漏掉最後一關。不列地點、不寫解法、不加書名號。',
   scriptDescription: '用一小段故事邀請玩家入局：哪件事出了差錯、玩家是誰、要查明什麼？以關卡中的具體意象串聯，不列行程或攻略。',
-  stageTitle: '用本關可見的獨特物件或異常取一個簡短關名，沿用謎面或道具的一個具體詞彙。不得與 otherTitles 重名或僅加編號。避開目的地全名、解題動作與答案。',
-  routeRiddle: '這是抵達前的尋路謎語。只用沿途可見的景物、光影和相對位置暗示地點備註中的特徵，不說地名、不列導航步驟，不借用抵達後才看得到的道具。',
+  stageTitle: '用本關可見的獨特物件或異常取一個簡短關名，沿用謎面或道具的一個具體詞彙。只寫名詞短語，不用「前往」「請到」開頭。不得與 otherTitles 重名或僅加編號。避開目的地全名、解題動作與答案。',
+  routeRiddle: '這是抵達前的尋路謎語。以本關 locationNote 為目的地，只用沿途可見的景物、光影和相對位置暗示其特徵，不說地名、不列「前往」「請到」等導航步驟，不借用抵達後才看得到的道具。',
   routeHint: '承接尋路謎語與已有提示，多給一個能縮小範圍的地標或相對位置。不捏造方向、不直接報出目的地，也不提示抵達後的題解。',
   locationCode: '依場景意象提供三組相異、易辨識的地點暗號，不使用謎底或易混淆的 0/O、1/I。suggestions 恰好三項，每項只有 4 至 6 個大寫英文字母或數字。',
   acceptedAnswers: '只補充與已知正解確實等價的常見寫法，例如同義詞或題意允許的單位。保留前導零與順序，不猜新答案、不把密碼當年份。另附非空 answersDraft 字串陣列，每項僅一種可直接比對的寫法，去除重複。',
@@ -85,8 +85,8 @@ export function fieldAssistPrompt(request: AiFieldAssistRequest, prompts: AiProm
       : input ? '以原文為基礎改寫，保留作者的意圖與事實，不必照抄原文用語。' : '原文空白，請依提供的情境自行設計。',
     field === 'explanation' || field === 'acceptedAnswers' || propOnly ? '' : spoilerRule,
     question ? prompts.questionDraftPrompt : propOnly ? '' : derive ? deriveRule : tasks[field],
-    scene ? '場景只採用地點備註與 puzzleSpec 的實體；沒有規格時才參考想法與道具。缺乏地點備註時只寫抽象的引導；絕不自行補造地標、方向、顏色、附近物件。' : '',
-    stage?.puzzleSpec ? 'puzzleSpec 是唯一事實來源，忽略舊欄位中矛盾的資訊。關名及每段提示須逐字呼應至少一個實體、可見特徵、書脊或名牌。' : '',
+    scene ? '先核對地點備註，場景特徵可參考完整規格、老師的想法和道具。可用自然方位詞與同義詞，不補造地標、顏色或現場物件。尋路時以地點備註為準，缺乏備註時只寫抽象的引導。' : '',
+    stage?.puzzleSpec ? '謎題的實體、數量、對應、順序和答案以 puzzleSpec 為準，忽略舊欄位中矛盾的資訊。關名及解謎提示宜呼應一個實體、可見特徵、書脊或名牌。' : '',
     stage?.puzzleSpec && question ? '計數依序逐字用每個 clue，不報數量；藏頭要有書脊與開頭意象，不列答案；排序保留全部人名，使用「甲在乙前」或「甲早於乙」的關係逐對串起 order，不能直接列解答。' : '',
     stage?.puzzleSpec && (propOnly || field === 'explanation') ? '逐項完整保留 requiredProps，每一項原樣寫入正文（計數是逐區繪製數量，不是印出數字；排序是逐卡配對，不是解答順序）。不得刪減或顛倒。' : '',
     field === 'explanation' ? '結尾逐字寫明 acceptedAnswers 的第一個正解。' : '',
@@ -97,7 +97,7 @@ export function fieldAssistPrompt(request: AiFieldAssistRequest, prompts: AiProm
     request.correction ? '這次只修正 correction 指出的問題。原欄位是待修內容，不是可靠的事實；禁止沿用有問題的描述。' : '',
     question ? 'suggestions 只放玩家可見的題目草稿，不交付道具或生圖指令。' : '',
     propOnly ? 'suggestions 只放一個字串，內容為可直接複製的道具附件生圖提示詞。' : '',
-    script ? '以已建立的關卡為準，不虛構關卡或指定遊玩順序。標題和簡介各自都要逐字呼應超過半數關卡的具體意象（關名關鍵詞、規格內實體或特徵）；不能照搬關名，禁止寫出 hiddenAnswers。' : '',
+    script ? '以已建立的關卡為準，不虛構關卡或指定遊玩順序。劇名呼應每一關，簡介串聯多數關卡的具體意象；不能照搬關名，禁止寫出 hiddenAnswers。' : '',
     derive ? '推導僅供教師，允許在 derivation 交代推理。' : '',
     '只回傳 JSON 物件，suggestions 為非空字串陣列。除另有指定外，只放一份可直接填入欄位的成稿，不加標籤、說明或 Markdown。',
   ].filter(Boolean).join('\n');
@@ -117,7 +117,7 @@ export function fieldAssistPrompt(request: AiFieldAssistRequest, prompts: AiProm
       questionIdea: request.userPrompt ?? stage.questionIdea ?? '', questionDraft: stage.questionDraft,
       routeHints: field === 'routeHint' ? stage.routeHints.map(hint => hint.content) : undefined,
       answerSlotCount: question ? stage.answerSlotCountOverride : undefined,
-      acceptedAnswers: stage.puzzleSpec && field !== 'acceptedAnswers' ? [stage.puzzleSpec.answer] : stage.acceptedAnswers, explanation: stage.explanation,
+      acceptedAnswers: stage.puzzleSpec && field !== 'acceptedAnswers' ? [...new Set([stage.puzzleSpec.answer, ...stage.acceptedAnswers.slice(1)])] : stage.acceptedAnswers, explanation: stage.explanation,
       puzzleHints: (field === 'puzzleHints' ? stage.puzzleHints.slice(0, 3) : stage.puzzleHints).map(({ title, content }) => ({ title, content })),
     } : undefined,
     hintNumber: request.field === 'hintContent' ? request.hintIndex + 1 : undefined,
@@ -182,7 +182,7 @@ export function demoFieldDraft(request: AiFieldAssistRequest): FieldDraft {
       problem = review.error ?? '';
     } else {
       const values = [...draft.suggestions, ...draft.answersDraft ?? [], ...draft.hintsDraft?.flatMap(hint => [hint.title, hint.content]) ?? []];
-      if (!values.some(value => echo(value, systemPrompt, request.userPrompt))) return draft;
+      if (!values.some(value => echo(value, systemPrompt, request.userPrompt, field))) return draft;
       problem = '回覆重複了指令或任務說明。';
     }
   }

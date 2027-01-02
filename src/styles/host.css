@@ -391,6 +391,13 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .question-action[aria-label^='移除'] { color: var(--danger); }
 .question-step textarea { resize: vertical; line-height: 1.55; }
 .question-note { font-size: .875rem; color: var(--ink-muted); line-height: 1.6; }
+.review-warning { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; font-size: .875rem; }
+.review-warning summary { gap: 6px; color: var(--ink); font-weight: 600; }
+.workshop .review-warning details summary::before { content: none; }
+.review-warning summary svg { flex: none; }
+.review-warning summary svg:first-child { color: var(--warning); }
+.review-warning details[open] summary svg:last-child { transform: rotate(180deg); }
+.review-subject { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .image-prompt textarea { display: block; background: var(--surface-muted); font-size: .875rem; }
 .question-upload { position: relative; cursor: pointer; }
 .question-upload:focus-within { outline: 2px solid var(--secondary); outline-offset: 3px; }

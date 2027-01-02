@@ -172,7 +172,7 @@ serve(async (req) => {
     };
     let review = await attempt(systemPrompt);
     if (review.error && canRetry) {
-      review = await attempt(`${systemPrompt}\n${repairInstruction(field, review.error)}`);
+      review = await attempt(`${systemPrompt}\n${repairInstruction(field, review.error, userPrompt)}`);
     }
     const result = review.value;
     if (!result) return failure(502, 'INVALID_AI_RESPONSE', `${invalidResponse}${canRetry ? '已重試一次。' : '額度不足，無法重試。'}${review.error}`);

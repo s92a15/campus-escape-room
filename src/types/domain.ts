@@ -407,6 +407,7 @@ export type AiFieldAssistRequest = {
 );
 
 export interface AiFieldAssistResult {
+  warnings?: string[];
   providerLabel: string;
   fallbackPrompt: string;
   isFallbackCopyOnly: boolean;
