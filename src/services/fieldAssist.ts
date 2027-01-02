@@ -168,7 +168,7 @@ function demoHint(stage: StageBlueprint | undefined, index: number) {
   };
 }
 
-type FieldDraft = Pick<AiFieldAssistResult, 'suggestions' | 'hintsDraft' | 'answersDraft' | 'puzzleSpec'>;
+type FieldDraft = Pick<AiFieldAssistResult, 'suggestions' | 'hintsDraft' | 'answersDraft' | 'puzzleSpec' | 'warnings'>;
 
 export function demoFieldDraft(request: AiFieldAssistRequest): FieldDraft {
   const { field, stage, blueprint } = request;
@@ -176,7 +176,7 @@ export function demoFieldDraft(request: AiFieldAssistRequest): FieldDraft {
   let problem = '';
   for (const attempt of [request, { ...request, correction: '重寫成品' }]) {
     const draft = demoTemplate(attempt);
-    if (stage?.puzzleSpec || field === 'puzzleSpec' || (field.startsWith('script') && blueprint.stages.some(item => item.puzzleSpec))) {
+    if (field === 'routeRiddle' || stage?.puzzleSpec || field === 'puzzleSpec' || (field.startsWith('script') && blueprint.stages.some(item => item.puzzleSpec))) {
       const review = reviewSuggestions(draft, field, systemPrompt, userPrompt);
       if (review.value) return review.value;
       problem = review.error ?? '';

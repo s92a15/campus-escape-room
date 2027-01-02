@@ -221,6 +221,42 @@ it('抵達謎語夾雜導航時軟警告，不擋有意象的成稿', () => {
   expect(result.value?.warnings?.join()).toContain('導航指令片段');
 });
 
+it.each([
+  '這道謎語應該暗示圖書館的位置，不要明說。', '題目須以沿途可見的景物為線索。',
+  '用謎語的方式引導玩家抵達目的地。', '這是一道引導玩家前往操場的抵達謎語。',
+  '這個謎語是為了引導玩家前往正確的位置。', '請把目的地寫成一道題目。',
+  '風翻動了書頁。這個題目要讓玩家猜出地點。', '紙頁低語，請撰寫一則不透露地名的謎語。',
+])('抵達謎語拒絕給作者的要求，既有草稿也標錯：%s', text => {
+  expect(reviewSuggestions(suggestion(text), 'routeRiddle').error).toContain('指令');
+  const blueprint = blankBlueprint('teacher');
+  const stage = { ...blueprint.stages[0], routeRiddle: text };
+  expect(reviewStage(blueprint, stage)).toContainEqual(expect.objectContaining({ field: 'routeRiddle', severity: 'error', problem: expect.stringContaining('指令') }));
+});
+
+it.each([
+  '誰把陽光編成網？到操場旁的涼亭找我。', '書頁間藏著誰的足跡？去圖書館。',
+  '影子指向北方，請到三樓教室。', '風把故事吹走了。請打開窗邊的盒子。',
+  '我在等你：請掃描牆上的 QR Code。', '請前往鐘樓，誰在高處低語？',
+  '腳印在此失蹤。接著請仔細觀察告示牌。', '紙頁低語，去圖書館找找下一張卡片。',
+  '誰的影子最長？請沿著走廊走到樓梯口。',
+])('有謎面但夾帶具體導航或操作，只警告一次：%s', text => {
+  const result = reviewSuggestions(suggestion(text), 'routeRiddle');
+  expect(result.value?.suggestions).toEqual([text]);
+  expect(result.value?.warnings).toEqual([expect.stringContaining('導航指令片段')]);
+  expect(reviewSuggestions(suggestion(text), 'routeHint').value?.warnings).toBeUndefined();
+});
+
+it.each([
+  '請到書香沉睡的地方，聽聽哪一頁在唱歌。', '前往光與影交會之處，誰在等你？',
+  '請留意門口，無聲的守衛在牆上睜眼。', '請觀察那只在雨中開花的影子。',
+  '請聽，風在葉間寫下一道謎語。', '風把題目寫在水面，誰能讀懂？',
+  '請尋找那個從不開口卻能說故事的朋友。', '到了鐘樓，影子就不再向前走。',
+  '去年的雨還在窗邊，到黃昏時，誰會來收走它？', '到處都有腳印，卻沒人走過。',
+  '去找那個沒有嘴卻會唱歌的朋友。', '請到牆上找找，誰把歲月摺進了影子？',
+])('線索、擬人和同字非指令不拒絕也不警告：%s', text => {
+  expect(reviewSuggestions(suggestion(text), 'routeRiddle')).toEqual({ value: suggestion(text) });
+});
+
 it.each(['誰在書頁間低語，替春天寫下一首詩？', '請聽，誰在光影交會處守候？', '從晨光到黃昏，誰替你保管故事？'])('正常尋路意象不誤殺：%s', text => {
   expect(reviewSuggestions(suggestion(text), 'routeRiddle').value?.suggestions).toEqual([text]);
 });
@@ -313,6 +349,65 @@ it.each([
   expect(reviewStage(blueprint, stage)).toEqual([]);
   expect(turns).toHaveLength(5);
   expect(privileged).toHaveBeenCalledTimes(5);
+});
+
+it.each([['書架', '書櫃'], ['書櫃', '書架']])('模擬模型：%s／%s 與只在規格出現的顏色不重試，未知顏色才軟警告', async (location, alias) => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = blueprint.stages[0];
+  stage.locationNote = location;
+  const count = scenarios[0].spec;
+  stage.puzzleSpec = puzzleSpec.parse({ ...count, entities: count.entities.map(entity => entity.name === '鳥' ? { ...entity, clue: '紫色羽翼' } : entity) });
+  const known = `${alias}旁，紫色的影子在等誰？`;
+  const extra = `${alias}旁，紫色和橙色的影子在等誰？`;
+  const { assist, turns } = simulateModel([suggestion(known), suggestion(extra)]);
+  for (const text of [known, extra]) {
+    const result = await assist({ field: 'routeRiddle', blueprint, stage });
+    expect(result.suggestions).toEqual([text]);
+    stage.routeRiddle = result.suggestions[0];
+    const issues = reviewStage(blueprint, stage).filter(issue => issue.field === 'routeRiddle');
+    expect(issues.map(issue => issue.problem)).toEqual(result.warnings ?? []);
+    expect(issues.map(issue => issue.severity)).toEqual(text === known ? [] : ['warning']);
+    if (text === extra) expect(issues[0].problem).toContain('未提供的場景或人物：橙色。');
+  }
+  expect(turns).toHaveLength(2);
+});
+
+it('模擬模型：元指令重試，導航片段可儲存發布，一鍵重生只換抵達謎語', async () => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = blueprint.stages[0];
+  const books = scenarios[1];
+  stage.questionIdea = books.idea;
+  stage.locationNote = '圖書館';
+  stage.title = books.title;
+  stage.puzzleHints = [{ ...blankHint(0), content: books.hints[0] }];
+  blueprint.title = '書脊的微光';
+  blueprint.description = '書脊的微光留下了信。';
+  const meta = '謎語要引導玩家猜出目的地。';
+  const mixed = '誰在書頁間低語？去圖書館。';
+  const clue = '誰在書頁間低語？';
+  const { assist, turns } = simulateModel([
+    { puzzleSpec: books.spec }, suggestion(books.question), suggestion(books.layout), suggestion(meta), suggestion(mixed), suggestion(clue),
+  ]);
+  const { patch, prompt } = await designPuzzle(blueprint, stage, assist, {});
+  Object.assign(stage, patch);
+  blueprint.props = designProps(blueprint, stage, prompt);
+  const result = await assist({ blueprint, field: 'routeRiddle', stage });
+  expect(turns[4]?.system).toContain('上次驗證未通過');
+  expect(result.suggestions).toEqual([mixed]);
+  expect(result.warnings).toEqual([expect.stringContaining('導航指令片段')]);
+  stage.routeRiddle = meta;
+  expect(publishIssues(blueprint).some(issue => /抵達謎語.*指令/.test(issue.message))).toBe(true);
+  stage.routeRiddle = result.suggestions[0];
+  const saved = parseBlueprint(JSON.parse(JSON.stringify(blueprint)));
+  const current = saved.stages[0];
+  const issues = reviewStage(saved, current);
+  expect(issues).toEqual([expect.objectContaining({ field: 'routeRiddle', severity: 'warning', problem: result.warnings?.[0] })]);
+  expect(publishIssues(saved)).toEqual([]);
+  const repair = await assist(repairRequest(saved, current, issues[0]));
+  const fixed = applyRepair(saved, current, issues[0], repair);
+  expect(fixed.stages[0]).toEqual({ ...current, routeRiddle: clue });
+  expect(reviewStage(fixed, fixed.stages[0])).toEqual([]);
+  expect(turns.map(turn => turn.input.field)).toEqual(['puzzleSpec', 'questionContent', 'propPrompt', 'routeRiddle', 'routeRiddle', 'routeRiddle']);
 });
 
 it('缺書名時明列要補的書與全部書名，修好後即使有連續軟警告也可保存、發布及一鍵重生', async () => {

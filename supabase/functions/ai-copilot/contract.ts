@@ -74,20 +74,42 @@ function instructionSentence(line: string) {
 }
 
 function taskOnly(value: string, field: string) {
+  if (field === 'routeRiddle') return riddleDirections(value) === 'only';
   const clean = value.normalize('NFKC').replace(/\s+/g, '').replace(/^[「『【"*#]+/u, '').replace(/^(?:關卡名稱|關名|標題|抵達謎語|謎語):/, '');
   const clauses = clean.split(/[,。!?;、]/).filter(part => /[\p{L}\d]/u.test(part));
   if (!clauses.length) return false;
   if (field === 'questionContent') return clauses.every(hasQuestionSteps);
-  if (!['stageTitle', 'scriptTitle', 'routeRiddle'].includes(field)) return false;
+  if (field !== 'stageTitle' && field !== 'scriptTitle') return false;
   const travel = /^(?:請(?:你們?|大家)?|現在|先|接著|再|一起|立刻|馬上|讓我們|玩家|你們|並且?|然後|試著|依序|(?:按照|依照|根據)提示)*(?:前往|到達|來到|走到|移動到|前去|去找|到(?!.+時)|進入|尋找|找出|找到|完成|解開|蒐集|收集|掃描|輸入|排列|觀察|查看|取得|確認|挑戰)/;
-  if (field !== 'routeRiddle') return /^(?:請|前往|走到|到達|移動到|前去|現在|玩家|你們)/.test(clean) && travel.test(clean);
-  if (!/前往|到達|來到|走到|移動到|前去|請到|進入|完成任務|輸入密碼|掃描/.test(clean)) return false;
-  const clue = /誰|哪[裡兒一個座扇邊]|什麼|為何|何處|能否|猜|彷彿|好像|猶如|沉睡|低語|交會|交織|守候|藏著|不會.+卻|沒有.+卻|會說話|的地方|之處/;
-  return clauses.every(part => travel.test(part) && !clue.test(part));
+  return /^(?:請|前往|走到|到達|移動到|前去|現在|玩家|你們)/.test(clean) && travel.test(clean);
+}
+
+function riddleClause(part: string) {
+  const prefix = part.match(/^(?:請(?:你們?|大家|玩家)?|現在|先|接著|再|一起|立刻|馬上|讓我們|玩家|你們|並且?|然後|試著|依序|仔細|(?:按照|依照|根據)提示)+/)?.[0] ?? '';
+  const action = part.slice(prefix.length);
+  if (/誰|哪[裡兒一個座扇邊]|什麼|為何|何處|能否|猜|彷彿|好像|猶如|沉睡|低語|交會|交織|守候|藏著|(?:不|沒有|無).+卻|會說話|唱歌|開花|的地方|之處/.test(action)) return 'clue';
+  const travel = /^(?:(?:沿著?|順著).{1,20})?(?:前往|到達|來到|走到|走向|移動到|移動至|前去|進入)/;
+  const destination = /^(?:到|去)(?!處|底|了|年|向|.+時候?$).{0,20}(?:館|場|樓|室|廳|堂|園|門|廊|梯|亭|池|塔|樹|架|櫃|台|臺|處|站|區|旁|附近|入口|出口|盡頭)/;
+  if (travel.test(action) || destination.test(action) || /^(?:完成任務|輸入密碼|掃描)/.test(action)) return 'navigation';
+  if (prefix.includes('請') && /^(?:到|去|往)/.test(action) && !/找找$/.test(action)) return 'navigation';
+  const step = /^(?:去找|尋找|找出|找到|完成|解開|蒐集|收集|輸入|排列|觀察|查看|取得|確認|挑戰|打開|開啟|翻開|拿取|點擊|按下|填寫|記錄|拍照|閱讀)/;
+  if (step.test(action)) return prefix.includes('請') ? 'request' : 'step';
+  return 'clue';
+}
+
+function riddleDirections(value: string) {
+  const kinds = value.normalize('NFKC').replace(/^(?:抵達謎語|謎語):/, '').split(/[,。!?;、:\n]/)
+    .map(part => part.replace(/\s+/g, '').replace(/^[\p{P}*#\d]+/u, '')).filter(Boolean).map(riddleClause);
+  if (kinds.includes('navigation')) return kinds.includes('clue') ? 'fragment' : 'only';
+  if (kinds.includes('request')) return 'fragment';
 }
 
 function riddleInstruction(value: string) {
-  const clauses = value.normalize('NFKC').split(/[,。!?;\n]/);
+  const clean = value.normalize('NFKC').replace(/[^\S\n]/g, '');
+  if (/(?:謎語|謎面|題目)(?:的?(?:內容|設計|文字|描述|目的)|中|裡)?(?:應該?|必須|需要?|須|要|不得|不能|不可|不要|避免|請|旨在|用來|用以|是要|是為了)/.test(clean)) return true;
+  if (/請.{0,20}(?:寫成|改成|編成).{0,6}(?:謎語|謎面|題目)/.test(clean)) return true;
+  if (/(?:以|用|透過).{0,6}(?:謎語|謎面|題目).{0,10}(?:引導|讓玩家|暗示|描述)|(?:引導|讓|帶領)玩家.{0,20}(?:謎語|謎面|題目)/.test(clean)) return true;
+  const clauses = clean.split(/[,。!?;\n]/);
   return clauses.some(part => instructionSentence(part) || /(?:請勿|不要|不可|避免|不得|不能|不直接|勿直接).{0,10}(?:地名|目的地|地點名稱|正解|答案|謎底|導航指令)|(?:根據|依照|依據|使用|參考).{0,8}(?:地點備註|場景資訊|locationNote)|(?:只需|只寫|只給|只要|僅限).{0,6}(?:一句|謎語|成稿|文字)|(?:系統指令|寫作要求|輸出格式|抵達謎語)[:：]/i.test(part));
 }
 
@@ -109,7 +131,7 @@ export function writingWarnings(field: string, value: string, stages: StageTheme
   }
   if (['scriptTitle', 'stageTitle'].includes(field) && (/\n|^(?:劇本標題|關名|標題|劇名)[：:]/.test(value) || Array.from(value).length > 36)) warnings.push('建議使用單行短標題，不加標籤或說明。');
   if (field === 'questionContent' && hasQuestionSteps(value) && !taskOnly(value, field)) warnings.push('謎面含操作步驟，建議改為故事線索。');
-  if (field === 'routeRiddle' && /(?:^|[，,。！？；;\n])\s*(?:請|接著|然後|現在|立刻|再)*(?:前往|移動到|掃描|輸入密碼|完成任務)/.test(value) && !taskOnly(value, field)) warnings.push('抵達謎語含導航指令片段，建議只留尋路意象。');
+  if (field === 'routeRiddle' && riddleDirections(value) === 'fragment') warnings.push('抵達謎語含導航指令片段，建議只留尋路意象。');
   return warnings;
 }
 

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { act, createElement, useState } from 'react';
 import type { Root } from 'react-dom/client';
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useNavigate, type NavigateFunction } from 'react-router-dom';
@@ -1810,6 +1811,49 @@ it('抵達謎語有錨定警告仍填入、可儲存，重生只更新此欄並�
   expect(riddle()).toBe(replies[2]);
   expect(container.find(labelled('一致性檢查'))).toBeUndefined();
   expect(assist).toHaveBeenCalledTimes(3);
+});
+
+it('手機抵達警告：導航與長場景清單同列收合，儲存和單次重生都能操作', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const draft = blankBlueprint(host.id);
+  draft.stages[0].locationNote = '書架';
+  const blueprint = await backend.saveBlueprint(draft, 'insert');
+  await openEditor(blueprint.id);
+  await exactButton('抵達');
+  const text = '鐘樓、雕像、噴水池和花圃在等誰？去圖書館。';
+  await fire('input', element => element.id === 'route-riddle', text);
+  const review = container.find(labelled('一致性檢查'));
+  const rows = review?.children.filter(child => child.attributes.get('class') === 'review-warning');
+  expect(rows).toHaveLength(1);
+  const [details, button] = rows?.[0].children ?? [];
+  expect(details.tagName).toBe('DETAILS');
+  expect(details.attributes.has('open')).toBe(false);
+  expect(details.find(child => child.tagName === 'SUMMARY')?.text).toMatch(/抵達謎語 · .*導航指令片段/);
+  expect(details.text).toMatch(/導航指令片段.*鐘樓.*花圃.*不影響儲存或發布/s);
+  expect(button.attributes.get('aria-label')).toBe('重新生成抵達謎語');
+  await fire('click', labelled('儲存劇本'));
+  expect((await backend.getBlueprint(blueprint.id))?.stages[0].routeRiddle).toBe(text);
+  const assist = vi.spyOn(backend, 'runFieldAssist').mockResolvedValueOnce({ suggestions: ['書頁間，誰在低語？'], providerLabel: '測試', fallbackPrompt: '', isFallbackCopyOnly: false });
+  await fire('click', labelled('重新生成抵達謎語'));
+  expect(assist).toHaveBeenCalledOnce();
+  expect(assist.mock.calls[0][0].correction).toMatch(/導航指令片段.*鐘樓.*花圃/s);
+  expect(container.find(labelled('一致性檢查'))).toBeUndefined();
+});
+
+it('手機警告 CSS：編輯區獨立捲動，摘要可縮成單行而不擠掉重生按鈕', () => {
+  const hostStyles = readFileSync(new URL('../../styles/host.css', import.meta.url), 'utf8');
+  const frameStyles = readFileSync(new URL('../../styles/host-frame.css', import.meta.url), 'utf8');
+  expect(frameStyles).toMatch(/@media\s*\(max-width:\s*739px\)[^@]*\.workbench\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+  expect(hostStyles).toMatch(/\.editor-fields[^{]*\{[^}]*overflow:\s*auto/);
+  const row = hostStyles.match(/\.review-warning\s*\{([^}]+)\}/)?.[1];
+  expect(row).toMatch(/display:\s*grid/);
+  expect(row).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto/);
+  expect(row).not.toMatch(/position:\s*(absolute|fixed|sticky)/);
+  const subject = hostStyles.match(/\.review-subject\s*\{([^}]+)\}/)?.[1];
+  expect(subject).toMatch(/white-space:\s*nowrap/);
+  expect(subject).toMatch(/overflow:\s*hidden/);
+  expect(subject).toMatch(/text-overflow:\s*ellipsis/);
+  expect(hostStyles).toMatch(/\.question-action\s*\{[^}]*min-height:\s*44px/);
 });
 
 it('軟警告只顯示在當頁與 AI 助手，同欄多項合併一次重生', async () => {

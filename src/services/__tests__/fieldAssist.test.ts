@@ -22,6 +22,18 @@ function demoPair({ blueprint, stage }: ReturnType<typeof setup>, idea: string, 
 }
 
 describe('各欄位共用創作規則，依揭露時機交稿', () => {
+  it('沒有規格的本機抵達謎語也會重寫元指令，保留導航片段並回報警告', () => {
+    const { blueprint, stage } = setup();
+    stage.locationNote = '圖書館';
+    stage.routeRiddle = '題目應以周圍的景物暗示地點。';
+    const rewritten = demoFieldDraft({ field: 'routeRiddle', blueprint, stage });
+    expect(rewritten.suggestions[0]).not.toContain(stage.routeRiddle);
+    stage.routeRiddle = '書頁在等誰？去圖書館。';
+    const mixed = demoFieldDraft({ field: 'routeRiddle', blueprint, stage });
+    expect(mixed.suggestions[0]).toContain(stage.routeRiddle);
+    expect(mixed).toMatchObject({ warnings: [expect.stringContaining('導航指令片段')] });
+  });
+
   const fields = {
     scriptTitle: '劇名', scriptDescription: '邀請玩家', stageTitle: '關名', routeRiddle: '不說地名',
     routeHint: '縮小範圍', locationCode: '4 至 6', questionContent: '謎題撰寫師', acceptedAnswers: 'answersDraft',

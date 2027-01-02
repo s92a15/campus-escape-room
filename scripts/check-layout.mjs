@@ -315,6 +315,22 @@ try {
       await activate(page.getByRole('switch', { name: '注音', checked: true }));
     }
     if (tab === '關卡') await check('stage-score', ['#stage-place', '.stage-points label:first-child input', '.stage-points label:last-child input', ...tools]);
+    if (tab === '抵達') {
+      const original = await page.inputValue(field);
+      const row = '.review-warning:has([aria-label="重新生成抵達謎語"])';
+      await enter(field, '鐘樓、雕像、噴水池和花圃在等誰？去圖書館。');
+      await check('route warning', [`${row} summary`, `${row} button`, ...tools], async () => {
+        await reveal(row)();
+        const collapsed = await page.locator(row).evaluate(warning => {
+          const summary = warning.querySelector('summary').getBoundingClientRect();
+          const button = warning.querySelector('button').getBoundingClientRect();
+          return !warning.querySelector('details').open && warning.scrollWidth <= warning.clientWidth + 1
+            && Math.abs(summary.top - button.top) <= 1 && summary.right <= button.left && summary.height <= button.height + 1;
+        });
+        assert.ok(collapsed, `route warning not on one row at ${page.viewportSize().width}px`);
+      });
+      await enter(field, original);
+    }
     if (tab === '答案') await check('choices', ['[aria-label="新選項文字"]', '.editor-fields button[aria-label^="刪除選項"]', ...tools]);
     if (tab === '提示') {
       const preview = page.locator('.preview-content');
