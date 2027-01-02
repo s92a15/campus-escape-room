@@ -1,0 +1,16 @@
+import{c as d,r as i,j as s,R as c}from"./index-C2S1gfqT.js";import{x as j,f as m}from"./offlineRules-D_oxr2cQ.js";import{A as u}from"./award-D-3rXpvk.js";/**
+ * @license lucide-react v0.475.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const g=[["circle",{cx:"12",cy:"12",r:"10",key:"1mglay"}],["polyline",{points:"12 6 12 12 16 14",key:"68esgv"}]],R=d("Clock",g);/**
+ * @license lucide-react v0.475.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const k=[["path",{d:"m3 11 18-5v12L3 14v-3z",key:"n962bs"}],["path",{d:"M11.6 16.8a3 3 0 1 1-5.8-1.6",key:"1yl0tm"}]],w=d("Megaphone",k);/**
+ * @license lucide-react v0.475.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const f=[["path",{d:"M6 9H4.5a2.5 2.5 0 0 1 0-5H6",key:"17hqa7"}],["path",{d:"M18 9h1.5a2.5 2.5 0 0 0 0-5H18",key:"lmptdp"}],["path",{d:"M4 22h16",key:"57wxv0"}],["path",{d:"M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22",key:"1nw9bq"}],["path",{d:"M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22",key:"1np0yb"}],["path",{d:"M18 2H6v7a6 6 0 0 0 12 0V2Z",key:"u46fv3"}]],M=d("Trophy",f);function x(e){return e.status==="ENDED"||e.status==="ARCHIVED"}function N(e,n){const t=x(e),l=i.useMemo(()=>t?n:null,[t,e.id,e.startedAt]);return j(e,l??n)}const C=i.memo(function({room:n}){const[t,l]=i.useState(Date.now),a=!x(n)&&!!n.startedAt&&!n.pausedAt;return i.useEffect(()=>{if(!a)return;l(Date.now());const r=setInterval(()=>l(Date.now()),1e3);return()=>clearInterval(r)},[a]),m(N(n,t)*1e3)});function p(e){return`${e.clearedCount}/${e.totalRequired}`}function E({entries:e,self:n,podium:t=!1,final:l=!1}){return s.jsxs("section",{className:"standings",children:[s.jsxs("h2",{children:[s.jsx(M,{size:24}),s.jsx(c,{children:l?"最終排行榜":"即時戰況排行榜"})]}),!e.length&&s.jsx("p",{className:"empty-note",children:s.jsx(c,{children:l?"本場沒有參賽紀錄。":"尚無排名，等待玩家加入。"})}),t&&e.length>0&&s.jsx("div",{className:"podium",role:"list","aria-label":"前三名頒獎台",children:e.slice(0,3).map((a,r)=>s.jsxs("div",{className:"plinth",role:"listitem","data-place":r+1,children:[s.jsx("strong",{title:a.name,children:s.jsx(c,{children:a.name})}),s.jsx("span",{children:s.jsx(c,{children:`${a.totalScore} 分`})}),s.jsx("small",{children:s.jsx(c,{children:`徽章 ${p(a)}`})}),s.jsx("div",{children:s.jsxs("b",{className:"rank-medal",children:[s.jsx("span",{className:"sr-only",children:"第"}),r+1,s.jsx("span",{className:"sr-only",children:"名"})]})})]},a.participantId))}),s.jsx("ol",{start:t?4:1,children:e.slice(t?3:0).map((a,r)=>{const o=r+(t?4:1),h=a.participantId===n?.id;return s.jsxs("li",{"data-place":o,"aria-current":h,children:[s.jsx("b",{className:"rank-medal",children:o}),s.jsx("strong",{title:a.name,children:s.jsx(c,{children:a.name})}),h?s.jsx("b",{children:s.jsx(c,{children:n.label})}):s.jsxs(s.Fragment,{children:[s.jsxs("small",{children:[s.jsx(u,{size:16,"aria-label":"徽章"}),p(a)]}),s.jsx("b",{children:s.jsx(c,{children:`${a.totalScore} 分`})})]})]},a.participantId)})})]})}export{R as C,w as M,C as R,E as S,M as T,x as i,N as u};

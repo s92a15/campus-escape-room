@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 430" stroke="#203e54" stroke-linejoin="round" stroke-linecap="round" fill="#f8ebc8">
+  <defs>
+    <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 4 4 0" stroke-width=".78"/></pattern>
+    <pattern id="script" width="82" height="14" patternUnits="userSpaceOnUse"><path d="M0 4h70m-65 6h44m7 0h21" opacity=".65"/></pattern>
+    <pattern id="dot" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" stroke="none" fill="#28485e"/></pattern>
+    <pattern id="page" width="16" height="7" patternUnits="userSpaceOnUse"><path d="M0 1h16m-13 4h9" stroke-width=".7"/></pattern>
+    <g id="column" stroke-width="2.5"><path d="M-16-5v-8h5v-122h-6v-11h34v11h-6v122h5v8z"/><path d="M-6-132v114m6-114v114m6-114v114M-11-135h22M-12-14h24" stroke-width="1.6"/></g>
+    <g id="book" stroke-width="3"><path d="M0 0h253l29 16v35H4Q-12 30 0 0z" fill="#21445a"/><path d="M29 7h249q-11 16 1 35H29z"/><path d="M32 11h240v29H32z" fill="url(#page)" stroke="none"/><path d="M12 8v34m7-34v34" stroke="#f0d999"/></g>
+    <g id="leaf" fill="#254b5e"><path d="M0 1Q18-31 42-21 31-1 0 1"/><path d="M4-2 37-20" stroke="#f7eccf"/></g>
+    <g id="sprig"><path d="M0 0q-12-111 66-192" fill="none" stroke-width="3"/><use href="#leaf" transform="translate(47 -169) rotate(-25)"/><use href="#leaf" transform="translate(30 -142) rotate(-74)"/><use href="#leaf" transform="translate(20 -117) rotate(6)"/><use href="#leaf" transform="translate(10 -90) rotate(-83)"/><use href="#leaf" transform="translate(5 -60) rotate(-14)"/><use href="#leaf" transform="translate(0 -35) rotate(-85)"/></g>
+  </defs>
+  <path d="M37 361h726m-697 9h667m-611 10h522" fill="none" stroke-width="2"/>
+  <use href="#sprig" transform="translate(163 337) rotate(-40) scale(1.37)"/><use href="#sprig" transform="translate(660 344) rotate(12) scale(1.28)"/>
+  <g transform="rotate(-11 269 187)" stroke-width="2.5">
+    <path d="M134 60h51l14-16h95l22 16h104v283H134z" fill="#d0ad75"/><path d="M141 68h270v264H141z" fill="url(#hatch)"/>
+    <path d="M153 79h227v244H153z"/><path d="M167 90h197v224H167z" fill="url(#script)" stroke="none"/><path d="M166 100h42v108h-42z" stroke="#ad3326" stroke-width="3"/>
+    <text x="187" y="116" writing-mode="tb" font-size="22" letter-spacing="5" fill="#ad3326" stroke="none" font-family="serif">卷宗一</text>
+  </g>
+  <g transform="rotate(9 564 206)" stroke-width="2"><path d="M451 38h216v255H451z"/><path d="M462 50h193v232H462z" fill="url(#dot)"/><path d="M599 70h38v169h-38z"/><path d="M606 77h24v155h-24z" fill="url(#script)"/><path d="M604 40V20q0-15 19-12 10 1 10 15v55q0 12-11 12t-10-10V26" fill="none" stroke-width="4"/></g>
+  <circle cx="389" cy="163" r="136" fill="#b33a2c" stroke="none"/><circle cx="389" cy="163" r="128" fill="url(#hatch)" stroke="#f9efd3" stroke-dasharray="2 5"/>
+  <g stroke-width="3">
+    <path d="M237 296V157h304v139z" fill="#274b60"/><path d="M229 157h318v16H229zm11 20h298v12H240z"/>
+    <path d="M211 154 389 53l178 101z"/><path d="m239 146 150-84 150 84z" fill="url(#hatch)"/><path d="m279 136 110-60 110 60z"/>
+    <circle cx="389" cy="109" r="19"/><circle cx="389" cy="109" r="15" stroke-width="1"/><path d="M389 97v13l9 4"/>
+    <path d="M346 299v-59a43 43 0 0 1 86 0v59z" fill="url(#page)" stroke="#f8ebc8"/><path d="M389 200v99m-41-58h81" stroke="#f8ebc8"/>
+    <use href="#column" x="256" y="311"/><use href="#column" x="296" y="311"/><use href="#column" x="337" y="311"/><use href="#column" x="441" y="311"/><use href="#column" x="482" y="311"/><use href="#column" x="522" y="311"/>
+    <path d="M231 300h316v11H231zm-11 11h339v11H220zm-11 11h362v11H209z"/>
+  </g>
+  <g transform="translate(79 275) rotate(-6)"><use href="#book" y="47"/><use href="#book" x="24"/><path d="M183 20h24v63l-12-11-12 11z" fill="#ba3626"/></g>
+  <g transform="translate(538 240) rotate(-35)">
+    <circle r="86" stroke-width="7"/><circle r="76" fill="#c1d8d3" stroke-width="3"/><circle r="69" fill="url(#dot)" stroke="none"/>
+    <path d="M-44-43q39-38 85-7" stroke="#fff9da" fill="none" stroke-width="8"/>
+    <path d="M-13 84h26v32h-26z" fill="#b33b2d" stroke-width="4"/><path d="M-19 112h38v105q-19 15-38 0z" fill="#234259" stroke-width="4"/>
+    <path d="M-15 119h30m-30 9h30m-30 79h30m-24-70v61" stroke="#f7dfac" stroke-width="3"/>
+    <g transform="rotate(35)" fill="#b43026" stroke="#b43026"><path d="M-32-30h64v61h-64z" fill="#f7e7c1" stroke-width="5"/><path d="M-25-23h50v47h-50z" fill="none" stroke-width="1.5"/><text text-anchor="middle" y="14" font-family="serif" font-size="37" font-weight="bold">密</text></g>
+  </g>
+  <path d="M344 366q63-54 135-8t146 15m-201-18q17-23 33-6t-28 11" stroke="#b13b26" fill="none" stroke-width="3"/>
+  <g transform="translate(283 367) rotate(6)" stroke="#b33427" stroke-width="3"><path d="M0 0h154v37H0z"/><text x="77" y="26" font-family="monospace" text-anchor="middle" font-size="21" fill="#b33427" stroke="none" letter-spacing="3">NO. 0193</text></g>
+</svg>

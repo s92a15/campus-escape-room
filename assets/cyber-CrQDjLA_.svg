@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 430" fill="none" stroke="#54edf5" stroke-linejoin="round">
+  <defs>
+    <pattern id="grid" width="36" height="20" patternUnits="userSpaceOnUse"><path d="m0 0 36 20m0-20L0 20" stroke="#3893b8" opacity=".47"/></pattern>
+    <pattern id="strip" width="10" height="10" patternUnits="userSpaceOnUse"><path d="m0 10 10-10" stroke-width="5" stroke="#ffb849"/></pattern>
+    <linearGradient id="face" x2="0" y2="1"><stop stop-color="#267391"/><stop offset="1" stop-color="#0b273f"/></linearGradient>
+    <linearGradient id="beam" x2="0" y2="1"><stop stop-color="#21f6ef" stop-opacity="0"/><stop offset="1" stop-color="#21f6ef" stop-opacity=".38"/></linearGradient>
+    <radialGradient id="pulse"><stop stop-color="#09eeed" stop-opacity=".4"/><stop offset="1" stop-color="#09eeed" stop-opacity="0"/></radialGradient>
+    <g id="tower" stroke-width="1.7">
+      <path d="M-36-124 0-144l36 20V0L0 20-36 0z" fill="#081d34"/><path d="M-36-124 0-104V20L-36 0z" fill="url(#face)"/>
+      <path d="M-36-124 0-144l36 20L0-104z" fill="#217a93"/><path d="M-23-124 0-136l23 12L0-111z" fill="#05253c"/>
+      <path d="M-29-101v83m9-76v80m9-74v80M8-93l21-12M8-84l21-12M8-75l21-12M8-66l21-12M8-57l21-12M8-26l21-12" opacity=".7"/>
+      <path d="m8-43 21-12M0-103v19" stroke="#ffad42" stroke-width="4"/>
+    </g>
+    <g id="node"><ellipse rx="46" ry="23" fill="#0a273a" stroke-width="2"/><ellipse rx="30" ry="15" stroke-dasharray="8 3"/><path d="M-16 0h32M0-8V8" stroke-width="4" stroke="#ffc665"/></g>
+    <g id="side" stroke-width="2"><path d="M337 21H122l-32 32H37v80m0 151v54h56l41 41h87"/><path d="M33 51h58l30-30h51v-8h-56L84 44H33z" fill="#60ebe2"/><path d="M51 77v34h22l43 43h91M55 252h88l45 45h84" stroke-dasharray="6 7"/><circle cx="208" cy="154" r="5"/><path d="M37 160h35m-35 10h20m-20 10h20m-20 10h35m-35 10h20m-20 10h20m-20 10h35"/><path d="M103 357h62l15 15h-62z" fill="url(#strip)" stroke="none"/></g>
+  </defs>
+  <ellipse cx="400" cy="212" rx="351" ry="204" fill="url(#pulse)" stroke="none"/>
+  <use href="#side"/><use href="#side" transform="translate(800) scale(-1 1)"/>
+  <g transform="translate(400 200)" opacity=".69"><circle r="168" stroke-dasharray="8 13"/><circle r="160" stroke-width="6" stroke-dasharray="176 66 32 3 16 330"/><circle r="145" stroke-dasharray="1 5" stroke-width="9"/><circle r="132"/><path d="M-206 0h412M0-193v386" stroke-dasharray="7 5"/></g>
+  <path d="M88 257v14l311 148 308-148v-14" fill="#0d435b" stroke-width="2"/><path d="m87 257 313-139 308 139-309 147z" fill="#061b32" stroke-width="2"/><path d="m87 257 313-139 308 139-309 147z" fill="url(#grid)"/>
+  <g stroke-width="3"><path d="m127 254 72-30 137 68 79-37 93 41 96-43 46 21M220 297l124-55 169 83-114 52-69-34"/><path d="m180 284 100 48 162-73 82 38 87-40" stroke="#ffb549" stroke-dasharray="9 4"/></g>
+  <use href="#tower" transform="translate(290 216) scale(.85 .65)"/><use href="#tower" transform="translate(497 207) scale(.78 .83)"/>
+  <use href="#tower" transform="translate(410 251) scale(1.42 1.24)"/><use href="#tower" transform="translate(223 254) scale(.79 .94)"/>
+  <use href="#tower" transform="translate(567 256) scale(.92 .59)"/><use href="#tower" transform="translate(477 300) scale(.86 .43)"/>
+  <use href="#node" x="315" y="295"/><use href="#node" x="566" y="300"/>
+  <path d="M284 294V87h62v207" fill="url(#beam)" stroke="none"/><path d="M528 301V131h76v170" fill="url(#beam)" stroke="none"/>
+  <g stroke="#ffc567" stroke-width="2"><ellipse cx="410" cy="90" rx="75" ry="29"/><ellipse cx="410" cy="90" rx="88" ry="37" stroke-dasharray="10 5 4 2"/><path d="M410 97V24m-19 31 19-12 19 12-19 12z"/><circle cx="410" cy="25" r="5" fill="#ffc567"/><path d="M310 164v-57l-43-43H145m419 129v-72l44-44h69"/><circle cx="145" cy="64" r="4"/><circle cx="677" cy="77" r="4"/></g>
+  <path d="M99 208h61l28-28m416 44 38-38h73M238 382h58l19 18h44m203-18h-58l-19 18h-44" stroke-width="2"/>
+  <g fill="#9bf8f6" stroke="none" font-family="monospace" font-size="13" letter-spacing="2"><text x="146" y="56">NODE 01</text><text x="605" y="68">LINK 02</text><text x="78" y="325">+ 25.04</text><text x="649" y="325">121.56 +</text></g>
+</svg>
