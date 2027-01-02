@@ -269,11 +269,17 @@ try {
 
   await page.goto('https://game.test/');
   const joinControls = ['.scan-button', '#player-name', '.enter-button', '.join-resume button', '.join-sample button'];
-  await check('default', '.zhuyin-button[aria-pressed=false]', joinControls);
+  await check('default', '.zhuyin-button[role=switch][aria-checked=false]', joinControls);
   assert.deepEqual(downloads, []);
   rejectFont = true;
-  await press('.zhuyin-button');
+  const readingSwitch = page.getByRole('switch', { name: '注音', exact: true });
+  const thumbPosition = () => readingSwitch.locator('.ui-switch').evaluate(track =>
+    new DOMMatrix(getComputedStyle(track, '::before').transform).m41);
+  assert.equal(await readingSwitch.textContent(), '注音');
+  assert.equal(await thumbPosition(), 0);
+  await readingSwitch.evaluate(control => { control.focus(); control.click(); });
   await ready('.reading-error');
+  assert.equal(await thumbPosition(), 20);
   assert.equal(await page.locator('.reading, .zhuyin-on').count(), 0);
   assert.equal(await page.locator('.ornament-title').innerText(), '加入遊戲');
   await press('.reading-error button');
@@ -314,7 +320,7 @@ try {
   await press('.enter-button');
   await check('missing fields', '#room-error', ['#room-error', '#name-error', '.enter-button']);
   await page.reload();
-  await ready('.zhuyin-button[aria-pressed=true] .reading');
+  await ready('.zhuyin-button[aria-checked=true] .reading');
   await press('.join-sample button');
   await check('sample', '.sample-script .reading');
   await press('dialog[open] [aria-label="關閉視窗"]');
@@ -339,7 +345,26 @@ try {
   await checkWords('.lobby h1 .reading', lobbyTitle);
   assert.match(await flag.evaluate(name => getComputedStyle(name).fontFamily), /Campus Zhuyin/);
   await press('.lobby .zhuyin-button');
-  await check('plain lobby', '.lobby .zhuyin-button[aria-pressed=false]', ['.lobby h1', '.lobby .zhuyin-button']);
+  await check('plain lobby', '.lobby .zhuyin-button[aria-checked=false]', ['.lobby h1', '.lobby .zhuyin-button']);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const needle = page.locator('.lobby .needle');
+  assert.equal(await needle.evaluate(element => element.getAnimations().length), 0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const pivots = await needle.evaluate(element => {
+    const animation = element.getAnimations()[0];
+    animation.pause();
+    return [0, .25, .55, .85, 1].map(progress => {
+      animation.currentTime = progress * animation.effect.getTiming().duration;
+      const dial = element.ownerSVGElement.querySelector('circle').getBoundingClientRect();
+      const hub = element.querySelector('circle').getBoundingClientRect();
+      const dx = hub.x + hub.width / 2 - dial.x - dial.width / 2;
+      const dy = hub.y + hub.height / 2 - dial.y - dial.height / 2;
+      return { offset: Math.hypot(dx, dy), angle: element.getScreenCTM().b };
+    });
+  });
+  assert.ok(pivots.every(({ offset }) => offset < .5), `Needle drift: ${JSON.stringify(pivots)}`);
+  assert.ok(pivots[0].angle < 0 && pivots[2].angle > 0, 'needle should rotate across north');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await press('.lobby .zhuyin-button');
   await press('.lobby-roster summary');
   await check('roster', '.lobby-roster[open] p .reading', ['.lobby-roster summary']);
@@ -359,7 +384,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForFunction(() => document.querySelector('.map-pages > span')?.textContent === '1 / 4');
   for (const enabled of [true, false]) {
-    await ready(`.zhuyin-button[aria-pressed=${enabled}]`);
+    await ready(`.zhuyin-button[aria-checked=${enabled}]`);
     assert.equal(await page.locator('.map-pages > span').textContent(), '1 / 4');
     assert.equal(await page.locator('.map-pin small').nth(2).textContent(), '圖書館長與消失的音樂教室之謎');
     assert.ok(await page.locator('.player-broadcast [role=status]').evaluate(async message => {
@@ -383,7 +408,7 @@ try {
   await checkWords('.map-heading h1 .reading');
   assert.match(await page.locator('.map-pin').nth(2).getAttribute('aria-label'), /圖書館長與消失的音樂教室之謎/);
   await press('.zhuyin-button');
-  await check('plain map', '.zhuyin-button[aria-pressed=false]', ['.map-heading h1', '.map-pin', '.player-nav button']);
+  await check('plain map', '.zhuyin-button[aria-checked=false]', ['.map-heading h1', '.map-pin', '.player-nav button']);
   await page.setViewportSize({ width: 390, height: 844 });
   await press('.zhuyin-button');
   await press('.map-intro summary');
@@ -400,8 +425,20 @@ try {
   await press('.arrival-bar .btn-primary');
   const puzzle = ['.stage-page h1', '.puzzle-note > p', '.puzzle-choices button', '.puzzle-hints > button'];
   await check('choices', '.answer-bar .reading', puzzle);
+  await page.setViewportSize({ width: 390, height: 420 });
+  await ready('.player-scroll-cue');
+  const scrollCue = page.locator('.player-scroll-cue');
+  assert.equal(await scrollCue.evaluate(cue => getComputedStyle(cue).pointerEvents), 'none');
+  assert.equal(await scrollCue.evaluate(cue => cue.getAnimations({ subtree: true }).length), 0);
+  const panel = page.locator('.player-content');
+  await panel.evaluate(element => element.scrollTop = element.scrollHeight);
+  await scrollCue.waitFor({ state: 'detached' });
+  await panel.evaluate(element => element.scrollTop = 0);
+  await ready('.player-scroll-cue');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await scrollCue.waitFor({ state: 'detached' });
   await press('.zhuyin-button');
-  await check('plain choices', '.zhuyin-button[aria-pressed=false]', puzzle);
+  await check('plain choices', '.zhuyin-button[aria-checked=false]', puzzle);
   await press('.zhuyin-button');
   await press('.puzzle-hints > button');
   await press('.hint-strip button');
@@ -468,7 +505,8 @@ try {
     await ready('.player-nav:not([hidden])');
   }
   const compose = (value, type, options) => page.locator('#puzzle-answer-input').evaluate((input, { value, type, options }) => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+    if (type === 'compositionstart') input.setSelectionRange(Math.max(0, input.value.length - 1), input.value.length);
+    else Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
     const NativeEvent = type === 'input' ? InputEvent : CompositionEvent;
     input.dispatchEvent(new NativeEvent(type, { bubbles: true, ...options }));
   }, { value, type, options });
@@ -478,6 +516,15 @@ try {
   await compose('葉', 'input', { inputType: 'insertFromComposition', data: '葉' });
   assert.equal(await page.locator('#puzzle-answer-input').inputValue(), '樹葉');
   assert.deepEqual((await page.locator('.answer-bar .code-slots > div').allTextContents()).slice(0, 2), ['樹', '葉']);
+  await enter('#puzzle-answer-input', '');
+  for (const [phonetics, character] of [['ㄒㄧㄠˋ', '校'], ['ㄩㄢˊ', '園'], ['ㄇㄣˊ', '門']]) {
+    await compose('', 'compositionstart');
+    await compose(phonetics, 'input', { inputType: 'insertCompositionText', isComposing: true, data: phonetics });
+    await compose(character, 'compositionend', { data: character });
+    await compose(character, 'input', { inputType: 'insertText', data: character });
+  }
+  assert.equal(await page.locator('#puzzle-answer-input').inputValue(), '校園門');
+  assert.deepEqual((await page.locator('.answer-bar .code-slots > div').allTextContents()).slice(0, 3), ['校', '園', '門']);
   await enter('#puzzle-answer-input', '樹葉樹葉樹葉');
   await press('.zhuyin-button');
   assert.equal(await page.locator('.reading').count(), 0);
@@ -522,7 +569,7 @@ try {
   assert.ok(await page.locator('.standings li strong .reading').count() > 0);
   await press('.zhuyin-button');
   await page.reload();
-  await ready('.report-scroll .zhuyin-button[aria-pressed=false]');
+  await ready('.report-scroll .zhuyin-button[aria-checked=false]');
   assert.equal(await page.locator('.reading').count(), 0);
   console.log(`${screens} screens × ${sizes.map(size => size.join('×')).join(', ')} px`);
   assert.deepEqual([...problems], []);

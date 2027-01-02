@@ -1,29 +1,25 @@
 import type { PlayerSafeStageView, StageStatus } from '../../../types/domain';
+import type { Geography, Point } from './regions';
 
-export type Point = [number, number];
-export const shore: Point[] = [
-  [30,245],[56,210],[40,178],[66,145],[105,136],[128,90],[178,91],[214,54],[263,69],[306,54],[342,72],
-  [419,40],[458,65],[509,65],[535,92],[586,121],[582,163],[612,197],[599,244],[619,280],[588,318],
-  [561,313],[537,351],[484,342],[436,378],[372,365],[318,393],[281,374],[213,387],[194,359],[130,364],
-  [107,344],[61,335],[66,300],[31,279],
-];
-const locations: Point[][] = [
-  [], [[320,235]], [[178,265],[459,180]], [[112,274],[320,143],[528,264]],
-  [[144,301],[188,96],[450,96],[490,301]],
-  [[112,288],[192,127],[320,301],[448,127],[528,283]],
-  [[112,307],[112,115],[320,104],[320,309],[528,307],[528,115]],
-];
-export const perIsland = locations.length - 1;
+export function pageStarts(total: number) {
+  if (!total) return [];
+  const count = Math.ceil(total / 4);
+  const size = Math.floor(total / count);
+  return Array.from({ length: count }, (_, page) => page * size + Math.min(page, total % count));
+}
+
 export const legends: Record<StageStatus, string> = {
   LOCKED: '未解鎖', AVAILABLE: '可前往挑戰', CLEARED: '已過關 · 回顧', SOLVING: '解題中', NAVIGATING: '前往中',
 };
 
-export function markers(stages: PlayerSafeStageView[], teamBusy: boolean, pageSize = perIsland) {
+export function markers(stages: PlayerSafeStageView[], teamBusy: boolean, geography: Geography) {
+  const points: Point[] = stages.length === 4 ? geography.four : stages.length === 3 ? geography.three
+    : stages.length === 2 ? [[164,266],[476,166]] : [[320,260]];
   return stages.map((stage, index) => {
     const blocked = teamBusy && stage.status === 'AVAILABLE';
     const status: StageStatus = blocked ? 'LOCKED' : stage.status;
     return { stage, status, label: blocked ? '請先完成隊伍目前的關卡' : legends[status],
-      point: locations[Math.min(pageSize, stages.length - Math.floor(index / pageSize) * pageSize)][index % pageSize] };
+      point: points[index] };
   });
 }
 export type Marker = ReturnType<typeof markers>[number];

@@ -6,67 +6,59 @@ import { effectsTier } from '../effects';
 import { stageHeading, stageName } from '../stageTitle';
 import type { PlayerSafeStageView, PlayerSessionState, ThemeId } from '../../../types/domain';
 import { Island } from './Island';
-import { markers, perIsland, shore, type Marker } from './cartography';
+import { markers, pageStarts, type Marker } from './cartography';
+import { regionFor, type Region } from './regions';
 import type { IslandScene } from './scene';
 
 const symbols = { LOCKED: Lock, AVAILABLE: Flag, SOLVING: BookOpen, NAVIGATING: Navigation, CLEARED: BadgeCheck };
 
 interface MapProps extends Pick<PlayerSessionState, 'room' | 'stages'> {
+  totalStages: number;
   teamBusy: boolean;
   pending: boolean;
   unlocked: string[];
   onSelect: (stage: PlayerSafeStageView, transition: Promise<void>) => void;
 }
 
-export function ExpeditionMap({ room, stages, pending, teamBusy, unlocked, onSelect }: MapProps) {
-  const frame = useRef<HTMLDivElement>(null);
-  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.innerWidth < 560);
-  const pageSize = compact ? 4 : perIsland;
-  const all = markers(stages, teamBusy, pageSize);
-  const [first, setFirst] = useState(() => Math.max(0, stages.findIndex(stage => room.orderMode === 'SEQUENTIAL'
-    ? stage.status !== 'CLEARED' : unlocked.includes(stage.id))));
-  const pages = Math.ceil(all.length / pageSize);
-  const page = Math.min(pages - 1, Math.floor(first / pageSize));
-  const nodes = all.slice(page * pageSize, (page + 1) * pageSize);
+export function ExpeditionMap({ room, stages, totalStages, pending, teamBusy, unlocked, onSelect }: MapProps) {
+  const starts = pageStarts(totalStages).filter(start => start < stages.length);
+  const [chosen, setChosen] = useState<number>();
   const scene = useRef<IslandScene | null>(null);
-  const hasStages = all.length > 0;
-  useEffect(() => {
-    if (!frame.current || !window.ResizeObserver) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
-      setCompact(width < 540 || height < 370);
-    });
-    observer.observe(frame.current);
-    return () => observer.disconnect();
-  }, [hasStages]);
+  if (!stages.length) return <p className="empty-note"><Reading>目前沒有可挑戰的關卡，請洽主持人。</Reading></p>;
+  const focus = stages.findIndex(stage => room.orderMode === 'SEQUENTIAL'
+    ? stage.status !== 'CLEARED' : unlocked.includes(stage.id) || stage.status === 'SOLVING' || stage.status === 'NAVIGATING');
+  const page = Math.min(starts.length - 1, chosen ?? starts.filter(start => start > 0 && start <= focus).length);
+  const region = regionFor(room.themeId, page);
+  const nodes = markers(stages.slice(starts[page], starts[page + 1]), teamBusy, region.layout);
   const select = ({ stage, status }: Marker) => {
     if (pending || status === 'LOCKED' || room.status === 'PAUSED') return;
     onSelect(stage, scene.current?.approach(stage.id) ?? Promise.resolve());
   };
-  if (!hasStages) return <p className="empty-note"><Reading>目前沒有可挑戰的關卡，請洽主持人。</Reading></p>;
   return <>
-    <div className="map-frame" ref={frame}>
-      <MapViewport key={JSON.stringify(nodes.map(node => [node.stage.id, node.status]))} theme={room.themeId}
+    <div className="map-frame">
+      <MapViewport key={JSON.stringify([room.themeId, page, ...nodes.map(node => [node.stage.id, node.status])])} theme={room.themeId} region={region}
         name={room.orderMode === 'FREE' ? '探險選關地圖' : '目前關卡地圖'} nodes={nodes} scene={scene}
         pending={pending} paused={room.status === 'PAUSED'} unlocked={unlocked} select={select}/>
     </div>
-    {pages > 1 && <div className="map-pages flex justify-center items-center gap-3">
-      <button type="button" className="btn-outline" disabled={!page} onClick={() => setFirst((page - 1) * pageSize)}><ChevronLeft size={16}/><Reading>上一區</Reading></button>
-      <span aria-live="polite">{page + 1} / {pages}</span>
-      <button type="button" className="btn-outline" disabled={page + 1 === pages} onClick={() => setFirst((page + 1) * pageSize)}><Reading>下一區</Reading><ChevronRight size={16}/></button>
+    {starts.length > 1 && <div className="map-pages">
+      <button type="button" className="btn-outline" disabled={!page || pending} onClick={() => setChosen(page - 1)}><ChevronLeft size={16}/><Reading>上一區</Reading></button>
+      <strong aria-live="polite"><Reading>{region.name}</Reading></strong>
+      <span aria-live="polite">{page + 1} / {starts.length}</span>
+      <button type="button" className="btn-outline" disabled={page + 1 === starts.length || pending} onClick={() => setChosen(page + 1)}><Reading>下一區</Reading><ChevronRight size={16}/></button>
     </div>}
   </>;
 }
 
-function MapViewport({ name, nodes, scene, select, pending, paused, unlocked, theme }: {
+function MapViewport({ name, nodes, scene, select, pending, paused, unlocked, theme, region }: {
   name: string;
   theme: ThemeId;
+  region: Region;
   nodes: Marker[]; scene: React.RefObject<IslandScene | null>; select: (node: Marker) => void;
   pending: boolean; paused: boolean; unlocked: string[];
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
-  const initial = useRef({ nodes, unlocked });
+  const initial = useRef({ nodes, unlocked, region });
   const [reduced, setReduced] = useState(() => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches));
   useEffect(() => {
     const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -106,13 +98,13 @@ function MapViewport({ name, nodes, scene, select, pending, paused, unlocked, th
     canvas.addEventListener('webglcontextlost', fallback);
     void import('./scene').then(({ createIsland }) => {
       if (cancelled) return;
-      scene.current = createIsland({ frame, canvas, context, illustration, shore, low, theme, ...initial.current, fallback, show: () => setReady(true) });
+      scene.current = createIsland({ frame, canvas, context, illustration, low, theme, ...initial.current, fallback, show: () => setReady(true) });
     }).catch(fallback);
     return () => { stop(); setReady(false); };
   }, [scene, paused, reduced, theme]);
 
   return <div className="island" data-ready={ready} data-pins={nodes.length} ref={viewport} role="group" aria-label={name}>
-    <Island nodes={nodes} theme={theme}/>
+    <Island nodes={nodes} theme={theme} region={region}/>
     {!paused && !reduced && <canvas key={theme} aria-hidden="true"/>}
     <WindRose/>
     {nodes.map(node => {

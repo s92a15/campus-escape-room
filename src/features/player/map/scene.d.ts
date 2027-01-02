@@ -1,4 +1,5 @@
-import type { Marker, Point } from './cartography';
+import type { Marker } from './cartography';
+import type { Region } from './regions';
 import type { ThemeId } from '../../../types/domain';
 
 export interface IslandScene {
@@ -20,7 +21,7 @@ export function createVista(options: WorldOptions & { hero: boolean }): Pick<Isl
 
 export function createIsland(options: WorldOptions & {
   illustration: SVGSVGElement;
-  shore: Point[];
+  region: Region;
   nodes: Marker[];
   unlocked: string[];
 }): IslandScene;

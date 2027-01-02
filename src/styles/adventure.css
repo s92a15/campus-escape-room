@@ -132,8 +132,36 @@ button.fullscreen-button:not(:has(span)) { width: 44px; padding: 0; }
 .join-form .scan-button { font-size: 17px; letter-spacing: .04em; color: var(--secondary); border-color: var(--secondary); }
 .join-form .enter-button {
   width: 100%; font-size: 19px; letter-spacing: .1em; border-width: 2px;
-  box-shadow: inset 0 0 0 3px #251a0c26, inset 0 0 0 4px #ffe7a680,0 3px 0 var(--ink-line),0 6px 8px #672a1226;
   text-shadow: 0 1px 2px #32190866;
+}
+:is(.join-form,.answer-bar,.arrival-bar,.report-summary) .btn-primary:enabled {
+  --stamp-rim: inset 0 0 0 2px var(--cast), inset 0 0 0 3px color-mix(in srgb, var(--primary-ink) 38%, transparent);
+  box-shadow: var(--stamp-rim), 0 3px 1px var(--ink-line), 0 5px 7px var(--cast);
+  transition: transform 160ms var(--expo), background-color 150ms ease-out;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :is(.join-form,.answer-bar,.arrival-bar,.report-summary) .btn-primary:enabled:hover {
+    transform: none;
+    box-shadow: var(--stamp-rim), 0 3px 1px var(--ink-line), 0 6px 10px var(--cast);
+  }
+  .enter-button svg { transition: transform 180ms var(--expo); }
+  .enter-button:enabled:hover svg { transform: translateX(3px); }
+}
+:is(.join-form,.answer-bar,.arrival-bar,.report-summary) .btn-primary:enabled:active {
+  transform: translateY(3px); transition-duration: 80ms;
+  box-shadow: var(--stamp-rim), inset 0 2px 5px var(--cast);
+}
+:is(.puzzle-choices,.team-options) button {
+  position: relative; transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+:is(.puzzle-choices,.team-options) button::after {
+  content: ''; position: absolute; inset: 3px; pointer-events: none;
+  border: 1px dashed currentColor; border-radius: inherit; opacity: 0;
+  transform: scale(.94) rotate(-1deg); transition: opacity 120ms ease-out, transform 180ms var(--expo);
+}
+:is(.puzzle-choices,.team-options) button[aria-pressed='true']::after { opacity: .65; transform: none; }
+@media (hover: hover) {
+  :is(.puzzle-choices,.team-options) button[aria-pressed='false']:enabled:hover::after { opacity: .35; transform: none; }
 }
 @media (min-width: 861px) {
   .expedition-join[data-room='true'] .join-world { padding-block: 12px; }

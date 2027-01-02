@@ -1,14 +1,13 @@
 import Three from '../../../vendor/three.js';
 import { populate } from './terrain.js';
-import { worlds } from './worlds';
 import { runWorld } from './engine.js';
 export { createVista } from './vista.js';
 
 const spring = time => 1 - Math.exp(-7 * time) * (Math.cos(12 * time) + .58 * Math.sin(12 * time));
 
 export function createIsland(options) {
-  const { frame, illustration, shore, low, nodes, unlocked, fallback, theme } = options;
-  const world = worlds[theme];
+  const { frame, illustration, region, low, nodes, unlocked, fallback, theme } = options;
+  const { world, layout } = region;
   return runWorld(options, world, ({ scene, clock, start, resources }) => {
     const camera = new Three.PerspectiveCamera(22, 640 / 440, .5, 55);
     scene.fog = new Three.Fog(world.fog, 24.4, 32);
@@ -64,6 +63,10 @@ export function createIsland(options) {
     const drawing = illustration.cloneNode(true);
     drawing.removeAttribute('xmlns');
     drawing.querySelectorAll('[data-flat]').forEach(group => group.remove());
+    if (!low && frame.clientWidth * devicePixelRatio > 1280) {
+      drawing.setAttribute('width', '1600');
+      drawing.setAttribute('height', '1100');
+    }
     const textureUrl = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(drawing)], { type: 'image/svg+xml' }));
     const image = new Image();
     const map = new Three.Texture(image);
@@ -75,11 +78,12 @@ export function createIsland(options) {
       frame.removeEventListener('pointerleave', center);
     } });
     map.colorSpace = Three.SRGBColorSpace;
+    map.anisotropy = low ? 1 : 2;
     image.onerror = fallback;
     image.onload = () => {
       try {
         map.needsUpdate = true;
-        view = populate(scene, map, shore, nodes, low, theme, world, clock);
+        view = populate(scene, map, layout, nodes, low, theme, world, clock);
         if (!low) {
           frame.addEventListener('pointermove', aim);
           frame.addEventListener('pointerleave', center);

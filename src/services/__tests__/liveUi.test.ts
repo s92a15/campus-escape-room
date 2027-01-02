@@ -208,6 +208,53 @@ it('advances past the marked character when composing 重 then 複 in two answer
   expect(changes).toEqual(['重', '重複']);
 });
 
+it.each(['BOXED', 'TEXT'] as const)('keeps consecutive Gboard commits when the IME marks the previous %s character again', async mode => {
+  const { input, send, changes } = await renderAnswerSlots(mode);
+  await send('compositionstart');
+  await send('input', 'ㄒㄧㄠˋ', { isComposing: true, inputType: 'insertCompositionText' });
+  await send('compositionend', '校', { data: '校' });
+  input.setSelectionRange(0, 1);
+  await send('keydown', undefined, { keyCode: 229 });
+  await send('compositionstart');
+  await send('input', 'ㄩㄢˊ', { isComposing: true, inputType: 'insertCompositionText' });
+  await send('compositionend', '園', { data: '園' });
+  await send('input', '園', { inputType: 'insertText', data: '園', isComposing: false });
+  expect(input.value).toBe('校園');
+  expect(changes).toEqual(['校', '校園']);
+  await send('pointerdown');
+  input.setSelectionRange(1, 2);
+  await send('compositionstart');
+  await send('compositionend', '校門', { data: '門' });
+  expect(input.value).toBe('校門');
+});
+
+it('accepts candidate-only Android input events without composition boundaries and releases Enter', async () => {
+  const { input, send, changes, onEnter } = await renderAnswerSlots();
+  await send('input', '樹');
+  input.setSelectionRange(1, 1);
+  await send('input', 'ㄧㄝˋ', { inputType: 'insertCompositionText', isComposing: true });
+  await send('input', '葉', { inputType: 'insertCompositionText', isComposing: false, data: '葉' });
+  expect(input.value).toBe('樹葉');
+  await send('keydown', undefined, { key: 'Enter' });
+  expect(onEnter).toHaveBeenCalledOnce();
+  await send('input', '樹', { inputType: 'deleteContentBackward' });
+  await send('input', '葉', { inputType: 'insertFromComposition', data: '葉' });
+  expect(changes).toEqual(['樹', '樹葉', '樹', '樹葉']);
+});
+
+it('keeps candidate-only insertText commits in a player name without overriding manual edits', async () => {
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(JoinPage))));
+  const name = (element: TestElement) => element.id === 'player-name';
+  for (const data of ['小', '溪', '隊']) {
+    await fire('input', name, data, { inputType: 'insertText', data, isComposing: false });
+  }
+  expect(container.find(name)?.value).toBe('小溪隊');
+  await fire('pointerdown', name);
+  container.find(name)?.setSelectionRange(0, 3);
+  await fire('input', name, '山', { inputType: 'insertText', data: '山', isComposing: false });
+  expect(container.find(name)?.value).toBe('山');
+});
+
 it('keeps Zhuyin drafts intact and out of the answer across different final input orders', async () => {
   const { input, send, slots, changes, onEnter } = await renderAnswerSlots();
   await send('compositionstart');
@@ -384,13 +431,14 @@ it('defaults to plain text and restores the player reading preference on either 
   Object.assign(document, { fonts: new Set() });
   const mount = (key: string) => act(async () => root.render(createElement(MemoryRouter, { key },
     createElement(ReadingProvider, { children: createElement(JoinPage) }))));
-  const toggle = (label: string) => fire('click', element => element.attributes.get('aria-label') === label);
+  const readingSwitch = (element: TestElement) => element.attributes.get('role') === 'switch' && element.attributes.get('aria-label') === '注音';
   const reading = () => container.find(element => element.attributes.get('class') === 'reading' && element.text === '加入遊戲');
   await mount('plain');
-  expect(container.text).toContain('注音：關');
+  expect(container.find(readingSwitch)?.text).toBe('注音');
+  expect(container.find(readingSwitch)?.attributes.get('aria-checked')).toBe('false');
   expect(reading()).toBeUndefined();
   expect(download).not.toHaveBeenCalled();
-  await toggle('注音：關');
+  await fire('click', readingSwitch);
   await act(async () => { await vi.dynamicImportSettled(); });
   expect(reading()).toBeDefined();
   expect(container.find(element => element.tagName === 'RUBY' || element.tagName === 'RT')).toBeUndefined();
@@ -398,10 +446,11 @@ it('defaults to plain text and restores the player reading preference on either 
   await mount('on');
   await act(async () => { await vi.dynamicImportSettled(); });
   expect(reading()).toBeDefined();
-  await toggle('注音：開');
+  expect(container.find(readingSwitch)?.attributes.get('aria-checked')).toBe('true');
+  await fire('click', readingSwitch);
   expect(reading()).toBeUndefined();
   await mount('off');
-  expect(container.text).toContain('注音：關');
+  expect(container.find(readingSwitch)?.attributes.get('aria-checked')).toBe('false');
   expect(reading()).toBeUndefined();
 });
 
@@ -1243,14 +1292,14 @@ it('keeps round numbers together in plain and annotated previews without changin
     expect(parts).toContain('|第１２關');
   };
   checkTitle();
-  await fire('click', labelled('注音：關'));
+  await fire('click', labelled('注音'));
   await act(async () => { await vi.dynamicImportSettled(); });
   checkTitle();
   expect(preview()?.find(element => element.tagName === 'BDI' && element.text === saved.description)).toBeDefined();
   await exactButton('題目');
   expect(preview()?.find(element => element.tagName === 'BDI' && element.text === saved.stages[0].questionContent)).toBeDefined();
   expect(localStorage.getItem('campus-quest-zhuyin')).toBeNull();
-  await fire('click', labelled('注音：開'));
+  await fire('click', labelled('注音'));
   expect(preview()?.find(element => element.tagName === 'BDI')).toBeUndefined();
 });
 

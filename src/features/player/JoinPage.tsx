@@ -13,6 +13,7 @@ import {
 } from '../../lib/joinForm';
 import { SEED_ROOM_CODE } from '../../data/demoRoom';
 import { CharacterSlotInput } from '../../components/ui/CharacterSlotInput';
+import { useImeInput } from '../../components/ui/useImeInput';
 import { QrScannerModal } from '../../components/ui/QrScannerModal';
 import { clearPlayerSession, loadPlayerSession, savePlayerSession } from './playerSession';
 import { errorMessage, useAction } from '../../lib/useAction';
@@ -68,6 +69,14 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
   const [roomError, setRoomError] = useState<string | undefined>(linkCode !== undefined && !roomCode ? roomCodeError : undefined);
   const [nameError, setNameError] = useState<string>();
   const [teamError, setTeamError] = useState<{ message: string; reveal: boolean }>();
+  const nameInput = useImeInput({
+    value: displayName, normalize: limitPlayerName,
+    onChange: next => { setDisplayName(next); setNameError(undefined); },
+  });
+  const teamInput = useImeInput({
+    value: newTeamName,
+    onChange: next => { setNewTeamName(next); setTeamError(undefined); },
+  });
   const teamPrompt = useRef<HTMLSpanElement>(null);
   const teamAlert = useRef<HTMLParagraphElement>(null);
   const [showPlayers, setShowPlayers] = useState(false);
@@ -369,16 +378,9 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
                 type="text"
                 className="field-input"
                 placeholder={reading ? undefined : '例如：圖書偵探小陳'}
-                value={displayName}
+                {...nameInput.editing}
                 aria-invalid={!!nameError}
                 aria-describedby={nameError ? 'name-error name-count' : 'name-count'}
-                onChange={event => {
-                  const value = event.target.value;
-                  const composing = 'isComposing' in event.nativeEvent && event.nativeEvent.isComposing;
-                  setDisplayName(composing ? value : limitPlayerName(value));
-                  setNameError(undefined);
-                }}
-                onCompositionEnd={event => setDisplayName(limitPlayerName(event.currentTarget.value))}
               />
               {nameError && <p className="entry-error" role="alert" id="name-error"><Reading>{nameError}</Reading></p>}
             </div>
@@ -420,8 +422,7 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
                     className="field-input mt-1"
                     aria-label="建立新小隊的隊名"
                     placeholder={reading ? undefined : '或輸入新隊名'}
-                    value={newTeamName}
-                    onChange={event => { setNewTeamName(event.target.value); setTeamError(undefined); }}
+                    {...teamInput.editing}
                   />
                 </>}
               </div>

@@ -57,10 +57,10 @@ export function useReading() {
 export function ZhuyinButton({ compact = false }: { compact?: boolean }) {
   const controls = useContext(Controls);
   if (!controls) return null;
-  const label = `注音：${controls.enabled ? '開' : '關'}`;
-  return <button type="button" className={`zhuyin-button ${compact ? '' : 'btn-outline'}`}
-    aria-label={label} aria-pressed={controls.enabled} onClick={controls.toggle}>
-    <Reading>{compact ? label.replace('：', '') : label}</Reading>
+  return <button type="button" role="switch" className={`zhuyin-button ${compact ? '' : 'btn-outline'}`}
+    aria-label="注音" aria-checked={controls.enabled} onClick={controls.toggle}>
+    <Reading>注音</Reading>
+    <span className="ui-switch" aria-hidden="true" />
   </button>;
 }
 

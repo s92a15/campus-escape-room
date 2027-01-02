@@ -44,7 +44,7 @@ function beam(color, clock) {
   });
 }
 
-export function populate(scene, map, shore, nodes, low, theme, world, clock) {
+export function populate(scene, map, layout, nodes, low, theme, world, clock) {
   const { strata, brass, wood, accent: flagRed, glow } = world;
   const terminal = theme === 'cyber';
   const campus = theme === 'campus';
@@ -70,7 +70,7 @@ export function populate(scene, map, shore, nodes, low, theme, world, clock) {
     part.scale.set(...size);
     return part;
   };
-  const shape = new Three.Shape(shore.map(([left, top]) => new Three.Vector2(worldX(left), -worldZ(top))));
+  const shape = new Three.Shape(layout.shore.map(([left, top]) => new Three.Vector2(worldX(left), -worldZ(top))));
   const coast = shape.getPoints();
   lake(scene, clock, world, low, (left, front) => {
     let closest = 9;
@@ -115,9 +115,8 @@ export function populate(scene, map, shore, nodes, low, theme, world, clock) {
   const tips = [];
   const pebbles = [];
   const grasses = [];
-  const clumps = [[83,190],[140,127],[225,101],[282,97],[393,104],[429,190],[551,213],[530,309],[356,339],[185,332],[97,310],[385,218],[175,216],[295,277]];
-  const clear = (left, top) => nodes.every(node => Math.hypot(left - node.point[0], top - node.point[1]) > 58);
-  clumps.forEach(([left, top], index) => {
+  const clear = (left, top) => Math.hypot(left - 320, top - 220) > 78 && nodes.every(node => Math.hypot(left - node.point[0], top - node.point[1]) > 58);
+  layout.groves.forEach(([left, top], index) => {
     for (let offset = 0; offset < (low ? 2 : 4); offset++) {
       const east = left + Math.cos(offset * 2.39) * 22;
       const south = top + Math.sin(offset * 2.39) * 18;

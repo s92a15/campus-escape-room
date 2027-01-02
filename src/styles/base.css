@@ -344,12 +344,14 @@ dialog.app-dialog::backdrop {
   transition: transform 150ms ease-out, background-color 150ms ease-out;
 }
 
-input:checked + .ui-switch {
+input:checked + .ui-switch,
+[role='switch'][aria-checked='true'] > .ui-switch {
   background-color: var(--primary);
   box-shadow: none;
 }
 
-input:checked + .ui-switch::before {
+input:checked + .ui-switch::before,
+[role='switch'][aria-checked='true'] > .ui-switch::before {
   background-color: var(--primary-ink);
   transform: translateX(20px);
 }

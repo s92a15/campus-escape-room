@@ -117,6 +117,7 @@ try {
       return frame.draws;
     }), 0);
     assert.ok((await step()).draws > 0);
+    return { width, height };
   };
   const device = mode => page.evaluate(value => localStorage.setItem('test-device', value), mode);
   const click = selector => page.locator(selector).first().evaluate(button => button.click());
@@ -136,7 +137,8 @@ try {
   }
   await device('light');
   await page.reload();
-  await checkScene('campus-light');
+  const hero = await checkScene('campus-light');
+  assert.ok(hero.width > 390 && hero.height > 844 && hero.width * hero.height <= 750000);
   const buffer = await page.evaluate(() => {
     for (let index = 0; index < 5; index++) window.stepWorld(180);
     const canvas = document.querySelector('.game-backdrop canvas');
@@ -157,7 +159,8 @@ try {
   await ready('.map-pin');
   const pinPositions = () => page.locator('.map-pin').evaluateAll(pins => pins.map(pin => [pin.offsetLeft, pin.offsetTop]));
   const flatPositions = await pinPositions();
-  await checkScene('map-light', '.island[data-ready=true]');
+  const island = await checkScene('map-light', '.island[data-ready=true]');
+  assert.ok(island.width >= 720 && island.height >= 600 && island.width * island.height <= 750000);
   await page.evaluate(() => {
     for (let index = 0; index < 10; index++) window.stepWorld(180);
   });
@@ -168,6 +171,88 @@ try {
   await page.reload();
   await ready('.island[data-ready=false]:not(:has(canvas))');
   const themes = ['campus', 'manor', 'cyber', 'archive'];
+  const mobileScene = async (name, selector) => {
+    await page.waitForFunction(query => {
+      const frame = window.stepWorld();
+      return frame.draws && document.querySelector(query);
+    }, selector, { polling: 80 });
+    const frame = await step();
+    assert.ok(frame.draws && frame.instances && frame.colors > 50 && !frame.error, name);
+    const size = await page.locator('canvas').evaluate(canvas => [canvas.clientWidth, canvas.clientHeight]);
+    assert.deepEqual([frame.width, frame.height], size.map(value => value * 2), name);
+    assert.ok(frame.width * frame.height <= 1680000, name);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png`, animations: 'disabled' });
+  };
+  await device('full');
+  for (const theme of themes) {
+    await page.evaluate(skin => {
+      const key = 'campus_escape_room_local_db_v1';
+      const data = JSON.parse(localStorage.getItem(key));
+      const story = data.rooms[0].blueprintSnapshot;
+      data.progress = [];
+      story.themeId = skin;
+      const final = story.stages.at(-1);
+      story.stages = Array.from({ length: 17 }, (_, index) => ({ ...story.stages[0],
+        id: `island-${index}`, orderIndex: index, title: `探險站${index + 1}`, locationNote: '',
+      }));
+      story.stages.push({ ...final, orderIndex: 17, locationNote: '', title: '探險站18' });
+      localStorage.setItem(key, JSON.stringify(data));
+      localStorage.setItem('campus-quest-zhuyin', 'on');
+    }, theme);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.reload();
+    await ready(`html[data-theme=${theme}] .zhuyin-on .map-pages strong`);
+    await page.evaluate(async () => { await document.fonts.ready; });
+    const names = new Set();
+    const coasts = new Set();
+    const visited = [];
+    const checkPage = async index => {
+      const label = `${theme} ${index + 1}/5`;
+      assert.equal(await page.locator('.map-pages > span').textContent(), `${index + 1} / 5`, label);
+      assert.equal(await page.locator('.map-pages button').first().isDisabled(), index === 0, label);
+      assert.equal(await page.locator('.map-pages button').last().isDisabled(), index === 4, label);
+      const issues = await page.evaluate(() => {
+        const failures = [];
+        const island = document.querySelector('.island').getBoundingClientRect();
+        const parts = [];
+        for (const part of document.querySelectorAll('.map-pin, .map-pin small, .map-pin > span, .flat-landmark, .map-pages > *')) {
+          const rect = part.getBoundingClientRect();
+          if (!rect.width) continue;
+          const bounds = part.closest('.island') ? island : { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+          if (rect.left < bounds.left || rect.right > bounds.right || rect.top < bounds.top || rect.bottom > bounds.bottom) failures.push(`${part.tagName} clipped`);
+          if (part.matches('button')) {
+            if (rect.width < 44 || rect.height < 44) failures.push('undersized target');
+            if (!part.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))) failures.push('obscured target');
+          } else if (part.closest('.island')) parts.push(rect);
+        }
+        if (parts.some((box, index) => parts.slice(index + 1).some(other =>
+          Math.min(box.right, other.right) > Math.max(box.left, other.left) + 1 &&
+          Math.min(box.bottom, other.bottom) > Math.max(box.top, other.top) + 1))) failures.push('overlapping labels');
+        return failures;
+      });
+      assert.deepEqual(issues, [], `${label}: ${issues.join(', ')}`);
+    };
+    for (let index = 0; index < 5; index++) {
+      if (index) await click('.map-pages button:last-child');
+      await checkPage(index);
+      const pins = await page.locator('.map-pin small').allTextContents();
+      assert.ok(pins.length === 3 || pins.length === 4);
+      visited.push(...pins);
+      names.add(await page.locator('.map-pages strong').textContent());
+      coasts.add(await page.locator('.island-art #coast').getAttribute('points'));
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${theme}-flat-${index + 1}.png` });
+    }
+    assert.equal(names.size, 5);
+    assert.equal(coasts.size, 5);
+    assert.deepEqual(visited, Array.from({ length: 18 }, (_, index) => `探險站${index + 1}`));
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    for (let index = 4; index >= 0; index--) {
+      if (index < 4) await click('.map-pages button:first-child');
+      await mobileScene(`${theme}-map-${index + 1}`, '.island[data-ready=true]');
+      await checkPage(index);
+    }
+    console.log(`390×844 ${theme}: ${[...names].join('、')} (SVG + WebGL)`);
+  }
   const tablets = [[768, 1024], [1024, 768], [834, 1112], [1112, 834], [834, 1194], [1194, 834]];
   await page.evaluate(() => {
     for (const name of Object.keys(localStorage)) if (name.startsWith('campus_escape_player_session')) localStorage.removeItem(name);
@@ -182,7 +267,8 @@ try {
       data.rooms[0].blueprintSnapshot.themeId = skin;
       localStorage.setItem(key, JSON.stringify(data));
     }, theme);
-    for (const [width, height] of tablets) {
+    for (const [width, height] of [[390, 844], ...tablets]) {
+      await device(width === 390 ? 'full' : 'light');
       await page.setViewportSize({ width, height });
       await page.reload();
       await ready('.zhuyin-on #player-name');
@@ -193,6 +279,10 @@ try {
       await click('.enter-button');
       await ready(`html[data-theme=${theme}] .team-options button`);
       await page.evaluate(async () => { await document.fonts.ready; });
+      if (width === 390) {
+        await mobileScene(`${theme}-join-390`, '.game-backdrop[data-live]');
+        continue;
+      }
       const sample = await page.waitForFunction(() => {
         window.captureLandmark = true;
         const canvas = document.querySelector('.game-backdrop canvas');

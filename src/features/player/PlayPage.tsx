@@ -1,8 +1,9 @@
 import { Reading, ReadingName, ReadingTitle, useReading, ZhuyinButton } from '../../components/ui/Reading';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Award,
+  ChevronsDown,
   Clock,
   Compass,
   Lightbulb,
@@ -46,6 +47,24 @@ import { ModalDialog } from '../../components/ui/ModalDialog';
 
 type PlayerTab = 'map' | 'stage' | 'badges';
 const broadcastDurationMs = 30_000;
+
+function ScrollCue({ content }: { content: RefObject<HTMLElement | null> }) {
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const panel = content.current;
+    if (!panel || typeof ResizeObserver === 'undefined') return;
+    const update = () => setMore(panel.scrollHeight - panel.clientHeight - panel.scrollTop > 2);
+    const resize = new ResizeObserver(update);
+    resize.observe(panel);
+    for (const child of panel.children) resize.observe(child);
+    panel.addEventListener('scroll', update, { passive: true });
+    return () => {
+      resize.disconnect();
+      panel.removeEventListener('scroll', update);
+    };
+  }, [content]);
+  return more ? <span className="player-scroll-cue" aria-hidden="true"><ChevronsDown size={20}/></span> : null;
+}
 
 function GameRules({ state }: { state: PlayerSessionState }) {
   const { room, stages } = state;
@@ -471,7 +490,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
             {teamStage && <p role="status" className="text-sm text-[var(--ink-muted)]">
               <Reading>不可分頭 · 全隊挑戰第 {teamStage.orderIndex + 1} 關</Reading>
             </p>}
-            <ExpeditionMap room={state.room} stages={mapStages} teamBusy={Boolean(teamStage)} pending={pending} unlocked={unlocked} onSelect={handleSelectStage}/>
+            <ExpeditionMap room={state.room} stages={mapStages} totalStages={state.stages.length} teamBusy={Boolean(teamStage)} pending={pending} unlocked={unlocked} onSelect={handleSelectStage}/>
           </section>
         )}
 
@@ -747,6 +766,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
         </div>}
       </main>
 
+      <ScrollCue key={`${activeTab}:${activeStage?.status}`} content={content} />
       {answering && <div className="player-dock">
         <div className="answer-bar">
           {feedback && <p role="status" key={attempt} data-feedback={feedback.kind}><Reading>{feedback.text}</Reading></p>}

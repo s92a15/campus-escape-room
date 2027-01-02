@@ -257,11 +257,11 @@ try {
     await activate(page.locator('.editor-tabs').getByRole('button', { name: tab, exact: true }));
     await check(tab, [field, ...tools]);
     if (tab === '劇本') {
-      await click('注音：關');
+      await activate(page.getByRole('switch', { name: '注音', checked: false }));
       await ready('.preview-content .reading');
       await check('annotated preview', [field, ...tools]);
       assert.equal(await page.locator('.editor-fields .reading').count(), 0);
-      await click('注音：開');
+      await activate(page.getByRole('switch', { name: '注音', checked: true }));
     }
     if (tab === '關卡') await check('stage-score', ['#stage-place', '.stage-points label:first-child input', '.stage-points label:last-child input', ...tools]);
     if (tab === '答案') await check('choices', ['[aria-label="新選項文字"]', '.editor-fields button[aria-label^="刪除選項"]', ...tools]);

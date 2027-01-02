@@ -1,6 +1,13 @@
 import Three from '../../../vendor/three.js';
 
-export function runWorld({ frame, canvas, context, low, show, fallback }, world, setup) {
+const budgets = {
+  backdrop: [[.75, 240000], [1, 480000], [1.75, 1350000]],
+  hero: [[1, 240000], [1.5, 750000], [2.5, 1680000]],
+  island: [[1.25, 240000], [2, 750000], [3, 1680000]],
+};
+
+export function runWorld({ frame, canvas, context, low, show, fallback, hero, region }, world, setup) {
+  const budget = region ? budgets.island : hero ? budgets.hero : budgets.backdrop;
   const renderer = new Three.WebGLRenderer({ canvas, context, alpha: true, antialias: !low });
   const scene = new Three.Scene();
   const clock = { value: 0 };
@@ -64,9 +71,11 @@ export function runWorld({ frame, canvas, context, low, show, fallback }, world,
   function resize() {
     const width = Math.max(1, frame.clientWidth);
     const height = Math.max(1, frame.clientHeight);
-    const cap = [240000, 480000, 1350000][quality];
-    const ratio = Math.min(devicePixelRatio, [.75, 1, 1.75][quality], Math.sqrt(cap / (width * height)));
-    renderer.setDrawingBufferSize(width, height, ratio);
+    const [density, cap] = budget[quality];
+    const ratio = Math.min(devicePixelRatio, density, Math.sqrt(cap / (width * height)));
+    if (canvas.width !== Math.floor(width * ratio) || canvas.height !== Math.floor(height * ratio)) {
+      renderer.setDrawingBufferSize(width, height, ratio);
+    }
     animation.resize(width, height, quality);
     samples = slow = stalls = 0;
     resume();
