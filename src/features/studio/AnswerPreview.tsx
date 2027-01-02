@@ -9,15 +9,14 @@ export function AnswerPreview({ stage }: { stage: StageBlueprint }) {
   const [choices, setChoices] = useState<string[]>([]);
   const [checked, setChecked] = useState(false);
   const { acceptedAnswers, answerSlotCountOverride, questionType } = stage;
-  const { slotCount, allowOverflow } = computeAnswerSlotCount(acceptedAnswers, answerSlotCountOverride);
+  const { slotCount, allowOverflow, numericAnswer } = computeAnswerSlotCount(acceptedAnswers, answerSlotCountOverride);
   const password = questionType === 'PASSWORD';
-  const numeric = /^\d+$/.test(acceptedAnswers[0]?.trim() ?? '');
   const enabled = !!acceptedAnswers.length && (password ? !!text.trim() : choices.length > 0);
   const verify = () => setChecked(enabled);
   return <div className="grid gap-2 mt-3" aria-label="試答預覽">
-    {password ? <CharacterSlotInput id="preview-answer" compact value={text} onChange={value => { setText(value); setChecked(false); }}
-      slotCount={slotCount} mode={slotCount ? stage.answerInputMode : 'TEXT'} allowOverflow={allowOverflow}
-      label={answerLabel(slotCount, numeric, allowOverflow)} onEnter={verify}/>
+    {password ? <CharacterSlotInput id="preview-answer" value={text} onChange={value => { setText(value); setChecked(false); }}
+      slotCount={slotCount} mode={stage.answerInputMode} allowOverflow={allowOverflow}
+      label={answerLabel(slotCount, numericAnswer, allowOverflow)} onEnter={verify}/>
       : stage.choices.map(choice => <label className="preview-option" key={choice}>
         <input type={questionType === 'SINGLE_CHOICE' ? 'radio' : 'checkbox'} name="preview-choice" checked={choices.includes(choice)}
           onChange={event => {

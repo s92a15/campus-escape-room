@@ -21,7 +21,8 @@ begin
   values (room, room, fixture, 'SOLO', '{"orderMode":"SEQUENTIAL","stages":[
     {"id":"final","orderIndex":3,"isFinalStage":true},
     {"id":"gate","orderIndex":1,"questionContent":"Hidden","acceptedAnswers":["secret"]},
-    {"id":"tower","orderIndex":2,"questionIdea":"Teacher only","questionDraft":"First draft","acceptedAnswers":["342"]}
+    {"id":"tower","orderIndex":2,"questionIdea":"Teacher only","questionDraft":"First draft","acceptedAnswers":["342"],
+     "puzzleSpec":{"answer":"342","entities":[{"name":"spec-only-sentinel","quantity":3}]},"puzzle_spec":{"answer":"342"}}
   ]}');
   joined := public.rpc_join_room(' ' || upper(room) || ' ', 'Alpha');
   player := joined->>'playerId';
@@ -40,7 +41,7 @@ begin
   if version_id is null or state#>>'{stages,0,status}' is distinct from 'AVAILABLE'
     or state#>>'{stages,1,status}' is distinct from 'LOCKED' or state#>>'{stages,2,status}' is distinct from 'LOCKED'
     or state#>>'{stages,1,numericAnswer}' is distinct from 'true' or state#>>'{stages,1,answerSlotCount}' is distinct from '3'
-    or state#>'{stages,1}' ?| array['acceptedAnswers', 'questionIdea', 'questionDraft']
+    or state::text ~ '"(puzzleSpec|puzzle_spec|acceptedAnswers|questionIdea|questionDraft|blueprintSnapshot|blueprint_snapshot|spec-only-sentinel|342)"'
     or state#>>'{stages,0,questionContent}' is not null or state#>'{stages,0}' ? 'acceptedAnswers'
     or (select last_seen_at from public.players where id = player) is distinct from heartbeat
     then raise exception 'Initial projection or heartbeat throttle failed'; end if;
@@ -69,9 +70,17 @@ begin
   state := public.rpc_get_player_state(room, credential, state->>'revision');
   if state#>>'{stages,0,firstClearAvailable}' is distinct from 'false' then raise exception 'Stale first clear'; end if;
   insert into public.stage_progress (id, room_id, participant_id, stage_id, status)
-  values (room || '_tower', room, player, 'tower', 'CLEARED');
+  values (room || '_tower', room, player, 'tower', 'SOLVING');
+  state := public.rpc_get_player_state(room, credential, state->>'revision');
+  if state#>>'{stages,1,status}' is distinct from 'SOLVING'
+    or state::text ~ '"(puzzleSpec|puzzle_spec|acceptedAnswers|spec-only-sentinel|342)"'
+    or public.rpc_offline_kit(room, credential)::text ~ '"(puzzleSpec|puzzle_spec|acceptedAnswers|spec-only-sentinel|342)"'
+    then raise exception 'Teacher puzzle data in player projection'; end if;
+  update public.stage_progress set status = 'CLEARED' where id = room || '_tower';
   state := public.rpc_get_player_state(room, credential, state->>'revision');
   if state#>>'{stages,2,status}' is distinct from 'AVAILABLE' then raise exception 'Final stage locked'; end if;
+  if state::text ~ '"(puzzleSpec|puzzle_spec|acceptedAnswers|spec-only-sentinel|342)"'
+    then raise exception 'Teacher puzzle data after clear'; end if;
   insert into public.broadcasts (id, room_id, content) values (room, room, 'Ready');
   state := public.rpc_get_player_state(room, credential, state->>'revision');
   if state#>>'{broadcasts,0,content}' is distinct from 'Ready' then raise exception 'Stale broadcast'; end if;

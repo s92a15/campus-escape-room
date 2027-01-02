@@ -97,6 +97,7 @@ export function checkAnswer(
 }
 
 export interface AnswerSlotInfo {
+  numericAnswer: boolean;
   slotCount: number;
   maxAcceptedLength: number;
   hasLengthMismatch: boolean;
@@ -113,9 +114,8 @@ export function computeAnswerSlotCount(
 ): AnswerSlotInfo {
   const cleaned = acceptedAnswers.map((a) => a.trim()).filter(Boolean);
   const lengths = cleaned.map((a) => countUnicodeChars(a));
-  if (!lengths.length) return { slotCount: 0, maxAcceptedLength: 0, hasLengthMismatch: false, allowOverflow: false };
-  const primaryLength = lengths[0];
-  const maxAcceptedLength = Math.max(...lengths);
+  const primaryLength = lengths[0] ?? 4;
+  const maxAcceptedLength = Math.max(0, ...lengths);
   const slotCount =
     typeof overrideCount === 'number' && overrideCount >= 1
       ? Math.min(24, Math.floor(overrideCount))
@@ -123,6 +123,7 @@ export function computeAnswerSlotCount(
   const hasLengthMismatch = lengths.some((len) => len !== slotCount);
   const allowOverflow = maxAcceptedLength > slotCount;
   return {
+    numericAnswer: /^\d+$/.test(cleaned[0] ?? ''),
     slotCount,
     maxAcceptedLength,
     hasLengthMismatch,

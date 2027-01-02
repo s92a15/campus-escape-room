@@ -5,6 +5,7 @@ import { blankBlueprint } from '../../lib/blueprint';
 import type { RoomSession } from '../../types/domain';
 import { localAdapter } from '../localAdapter';
 import { defaultAiPrompts } from '../aiPrompts';
+import { demoSpec } from '../demoPuzzle';
 
 const client = vi.hoisted(() => ({
   rpc: vi.fn(), from: vi.fn(), functions: { invoke: vi.fn() },
@@ -370,20 +371,22 @@ it('round-trips design inputs through the stage and asset rows, including legacy
   const stage = bp.stages[2];
   stage.questionIdea = '  原文\n保留空白  ';
   stage.questionDraft = '最初草稿';
+  stage.puzzleSpec = demoSpec('左窗3隻鳥、中窗4尾魚、右窗2隻貓，排成密碼。');
   bp.props[0].isDesign = true;
   bp.props[0].promptZh = '新道具提示詞';
   client.rpc.mockResolvedValueOnce({ data: { ownerId: 'owner', createdAt: bp.createdAt, updatedAt: bp.updatedAt }, error: null });
   await remote.saveBlueprint(bp);
   const { p_blueprint, p_stages, p_props } = client.rpc.mock.calls[0][1];
-  expect(p_stages[2]).toMatchObject({ question_idea: stage.questionIdea, question_draft: stage.questionDraft });
+  expect(p_stages[2]).toMatchObject({ question_idea: stage.questionIdea, question_draft: stage.questionDraft, puzzle_spec: stage.puzzleSpec });
   expect(p_props[0]).toMatchObject({ is_design: true, prompt_zh: '新道具提示詞' });
   delete p_stages[0].question_idea;
   delete p_stages[0].question_draft;
+  delete p_stages[0].puzzle_spec;
   client.from.mockReturnValueOnce({ select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
     maybeSingle: () => ({ data: { ...p_blueprint, stages: p_stages, props: p_props }, error: null }) });
   const saved = await remote.getBlueprint(bp.id);
   expect(saved?.stages[0]).toMatchObject({ questionIdea: '', questionDraft: '' });
-  expect(saved?.stages[2]).toMatchObject({ questionIdea: stage.questionIdea, questionDraft: stage.questionDraft });
+  expect(saved?.stages[2]).toMatchObject({ questionIdea: stage.questionIdea, questionDraft: stage.questionDraft, puzzleSpec: stage.puzzleSpec });
   expect(saved?.props[0]).toMatchObject({ isDesign: true, promptZh: '新道具提示詞', stageId: stage.id });
 });
 

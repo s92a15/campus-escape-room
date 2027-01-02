@@ -1,4 +1,5 @@
 import { THEMES } from '../themes/themes';
+import { reviewStage } from '../services/stageReview';
 import { leaksAnswer, titleKey } from '../../supabase/functions/ai-copilot/puzzle';
 import type { GameBlueprint, PuzzleHint, StageBlueprint } from '../types/domain';
 import { generateArrivalToken, generateId, normalizeAnswer } from './gameLogic';
@@ -78,6 +79,16 @@ export function publishIssues(blueprint: GameBlueprint) {
     else if (blueprint.stages.some(other => other.id !== stage.id && titleKey(other.title) === titleKey(stage.title))) add('關卡', '名稱', '關卡名稱重複');
     if (missing(stage.routeRiddle, '請寫下引導玩家前往此關卡所在地的謎語。')) add('抵達', '謎語', '填寫目的地謎語');
     if (missing(stage.questionContent, '請輸入解謎題目內容。')) add('題目', '題目', '填寫題目');
+    if (stage.puzzleSpec) {
+      if (!stage.questionDraft) add('題目', '題目', '想法已變更，請重新產生規格與題目');
+      for (const issue of reviewStage(blueprint, stage)) {
+        if (issue.field === 'propPrompt') add('題目', '道具', issue.problem);
+        if (issue.field === 'questionContent') add('題目', '題目', issue.problem);
+        if (issue.field === 'acceptedAnswers') add('答案', '答案', issue.problem);
+        if (issue.field === 'hintContent') add('提示', '提示', issue.problem);
+        if (issue.field === 'routeRiddle' || issue.field === 'routeHint') add('抵達', '謎語', issue.problem);
+      }
+    }
     if (!blueprint.props.some(prop => prop.stageId === stage.id && prop.usageType !== 'BADGE'
       && (prop.promptZh.trim() || prop.promptEn.trim() || prop.fileUrl?.trim() || prop.overlayText?.trim()))) add('題目', '道具', '補上道具提示詞或成品');
     if (stage.arrivalMode === 'LOCATION_CODE' && missing(stage.arrivalCode.toUpperCase(), 'CODE')) add('抵達', '暗號', '設定地點暗號');
@@ -104,4 +115,19 @@ export function publishIssues(blueprint: GameBlueprint) {
 export function checkPublishable(blueprint: GameBlueprint) {
   const issues = publishIssues(blueprint);
   if (issues.length) throw new Error(issues.map(issue => issue.message).join('；'));
+}
+
+export function roomBlueprint(blueprint: GameBlueprint): GameBlueprint {
+  checkPublishable(blueprint);
+  const snapshot = structuredClone(blueprint);
+  const designed = new Set(snapshot.stages.filter(stage => stage.puzzleSpec).map(stage => stage.id));
+  snapshot.props = snapshot.props.filter(prop => !designed.has(prop.stageId));
+  for (const stage of snapshot.stages) {
+    if (!stage.puzzleSpec) continue;
+    if (leaksAnswer(stage.explanation, [stage.puzzleSpec.answer])) stage.explanation = '';
+    delete stage.puzzleSpec;
+    delete stage.questionIdea;
+    delete stage.questionDraft;
+  }
+  return snapshot;
 }

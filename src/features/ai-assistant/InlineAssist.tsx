@@ -64,6 +64,11 @@ export function InlineAssist(props: AssistProps) {
     const started = revision.current;
     setState({ kind: 'pending' });
     try {
+      if (props.field === 'acceptedAnswers' && !props.stage.acceptedAnswers.length && props.stage.puzzleSpec) {
+        props.onApply([props.stage.puzzleSpec.answer]);
+        setState({ kind: 'idle' });
+        return;
+      }
       const result = await backend.runFieldAssist(request);
       if (started !== revision.current) {
         setState({ kind: 'error', message: '內容已變更，已保留你的編輯。' });
@@ -94,7 +99,7 @@ export function InlineAssist(props: AssistProps) {
     }
   };
 
-  const action = field === 'acceptedAnswers' ? (input.trim() ? 'AI 補全答案' : 'AI 推導正解') : field === 'locationCode' ? 'AI 建議'
+  const action = field === 'acceptedAnswers' ? (input.trim() ? 'AI 補全答案' : stage?.puzzleSpec ? '套用規格正解' : 'AI 推導正解') : field === 'locationCode' ? 'AI 建議'
     : field === 'puzzleHints' ? (input.trim() ? 'AI 改寫三段提示' : 'AI 生成三段提示')
     : input.trim() ? 'AI 改寫' : 'AI 生成';
   return <div className="field-assist">

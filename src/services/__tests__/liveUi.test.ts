@@ -1738,7 +1738,7 @@ it('白話想法產生可編輯的題目，只在工坊複製一段完整提示�
   expect(saved?.stages[1].questionContent).toBe('自己寫的第二關');
 });
 
-it('計數題自動建道具、推導正解；重進後原文與手修提示詞可編輯，試答不送到遊戲服務', async () => {
+it('計數題從規格建立道具與正解；重進後原文與手修提示詞可編輯，試答不送到遊戲服務', async () => {
   const host = await backend.signInHostWithEmail('', '');
   const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
   const idea = '  從左到右計數，左窗3隻鳥、中窗4尾魚、右窗2隻貓，排成密碼。\n';
@@ -1777,10 +1777,49 @@ it('計數題自動建道具、推導正解；重進後原文與手修提示詞�
   await fire('input', prompt, '左窗5隻鳥、中窗4尾魚、右窗2隻貓');
   expect(container.text).toContain('鳥數量應為 3');
   await exactButton('重新生成道具');
-  expect(container.find(prompt)?.value).toContain('3隻鳥');
+  expect(container.find(prompt)?.value).toContain('左窗鳥×3');
   expect(container.text).not.toContain('鳥數量應為 3');
   await fire('input', input, '修改想法');
   expect(container.find(input)?.value).toBe('修改想法');
+});
+
+it('密碼題保留手稿與覆寫格數，規格流程失敗時可只重試道具，復原一起撤銷答案', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const draft = blankBlueprint(host.id);
+  draft.stages[0].questionContent = '原本的手稿';
+  const blueprint = await backend.saveBlueprint(draft, 'insert');
+  await openEditor(blueprint.id);
+  await exactButton('答案');
+  const preview = () => container.find(labelled('玩家預覽'))?.text;
+  expect(preview()).toContain('4 格文字');
+  await fire('input', element => element.id === 'answer-slots', '5');
+  expect(preview()).toContain('5 格文字');
+  await exactButton('題目');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  const question = (element: TestElement) => element.id === 'question-content';
+  await fire('input', element => element.id === 'question-idea', '三種動物從左到右計數，排成三位數密碼。');
+  const run = backend.runFieldAssist;
+  let fail = true;
+  const assist = vi.spyOn(backend, 'runFieldAssist').mockImplementation(async request => {
+    if (request.field === 'propPrompt' && fail) {
+      fail = false;
+      throw new Error('已重試一次。貓數量應為 2');
+    }
+    return run(request);
+  });
+  await exactButton('AI 產生題目草稿');
+  expect(container.text).toContain('道具提示詞：已重試一次。貓數量應為 2');
+  expect(container.find(question)?.value).toBe('原本的手稿');
+  expect(preview()).toContain('5 格文字');
+  expect(container.text).not.toContain('正解「342」');
+  await exactButton('重試 AI 輔助');
+  expect(assist.mock.calls.map(([request]) => request.field)).toEqual(['puzzleSpec', 'questionContent', 'propPrompt', 'propPrompt']);
+  expect(preview()).toContain('3 位數字');
+  expect(container.text).toContain('正解「342」');
+  await exactButton('復原題目');
+  expect(container.find(question)?.value).toBe('原本的手稿');
+  expect(preview()).toContain('5 格文字');
+  expect(container.text).not.toContain('教師用謎題規格');
 });
 
 it('舊題和手寫題不代替 AI 草稿，原文與新草稿齊備後才產生道具', async () => {
@@ -1876,8 +1915,8 @@ it('原地改寫與手動改題共用唯一提示詞，規劃道具保留當時�
   expect(container.find(output)?.value).toContain('金葉');
   assist.mockResolvedValueOnce({ suggestions: ['繪製整張糖果牆。'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false });
   await exactButton('AI 產生道具提示詞');
-  expect(assist.mock.calls.map(([request]) => request.field)).toEqual(['questionContent', 'propPrompt', 'acceptedAnswers', 'propPrompt', 'acceptedAnswers']);
-  expect(assist.mock.calls[3][0]).toMatchObject({ field: 'propPrompt', userPrompt: idea, questionDraft, stage: { questionContent: edited } });
+  expect(assist.mock.calls.map(([request]) => request.field)).toEqual(['questionContent', 'propPrompt', 'propPrompt']);
+  expect(assist.mock.calls[2][0]).toMatchObject({ field: 'propPrompt', userPrompt: idea, questionDraft, stage: { questionContent: edited } });
   expect(container.find(output)?.value).toBe('繪製整張糖果牆。');
   expect(container.find(question)?.value).toBe(edited);
   assist.mockResolvedValueOnce({ suggestions: ['一面古鐘'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false })
@@ -1887,7 +1926,7 @@ it('原地改寫與手動改題共用唯一提示詞，規劃道具保留當時�
   await exactButton('復原題目');
   expect(container.find(question)?.value).toBe(edited);
   expect(container.find(output)?.value).toBe('繪製整張糖果牆。');
-  expect(assist).toHaveBeenCalledTimes(8);
+  expect(assist).toHaveBeenCalledTimes(5);
   await fire('click', labelled('儲存劇本'));
   const saved = await backend.getBlueprint(blueprint.id);
   expect(saved?.props).toHaveLength(2);
@@ -1967,7 +2006,7 @@ it('產生失敗或等待時已手動修改，不會覆蓋原題或其他關卡'
       await new Promise<void>(resolve => { finish = resolve; });
       return { suggestions: ['過時回覆'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false };
     });
-    await exactButton('AI 產生題目草稿');
+    await exactButton('重試 AI 輔助');
     if (change === '編輯') await fire('input', question, '我的新題目');
     else await press(second.title);
     await act(async () => finish());
@@ -2192,9 +2231,9 @@ it('confirms and restores a stage with its props and an answer without rolling b
     await fire('click', labelled(`移除答案 ${answer}`));
     await exactButton('確認移除');
   }
-  expect(container.text).toContain('尚無答案，0 格');
+  expect(container.text).toMatch(/尚無答案，暫用 [1-9]\d* 格/);
   await exactButton('復原');
-  expect(container.text).not.toContain('尚無答案，0 格');
+  expect(container.text).not.toContain('尚無答案，暫用');
   await fire('click', labelled('儲存劇本'));
   const saved = await backend.getBlueprint(blueprint.id);
   expect(saved?.props).toEqual(blueprint.props);

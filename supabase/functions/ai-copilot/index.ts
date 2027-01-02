@@ -4,7 +4,7 @@
 
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
-import { hasPropInputs, incompleteProp, invalidResponse, reviewSuggestions } from './contract.ts';
+import { hasPropInputs, incompleteProp, invalidResponse, repairInstruction, reviewSuggestions } from './contract.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -168,11 +168,11 @@ serve(async (req) => {
         token_estimate: Math.ceil((String(userPrompt).length + rawText.length) / 3),
       });
       if (logError) throw new Error('AI 已執行，但使用紀錄寫入失敗。');
-      return reviewSuggestions(rawText, field, instruction, userPrompt);
+      return reviewSuggestions(rawText, field, systemPrompt, userPrompt);
     };
     let review = await attempt(systemPrompt);
     if (review.error && canRetry) {
-      review = await attempt(`${systemPrompt}\n上次驗證未通過：${review.error} 請依原始資料重新生成正確 JSON，不解釋修復過程。`);
+      review = await attempt(`${systemPrompt}\n${repairInstruction(field, review.error)}`);
     }
     const result = review.value;
     if (!result) return failure(502, 'INVALID_AI_RESPONSE', `${invalidResponse}${canRetry ? '已重試一次。' : '額度不足，無法重試。'}${review.error}`);

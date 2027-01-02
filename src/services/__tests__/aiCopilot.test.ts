@@ -1,6 +1,16 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
-import { blankBlueprint } from '../../lib/blueprint';
+import { AnswerPreview } from '../../features/studio/AnswerPreview';
+import { blankBlueprint, blankHint, blankStage, publishIssues } from '../../lib/blueprint';
+import { parseBlueprint } from '../../lib/contracts';
+import { puzzleSpec } from '../../../supabase/functions/ai-copilot/spec';
+import { reviewSuggestions } from '../../../supabase/functions/ai-copilot/contract';
 import { fieldAssistPrompt } from '../fieldAssist';
+import { designPuzzle, usesPuzzleSpec, type DesignProgress } from '../puzzleDesign';
+import { designProps } from '../questionProps';
+import { applyRepair, repairRequest, reviewStage } from '../stageReview';
+import { createSupabaseAdapter } from '../supabaseAdapter';
 
 const { serve, from, privileged, getUser } = vi.hoisted(() => ({
   serve: vi.fn<(handler: (request: Request) => Promise<Response>) => void>(),
@@ -8,6 +18,9 @@ const { serve, from, privileged, getUser } = vi.hoisted(() => ({
   privileged: vi.fn(),
   getUser: vi.fn<() => Promise<{ data: { user: { id: string } | null } }>>(async () => ({ data: { user: { id: 'host' } } })),
 }));
+
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ from, functions: { invoke } }) }));
 
 vi.mock('https://deno.land/std@0.224.0/http/server.ts', () => ({ serve }));
 vi.mock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
@@ -26,6 +39,228 @@ beforeAll(async () => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+function simulateModel(replies: unknown[]) {
+  vi.stubGlobal('Deno', { env: { get: () => 'fixture' } });
+  from.mockImplementation((table: string) => ({
+    select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
+    maybeSingle: () => ({ data: table === 'host_profiles' ? { is_approved: true } : null }), gte: () => ({ count: 0 }),
+  }));
+  privileged.mockReturnValue({ insert: () => ({ error: null }) });
+  invoke.mockImplementation(async (_name, { body }) => {
+    const response = await handle(new Request('https://fixture.invalid', { method: 'POST', body: JSON.stringify(body) }));
+    return response.ok ? { data: await response.json() } : { error: { context: response } };
+  });
+  const turns: { system: string; input: { field: string; instruction: string; stage: { puzzleSpec: unknown }; stages: unknown[] } }[] = [];
+  vi.stubGlobal('fetch', async (_url: string, options: RequestInit) => {
+    const body = JSON.parse(String(options.body));
+    const reply = replies[turns.length];
+    turns.push({ system: body.systemInstruction.parts[0].text, input: JSON.parse(body.contents[0].parts[0].text) });
+    const text = typeof reply === 'string' ? reply : JSON.stringify(reply);
+    return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
+  });
+  return { turns, assist: createSupabaseAdapter('', '').runFieldAssist };
+}
+
+const scenarios = [
+  {
+    idea: '從左到右計數，三種動物的數量排成三位數密碼。',
+    spec: { kind: 'count', operation: 'concat', answer: '342', format: { type: 'digits', slots: 3 }, entities: [
+      { name: '鳥', quantity: 3, clue: '羽翼', position: '左窗' }, { name: '魚', quantity: 4, clue: '鱗片', position: '中窗' }, { name: '貓', quantity: 2, clue: '捲尾', position: '右窗' },
+    ] },
+    question: '羽翼、鱗片與捲尾，從左到右各自成群。', title: '羽翼的低語',
+    layout: '左窗鳥×3（羽翼）、中窗魚×4（鱗片）、右窗貓×2（捲尾）', missing: '左窗鳥×3、中窗魚×4、右窗貓', reason: '貓數量應為 2',
+    hints: ['哪些羽翼聚在一起？', '鱗片居中，誰接在後面？', '捲尾與羽翼各自成群，留意每群的多寡。'],
+    reasoning: '依序串接三群的數量',
+  },
+  {
+    idea: '讓學生讀三本書的書名藏頭，由左到右。',
+    spec: { kind: 'books', answer: '星河夜', format: { type: 'text', slots: 3 }, entities: [
+      { name: '星光', quantity: 1 }, { name: '河岸', quantity: 1 }, { name: '夜行', quantity: 1 },
+    ] },
+    question: '並肩的書脊，開頭的微光從左至右相連。', title: '書脊微光',
+    layout: '從左到右《星光》《河岸》《夜行》', missing: '書脊《星光》《夜行》', reason: '缺少書名：《河岸》',
+    hints: ['書脊藏著什麼？', '書名的同一個位置有些不同。', '書脊開頭的字彼此相連。'], reasoning: '依序取書名首字',
+  },
+  {
+    idea: '人名排序：小安、小美、小明。小明在小安前，小美在小安後，物品與人一一對應。',
+    spec: { kind: 'order', order: ['小明', '小安', '小美'], readout: 'names', answer: '小明小安小美', format: { type: 'text', slots: 6 }, entities: [
+      { name: '小安', quantity: 1, item: '水壺' }, { name: '小美', quantity: 1, item: '雨傘' }, { name: '小明', quantity: 1, item: '鉛筆' },
+    ] },
+    question: '小美在小安後，小明卻比小安早到。名牌上的物品還記得他們。', title: '名牌的約定',
+    layout: '小安→水壺、小美→雨傘、小明→鉛筆', missing: '小安→雨傘、小美→水壺、小明→鉛筆', reason: '缺少物品對應：小安→水壺',
+    hints: ['名牌上的圖案各不相同。', '小安不是最早的。', '小美和小明都與小安的時間有關。'], reasoning: '從兩段先後關係確定人物順序',
+  },
+];
+
+const suggestion = (text: string) => ({ suggestions: [text] });
+
+it('模擬正式介面從三個想法到規格、題目、道具、提示、解析、試答與劇本，只有壞欄位重試', async () => {
+  const blueprint = blankBlueprint('teacher');
+  blueprint.stages = [];
+  for (const scenario of scenarios) {
+    const stage = { ...blankStage(blueprint), questionIdea: scenario.idea, routeRiddle: '你還記得這裡嗎？' };
+    expect(usesPuzzleSpec(stage)).toBe(true);
+    blueprint.stages.push(stage);
+    const { assist, turns } = simulateModel([
+      { puzzleSpec: scenario.spec }, suggestion(scenario.question), suggestion(`A4：${scenario.missing}`), suggestion(`直式 A4：${scenario.layout}。`),
+      suggestion('依照以上關卡內容生成一個精短的關名。'), suggestion(scenario.title),
+      { ...suggestion('三段提示'), hintsDraft: scenario.hints.map((content, index) => ({ title: `提示 ${index + 1}`, content, unlockDelaySec: 0, penaltyPoints: 5 })) },
+      suggestion(`${scenario.layout}。${scenario.reasoning}，正解是「${scenario.spec.answer}」。`),
+    ]);
+    const { patch, prompt } = await designPuzzle(blueprint, stage, assist, {});
+    Object.assign(stage, patch);
+    blueprint.props = designProps(blueprint, stage, prompt);
+    stage.title = (await assist({ field: 'stageTitle', blueprint, stage })).suggestions[0];
+    const hints = await assist({ field: 'puzzleHints', blueprint, stage });
+    stage.puzzleHints = (hints.hintsDraft ?? []).map((hint, index) => ({ ...blankHint(index), ...hint }));
+    stage.explanation = (await assist({ field: 'explanation', blueprint, stage })).suggestions[0];
+    expect(turns.map(turn => turn.input.field)).toEqual(['puzzleSpec', 'questionContent', 'propPrompt', 'propPrompt', 'stageTitle', 'stageTitle', 'puzzleHints', 'explanation']);
+    expect(turns[0].input.instruction).toBe(scenario.idea);
+    for (const turn of turns.slice(1)) expect(turn.input.stage.puzzleSpec).toEqual(stage.puzzleSpec);
+    expect(turns[3].system).toContain(scenario.reason);
+    expect(turns[5].system).toContain('指令');
+    expect(stage.title).toBe(scenario.title);
+    expect(stage.acceptedAnswers).toEqual([scenario.spec.answer]);
+    expect(stage.answerSlotCountOverride).toBe(scenario.spec.format.slots);
+    expect(prompt).toContain(scenario.layout);
+    expect(stage.puzzleHints.map(hint => hint.content)).toEqual(scenario.hints);
+    expect(reviewStage(blueprint, stage)).toEqual([]);
+    const html = renderToStaticMarkup(createElement(AnswerPreview, { stage }));
+    expect(html.match(/aria-hidden="true"/g)).toHaveLength(scenario.spec.format.slots);
+    expect(html).toContain(scenario.spec.format.type === 'digits' ? '位數字' : '格文字');
+    expect(html).not.toContain(scenario.spec.answer);
+  }
+  const { turns, assist } = simulateModel([suggestion('羽翼之謎'), suggestion('羽翼與書脊的暗語'), suggestion('請撰寫讓玩家入局的簡介。'), suggestion('書脊微光下，遺失的名牌牽動了羽翼的命運。')]);
+  blueprint.title = (await assist({ field: 'scriptTitle', blueprint })).suggestions[0];
+  blueprint.description = (await assist({ field: 'scriptDescription', blueprint })).suggestions[0];
+  expect(turns[1].system).toContain('多數關卡');
+  expect(blueprint.title).toBe('羽翼與書脊的暗語');
+  expect(blueprint.description).toContain('遺失的名牌');
+  for (const turn of turns) expect(turn.input.stages).toMatchObject(blueprint.stages.map(({ title, puzzleSpec }) => ({ title, puzzleSpec })));
+  expect(reviewStage(blueprint)).toEqual([]);
+  expect(publishIssues(parseBlueprint(JSON.parse(JSON.stringify(blueprint))))).toEqual([]);
+  blueprint.props[0].promptZh = scenarios[0].missing;
+  expect(publishIssues(blueprint).map(issue => issue.message).join()).toContain(scenarios[0].reason);
+});
+
+it.each(scenarios)('規格錯解不能進入衍生步驟：$idea', async scenario => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = { ...blueprint.stages[0], questionIdea: scenario.idea };
+  const invalid = { puzzleSpec: { ...scenario.spec, answer: '錯解' } };
+  const { turns, assist } = simulateModel([invalid, invalid]);
+  await expect(designPuzzle(blueprint, stage, assist, {})).rejects.toThrow(/已重試一次.*驗算不符/);
+  expect(turns.map(turn => turn.input.field)).toEqual(['puzzleSpec', 'puzzleSpec']);
+  expect(stage.acceptedAnswers).toEqual([]);
+});
+
+it.each(scenarios)('道具連續缺漏指出具體缺項，不提交部分成果：$title', async scenario => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = { ...blueprint.stages[0], questionIdea: scenario.idea, questionContent: '舊稿' };
+  const { turns, assist } = simulateModel([{ puzzleSpec: scenario.spec }, suggestion(scenario.question), suggestion(scenario.missing), suggestion(scenario.missing)]);
+  await expect(designPuzzle(blueprint, stage, assist, {})).rejects.toThrow(scenario.reason);
+  expect(turns).toHaveLength(4);
+  expect(stage.questionContent).toBe('舊稿');
+  expect(blueprint.props).toEqual([]);
+});
+
+it.each([
+  [0, '羽翼和鱗片各自成群。', '捲尾'],
+  [1, '書脊並肩沉睡。', '開頭'],
+  [2, '小明在小美前，小安也在等候。', '唯一決定順序'],
+  [2, '小美在小安前，小明比小安晚。', '唯一決定順序'],
+] as const)('謎面少了必要特徵或未忠實表達關係：%s %s', (index, text, problem) => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = { ...blueprint.stages[0], questionIdea: scenarios[index].idea, puzzleSpec: puzzleSpec.parse(scenarios[index].spec) };
+  const { systemPrompt, userPrompt } = fieldAssistPrompt({ field: 'questionContent', blueprint, stage });
+  expect(reviewSuggestions(suggestion(text), 'questionContent', systemPrompt, userPrompt).error).toContain(problem);
+});
+
+it.each([
+  ['scriptTitle', '請撰寫一個充滿懸疑的短標題'], ['scriptDescription', '劇本簡介：依照以上內容生成一段故事。'],
+  ['stageTitle', '「請用本關素材取一個精短關名」'], ['routeHint', '依據題意請為我編寫一段提示'], ['explanation', '請先依照設定，生成解答解析。'],
+])('拒絕 %s 包裝過的祈使句', (field, text) => {
+  expect(reviewSuggestions(suggestion(text), field).error).toContain('指令');
+});
+
+it('規格即使內部自洽也不能偷換老師指定的數量、書名、人名順序和物品', () => {
+  const cases = ['計數：左窗5隻鳥，中窗4尾魚，右窗2隻貓。', '藏頭書名《星光》《河口》《夜行》', '人名排序：小安、小美、小明。小安早於小明。', '人名排序：小安、小美、小明。小明拿著雨傘。'];
+  for (const [index, instruction] of cases.entries()) {
+    const spec = scenarios[Math.min(index, 2)].spec;
+    expect(reviewSuggestions({ puzzleSpec: spec }, 'puzzleSpec', '', JSON.stringify({ instruction })).error, instruction).toBeTruthy();
+  }
+});
+
+it('驗算加總、前導零、格數、書序、重複人名及物品代碼', () => {
+  const [count, books, order] = scenarios.map(scenario => scenario.spec);
+  expect(puzzleSpec.parse({ ...count, operation: 'sum', answer: '9', format: { type: 'digits', slots: 1 } }).answer).toBe('9');
+  expect(puzzleSpec.parse({ ...count, entities: [{ ...count.entities[0], quantity: 0 }, ...count.entities.slice(1)], answer: '042' }).answer).toBe('042');
+  expect(puzzleSpec.safeParse({ ...count, format: { type: 'digits', slots: 0 } }).success).toBe(false);
+  expect(puzzleSpec.safeParse({ ...books, entities: [...books.entities].reverse() }).success).toBe(false);
+  expect(puzzleSpec.safeParse({ ...order, order: ['小安', '小美', '小安'] }).success).toBe(false);
+  expect(puzzleSpec.parse({ ...order, readout: 'codes', answer: '312', format: { type: 'digits', slots: 3 },
+    entities: order.entities.map((entity, index) => ({ ...entity, code: String(index + 1) })) }).answer).toBe('312');
+});
+
+it('「小鳥、小魚」計數不誤判成人名排序，解析必須遵守規格而非教師誤改的答案', () => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = { ...blueprint.stages[0], questionIdea: '小鳥、小魚、小貓各有多少？數量從左到右排序。', acceptedAnswers: ['234'] };
+  const plan = fieldAssistPrompt({ field: 'puzzleSpec', blueprint, stage });
+  expect(JSON.parse(plan.userPrompt).kind).toBe('count');
+  const request = fieldAssistPrompt({ field: 'explanation', blueprint, stage: { ...stage, puzzleSpec: puzzleSpec.parse(scenarios[0].spec) } });
+  expect(JSON.parse(request.userPrompt).stage.acceptedAnswers).toEqual(['342']);
+  expect(reviewSuggestions(suggestion(`${scenarios[0].layout}。正解是234。`), 'explanation', request.systemPrompt, request.userPrompt).error).toContain('正解');
+});
+
+it('連續壞格式會帶回具體原因，手動重試沿用已驗算規格與謎面，不覆寫原稿', async () => {
+  const blueprint = blankBlueprint('teacher');
+  const scenario = scenarios[0];
+  const stage = { ...blueprint.stages[0], questionIdea: scenario.idea, questionContent: '原本的題目', acceptedAnswers: ['123'] };
+  const { turns, assist } = simulateModel([{ puzzleSpec: scenario.spec }, suggestion(scenario.question), '{', { suggestions: [42] }, suggestion(scenario.layout)]);
+  const progress: DesignProgress = {};
+  await expect(designPuzzle(blueprint, stage, assist, progress)).rejects.toThrow(/已保留原欄位.*已重試一次.*suggestions.0/);
+  expect(stage.questionContent).toBe('原本的題目');
+  expect(stage.acceptedAnswers).toEqual(['123']);
+  expect(turns[3].system).toContain('{"suggestions":[');
+  expect((await designPuzzle(blueprint, stage, assist, progress)).patch.acceptedAnswers).toEqual(['342']);
+  expect(turns.map(turn => turn.input.field)).toEqual(['puzzleSpec', 'questionContent', 'propPrompt', 'propPrompt', 'propPrompt']);
+});
+
+it('指令句二次失敗不覆蓋關名，壞格式後可直接接受合格的成稿', async () => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = { ...blueprint.stages[0], title: '原關名' };
+  const request = { field: 'stageTitle', blueprint, stage } as const;
+  const { turns, assist } = simulateModel([suggestion('請撰寫一個關名。'), suggestion('依照場景生成吸引人的標題。'), 'bad json', { suggestions: '夜行的羽翼' }]);
+  await expect(assist(request)).rejects.toThrow(/已重試一次.*指令/);
+  expect(stage.title).toBe('原關名');
+  expect((await assist(request)).suggestions).toEqual(['夜行的羽翼']);
+  expect(turns).toHaveLength(4);
+});
+
+it('場景只信地點備註和規格，題目、想法或道具中的幽靈實體不構成依據，修復只動單段', async () => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = blueprint.stages[0];
+  stage.puzzleSpec = puzzleSpec.parse(scenarios[0].spec);
+  stage.questionIdea = '在噴水池旁計數';
+  stage.locationNote = '紅磚牆';
+  stage.questionContent = '圖騰柱旁的羽翼、鱗片與捲尾。';
+  stage.routeRiddle = '噴水池旁有什麼？';
+  stage.puzzleHints = [{ ...blankHint(0), content: '留意圖騰柱旁的羽翼。' }, { ...blankHint(1), content: '鱗片有什麼不同？' }];
+  blueprint.props = designProps(blueprint, stage, '圖騰柱和噴水池');
+  const issues = reviewStage(blueprint, stage);
+  expect(issues.find(issue => issue.field === 'routeRiddle')?.problem).toContain('噴水池');
+  const issue = issues.find(issue => issue.field === 'hintContent');
+  if (!issue) throw new Error('應列出幽靈提示');
+  expect(issue.problem).toContain('圖騰柱');
+  const request = repairRequest(blueprint, stage, issue);
+  const { systemPrompt, userPrompt } = fieldAssistPrompt(request);
+  expect(reviewSuggestions(suggestion('羽翼旁的噴水池。'), 'hintContent', systemPrompt, userPrompt).error).toContain('噴水池');
+  const { assist } = simulateModel([suggestion('紅磚牆旁的羽翼有什麼不同？')]);
+  const updated = applyRepair(blueprint, stage, issue, await assist(request));
+  expect(updated.stages[0].puzzleHints[0].content).toContain('紅磚牆');
+  expect(updated.stages[0].puzzleHints[1]).toEqual(stage.puzzleHints[1]);
+  expect(updated.stages[0].routeRiddle).toBe(stage.routeRiddle);
 });
 
 it.each([

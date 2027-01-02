@@ -16,7 +16,7 @@ import {
   recordWrongAnswer,
 } from '../lib/gameLogic';
 import { prepareNewBlueprint } from './importBlueprint';
-import { checkPublishable, publishIssues } from '../lib/blueprint';
+import { publishIssues, roomBlueprint } from '../lib/blueprint';
 import { demoFieldDraft, fieldAssistPrompt } from './fieldAssist';
 import { defaultAiPrompts, resolveAiPrompts } from './aiPrompts';
 import { playerDetails } from '../lib/joinForm';
@@ -579,7 +579,7 @@ const local: BackendAdapter = {
     const db = loadDb();
     const bp = db.blueprints.find((b) => b.id === params.blueprintId);
     if (!bp) throw new Error('找不到劇本');
-    checkPublishable(bp);
+    const blueprintSnapshot = roomBlueprint(bp);
     const roomId = generateId('room');
     const roomCode = generateCode(6);
     const now = new Date().toISOString();
@@ -587,7 +587,7 @@ const local: BackendAdapter = {
       id: roomId,
       roomCode,
       blueprintId: bp.id,
-      blueprintSnapshot: structuredClone(bp),
+      blueprintSnapshot,
       hostId: 'host_demo',
       playMode: params.playMode,
       teamRule: params.teamRule,
@@ -1021,7 +1021,7 @@ const local: BackendAdapter = {
         choices: canSeePuzzle ? s.choices : [],
         answerInputMode: s.answerInputMode,
         answerSlotCount: slotInfo.slotCount,
-        numericAnswer: /^\d+$/.test(s.acceptedAnswers[0]?.trim() ?? ''),
+        numericAnswer: slotInfo.numericAnswer,
         allowAnswerOverflow: slotInfo.allowOverflow,
         puzzleHints: s.puzzleHints
           .slice()

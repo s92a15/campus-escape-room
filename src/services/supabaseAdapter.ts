@@ -24,9 +24,10 @@ import type {
   Team,
 } from '../types/domain';
 import { generateCode, generateId, presetTeamNames, recommendedStart } from '../lib/gameLogic';
-import { checkPublishable } from '../lib/blueprint';
+import { roomBlueprint } from '../lib/blueprint';
 import { answerResult, offlineKit, parseLeaderboard, parsePlayerState, playerSession, stageActionResult } from '../lib/contracts';
-import { aiFailure, invalidResponse, parseSuggestions } from '../../supabase/functions/ai-copilot/contract';
+import { aiFailure, invalidResponse, reviewSuggestions } from '../../supabase/functions/ai-copilot/contract';
+import { puzzleSpec } from '../../supabase/functions/ai-copilot/spec';
 import { localAdapter } from './localAdapter';
 import { fieldAssistPrompt } from './fieldAssist';
 import { resolveAiPrompts } from './aiPrompts';
@@ -226,6 +227,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         question_content: s.questionContent,
         question_idea: s.questionIdea ?? '',
         question_draft: s.questionDraft ?? '',
+        puzzle_spec: s.puzzleSpec ?? null,
         media_attachments: s.mediaAttachments,
         question_type: s.questionType,
         choices: s.choices,
@@ -292,7 +294,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       const names = presetTeamNames(params);
       const bp = await this.getBlueprint(params.blueprintId);
       if (!bp) throw new Error('找不到劇本');
-      checkPublishable(bp);
+      const blueprintSnapshot = roomBlueprint(bp);
       const { data: authData, error: authError } = await supabase.auth.getUser();
       if (authError) throw authError;
       if (!authData.user) throw new Error('請先登入主持人帳號。');
@@ -304,7 +306,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
           id,
           room_code: code,
           blueprint_id: bp.id,
-          blueprint_snapshot: bp,
+          blueprint_snapshot: blueprintSnapshot,
           host_id: authData.user.id,
           play_mode: params.playMode,
           team_rule: params.teamRule,
@@ -629,8 +631,9 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       if (error) throw new Error(`AI 服務請求失敗：${error.message || '請稍後再試。'}`);
       const failure = aiFailure.safeParse(data);
       if (failure.success) throw new Error(failure.data.message);
-      const result = parseSuggestions(data, req.field, systemPrompt, userPrompt);
-      if (!result) throw new Error(invalidResponse);
+      const review = reviewSuggestions(data, req.field, systemPrompt, userPrompt);
+      const result = review.value;
+      if (!result) throw new Error(`${invalidResponse}${review.error}`);
       return {
         ...result, providerLabel: result.providerLabel ?? 'AI 助手',
         fallbackPrompt: result.fallbackPrompt ?? userPrompt, isFallbackCopyOnly: false,
@@ -725,6 +728,7 @@ function mapStageRow(row: Record<string, unknown>): StageBlueprint {
     questionContent: String(row.question_content ?? ''),
     questionIdea: String(row.question_idea ?? ''),
     questionDraft: String(row.question_draft ?? ''),
+    puzzleSpec: row.puzzle_spec == null ? undefined : puzzleSpec.parse(row.puzzle_spec),
     mediaAttachments: (row.media_attachments as StageBlueprint['mediaAttachments']) ?? [],
     questionType: (row.question_type as StageBlueprint['questionType']) ?? 'PASSWORD',
     choices: (row.choices as string[]) ?? [],

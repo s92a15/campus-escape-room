@@ -25,7 +25,7 @@ describe('各欄位共用創作規則，依揭露時機交稿', () => {
   const fields = {
     scriptTitle: '劇名', scriptDescription: '邀請玩家', stageTitle: '關名', routeRiddle: '不說地名',
     routeHint: '縮小範圍', locationCode: '4 至 6', questionContent: '謎題撰寫師', acceptedAnswers: 'answersDraft',
-    propPrompt: '不分層',
+    propPrompt: '不分層', puzzleSpec: '唯一解',
     puzzleHints: 'hintsDraft', hintContent: 'hintNumber', introOutro: '開場', explanation: '過關後的解答解析', storyFragment: '過關後才發生',
   } satisfies Record<AiFieldAssistRequest['field'], string>;
 
@@ -38,7 +38,7 @@ describe('各欄位共用創作規則，依揭露時機交稿', () => {
       : { field, blueprint, stage });
     expect(JSON.parse(userPrompt).field).toBe(field);
     for (const rule of ['繁體中文', '現場', '干擾項', 'JSON', 'suggestions', task]) expect(systemPrompt).toContain(rule);
-    expect(systemPrompt.includes('不要洩漏正解')).toBe(!['acceptedAnswers', 'explanation'].includes(field));
+    expect(systemPrompt.includes('不要洩漏正解')).toBe(!['acceptedAnswers', 'explanation', 'propPrompt', 'puzzleSpec'].includes(field));
     expect(systemPrompt).not.toContain('propPrompt');
   });
 

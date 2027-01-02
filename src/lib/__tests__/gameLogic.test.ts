@@ -43,9 +43,10 @@ describe('normalizeAnswer & checkAnswer', () => {
 });
 
 describe('computeAnswerSlotCount', () => {
-  it('shows no slot hint after removing the last answer even with a previous override', () => {
-    expect(computeAnswerSlotCount([], 6)).toMatchObject({ slotCount: 0, maxAcceptedLength: 0 });
-    expect(computeAnswerSlotCount(['  ']).slotCount).toBe(0);
+  it('matches player defaults while an answer is pending and honors explicit slots', () => {
+    expect(computeAnswerSlotCount([], 6)).toMatchObject({ slotCount: 6, maxAcceptedLength: 0, numericAnswer: false });
+    expect(computeAnswerSlotCount(['  ']).slotCount).toBe(4);
+    expect(computeAnswerSlotCount(['0342'], 3)).toMatchObject({ slotCount: 3, numericAnswer: true, allowOverflow: true });
   });
 
   it('counts Unicode characters safely and detects mismatches', () => {

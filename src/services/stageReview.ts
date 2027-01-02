@@ -1,10 +1,12 @@
-import { hasQuestionSteps } from '../../supabase/functions/ai-copilot/contract';
-import { derivationProblem, deriveAnswer, fieldProblems, leaksAnswer, matchesTheme, titleKey, type PuzzleFacts } from '../../supabase/functions/ai-copilot/puzzle';
+import { echo, hasQuestionSteps } from '../../supabase/functions/ai-copilot/contract';
+import { derivationProblem, deriveAnswer, fieldProblems, leaksAnswer, themeProblem, titleKey, type PuzzleFacts } from '../../supabase/functions/ai-copilot/puzzle';
+import { specAnswers } from '../../supabase/functions/ai-copilot/spec';
 import { computeAnswerSlotCount } from '../lib/gameLogic';
 import type { AiFieldAssistRequest, AiFieldAssistResult, GameBlueprint, StageBlueprint } from '../types/domain';
 import { designProps, puzzleFacts } from './questionProps';
 
 export function answerPatch(result: AiFieldAssistResult, facts: PuzzleFacts) {
+  if (facts.puzzleSpec) return specAnswers(facts.puzzleSpec);
   const problem = derivationProblem({ ...facts, acceptedAnswers: [] });
   if (problem) throw new Error(`請教師確認：${problem}。已保留原答案。`);
   const answer = result.answersDraft?.[0]?.trim();
@@ -31,21 +33,24 @@ export function reviewStage(blueprint: GameBlueprint, stage?: StageBlueprint) {
     issues.push({ field, label, problem, index });
   }
   if (!stage) {
-    const sources = blueprint.stages.map(item => [item.title, item.locationNote, item.questionContent, item.storyFragment]).filter(parts => parts.some(part => part.trim()));
-    const answers = blueprint.stages.flatMap(item => item.acceptedAnswers);
+    const answers = blueprint.stages.flatMap(item => item.puzzleSpec ? [item.puzzleSpec.answer, ...item.acceptedAnswers] : item.acceptedAnswers);
     for (const field of ['scriptTitle', 'scriptDescription'] as const) {
       const title = field === 'scriptTitle';
       const value = title ? blueprint.title : blueprint.description;
       if (!value.trim()) continue;
       if (leaksAnswer(value, answers)) add(field, '內容洩漏正解');
-      if (sources.filter(parts => matchesTheme(value, parts)).length < Math.min(sources.length, title ? 1 : 2)) add(field, '未呼應已建立的關卡意象');
+      if (echo(value)) add(field, '內容是指令而非成稿');
+      const problem = themeProblem(value, blueprint.stages);
+      if (problem) add(field, problem);
       if (title && blueprint.stages.some(item => titleKey(item.title) === titleKey(value))) add(field, '與關名相同');
     }
     return issues;
   }
   const facts = puzzleFacts(blueprint, stage);
   function check(field: ReviewField, value: string, index = 0) {
-    if (value.trim()) for (const problem of fieldProblems(field, value, facts)) add(field, problem, index);
+    if (!value.trim()) return;
+    if (echo(value)) add(field, '內容是指令而非成稿', index);
+    for (const problem of fieldProblems(field, value, facts)) add(field, problem, index);
   }
   if (stage.title.trim() && blueprint.stages.some(item => item.id !== stage.id && titleKey(item.title) === titleKey(stage.title))) add('stageTitle', '與其他關卡重名');
   check('stageTitle', stage.title);
@@ -54,14 +59,16 @@ export function reviewStage(blueprint: GameBlueprint, stage?: StageBlueprint) {
   check('questionContent', stage.questionContent);
   if (hasQuestionSteps(stage.questionContent)) add('questionContent', '謎面含操作步驟');
   const design = blueprint.props.find(prop => prop.stageId === stage.id && prop.isDesign);
-  if (facts.questionIdea.trim()) {
-    check('propPrompt', design?.promptZh ?? facts.props.join('\n'));
-    if (stage.questionContent.trim() && !facts.props.length) add('propPrompt', '尚無可核對的道具配置');
+  if (facts.questionIdea.trim() || stage.puzzleSpec) {
+    const prompt = design?.promptZh ?? (stage.puzzleSpec ? '' : facts.props.join('\n'));
+    check('propPrompt', prompt);
+    if (stage.questionContent.trim() && !prompt.trim()) add('propPrompt', '尚無可核對的道具配置');
     if (stage.questionType === 'PASSWORD' && stage.questionContent.trim()) {
       if (!stage.acceptedAnswers.length) add('acceptedAnswers', '缺少正解，請確認線索是否足夠');
       else {
         check('acceptedAnswers', stage.acceptedAnswers[0]);
-        if (!deriveAnswer(facts)) add('acceptedAnswers', '無法獨立驗算，請教師確認線索能唯一推導正解');
+        if (stage.puzzleSpec && stage.answerSlotCountOverride != null && stage.answerSlotCountOverride !== stage.puzzleSpec.format.slots) add('acceptedAnswers', `規格應為 ${stage.puzzleSpec.format.slots} 格`);
+        if (!stage.puzzleSpec && !deriveAnswer(facts)) add('acceptedAnswers', '無法獨立驗算，請教師確認線索能唯一推導正解');
       }
     }
   }
@@ -82,7 +89,13 @@ export function repairRequest(blueprint: GameBlueprint, stage: StageBlueprint | 
   }
 }
 
-export function applyRepair(blueprint: GameBlueprint, stage: StageBlueprint | undefined, { field, index }: Finding, result: AiFieldAssistResult) {
+export function applyRepair(blueprint: GameBlueprint, stage: StageBlueprint | undefined, { field, index }: Finding, result?: AiFieldAssistResult) {
+  if (field === 'acceptedAnswers' && stage?.puzzleSpec) {
+    const patch = specAnswers(stage.puzzleSpec);
+    if (stage.acceptedAnswers[0] === stage.puzzleSpec.answer) patch.acceptedAnswers = stage.acceptedAnswers;
+    return { ...blueprint, stages: blueprint.stages.map(item => item.id === stage.id ? { ...item, ...patch } : item) };
+  }
+  if (!result) throw new Error('沒有收到有效成稿，已保留原文。');
   const value = result.suggestions[0]?.trim();
   if (!value) throw new Error('沒有收到有效成稿，已保留原文。');
   if (field === 'scriptTitle') return { ...blueprint, title: value };

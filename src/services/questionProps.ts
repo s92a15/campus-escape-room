@@ -115,7 +115,7 @@ export function puzzleFacts(blueprint: GameBlueprint, stage: StageBlueprint): Pu
   return {
     questionIdea: stage.questionIdea ?? '', questionContent: stage.questionContent, locationNote: stage.locationNote,
     props: assets.flatMap(prop => [prop.promptZh || prop.promptEn, prop.overlayText ?? '', ...prop.clueSpec]).filter(Boolean),
-    acceptedAnswers: stage.acceptedAnswers,
+    acceptedAnswers: stage.acceptedAnswers, puzzleSpec: stage.puzzleSpec,
   };
 }
 

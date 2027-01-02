@@ -511,7 +511,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                   onChange={event => {
                     const questionType = event.target.value;
                     if (questionType === 'PASSWORD' || questionType === 'SINGLE_CHOICE' || questionType === 'MULTI_CHOICE') {
-                      updateStage({ questionType });
+                      updateStage({ questionType, puzzleSpec: undefined });
                     }
                   }}
                 >
@@ -642,7 +642,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                           checked={activeStage.answerInputMode === 'BOXED'}
                           onChange={() => updateStage({ answerInputMode: 'BOXED' })}
                         />
-                        字數方格提示（{slotInfo.slotCount ? '目前 ' : '尚無答案，'}{slotInfo.slotCount} 格）
+                        字數方格提示（{slotInfo.maxAcceptedLength ? '目前 ' : '尚無答案，暫用 '}{slotInfo.slotCount} 格）
                       </label>
                       <label className="inline-flex items-center gap-1.5 cursor-pointer">
                         <input
@@ -767,7 +767,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                   <p><Reading>{activeStage.questionContent.trim() || '尚未填寫題目'}</Reading></p>
                   {activeStage.mediaAttachments.map(item => item.type === 'image' &&
                     <img key={item.id} className="preview-clue" src={item.url} alt={item.title}/>)}
-                  <AnswerPreview stage={activeStage} key={JSON.stringify([activeStage.questionType, activeStage.choices, activeStage.acceptedAnswers, activeStage.matchOptions])}/>
+                  <AnswerPreview stage={activeStage} key={JSON.stringify([activeStage.questionType, activeStage.choices, activeStage.acceptedAnswers, activeStage.matchOptions, activeStage.answerSlotCountOverride, activeStage.answerInputMode])}/>
                 </>}
               </>}
             </div>

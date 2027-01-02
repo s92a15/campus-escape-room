@@ -29,6 +29,8 @@
    - [20270102000018_cancel_arrival_help.sql](supabase/migrations/20270102000018_cancel_arrival_help.sql)（先套用再部署前端。讓房間主持人取消掃碼解鎖請求，不改動關卡進度或分數。）
    - [20270102000019_host_registration.sql](supabase/migrations/20270102000019_host_registration.sql)（先套用再部署前端。預設關閉教師註冊，保留既有帳號與核准狀態。重跑不會重設開關。）
    - [20270102000020_ai_prompt_templates.sql](supabase/migrations/20270102000020_ai_prompt_templates.sql)（為每位主持人儲存題目草稿和道具設計兩份指令。舊帳號未設定時使用預設值。套用後先重新部署 `ai-copilot`，再部署前端。）
+   - [20270102000021_question_design.sql](supabase/migrations/20270102000021_question_design.sql)（儲存想法、題目草稿和道具設計，更新玩家狀態投影。）
+   - [20270102000022_puzzle_spec.sql](supabase/migrations/20270102000022_puzzle_spec.sql)（儲存教師用謎題規格。舊劇本不需回填。套用後部署 `ai-copilot`，最後部署前端。）
 
    選擇沒有進行中場次的時段升級。`000007` 會回填舊通關紀錄；舊資料只有累計暫停時間，無法精確還原完賽後才發生的暫停。舊關卡得分不會重算。部署後請主持人重新載入編輯器，避免舊頁面沿用分次儲存流程。
 
@@ -55,7 +57,7 @@
 
 ## 步驟三：部署 AI 助手 Edge Function（支援 Gemini & OpenAI 相容介面）
 
-若已啟用 AI 助手，套用 `000020` 後請重新部署 `ai-copilot`（包含同目錄的 `deno.json`、`contract.ts` 與 `art.ts`），讓工坊接收單一附件提示詞。函式用登入者身分讀取主持人核准狀態、設定與配額，只在寫入使用紀錄時使用服務角色。此步驟不會隨 SQL migration 或前端部署自動執行。
+若已啟用 AI 助手，套用 `000022` 後請重新部署 `ai-copilot`。上傳 `supabase/functions/ai-copilot/` 內完整六個檔案：`index.ts`、`contract.ts`、`art.ts`、`puzzle.ts`、`spec.ts`、`deno.json`。函式用登入者身分讀取主持人核准狀態、設定與配額，只在寫入使用紀錄時使用服務角色。此步驟不會隨 SQL migration 或前端部署自動執行。
 
 部署後，用已核准帳號開啟劇本的「提示」頁。按「AI 生成三段提示」，確認三段內容直接填入。修改其中一段，再按「AI 改寫三段提示」，確認 AI 參考新內容改寫，沒有追加三段。另確認未核准帳號仍無法呼叫模型。
 

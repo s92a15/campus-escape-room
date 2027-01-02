@@ -1,5 +1,7 @@
-import { hasQuestionSteps } from '../../supabase/functions/ai-copilot/contract';
+import { echo, hasQuestionSteps, invalidResponse, reviewSuggestions } from '../../supabase/functions/ai-copilot/contract';
 import { deriveAnswer, mechanism, titleKey } from '../../supabase/functions/ai-copilot/puzzle';
+import { specRule, specTerms } from '../../supabase/functions/ai-copilot/spec';
+import { demoPuzzle, demoSpec } from './demoPuzzle';
 import { THEMES } from '../themes/themes';
 import type { AiFieldAssistRequest, AiFieldAssistResult, AiPromptTemplates, QuestionType, StageBlueprint } from '../types/domain';
 import { defaultAiPrompts } from './aiPrompts';
@@ -34,7 +36,7 @@ const tasks = {
   introOutro: '開場用一則事件交代玩家身分和目標；結尾回收開場的懸念，呈現行動帶來的變化。只寫本次指定的段落，未指定時寫開場，不列解題流程。',
   explanation: '這是過關後的解答解析。依序交代看到了哪些線索、如何推理出規律、為何得到這個正解。若有順序要解釋順序的依據；選擇題要說明排除理由。只用已知事實，不補造數量或現場資訊。',
   storyFragment: '寫一小段過關後才發生的故事，用本關線索帶出新發現或角色反應。不要重講解法、預告其他關的謎底，或假定玩家下一站。',
-} satisfies Record<Exclude<AiFieldAssistRequest['field'], 'questionContent' | 'propPrompt'>, string>;
+} satisfies Record<Exclude<AiFieldAssistRequest['field'], 'questionContent' | 'propPrompt' | 'puzzleSpec'>, string>;
 
 const attachmentRule = '道具提示詞只交付一段完整成品的生圖指令，不分層、不列多個版本或後製步驟。圖中不得印出正解、解題說明、答案標記或解答路徑。預設沉浸純道具模式，只有明確要求標題或作答格時才用闖關題卡模式。兩種模式都要用引號逐字指定必要的書名、人名、數字、符號與對應關係；只禁多餘文字，絕不一律禁字。';
 const deriveRule = '依老師的 questionIdea、questionDraft、目前題目及 props 的實際配置，獨立推導唯一正解。計數須依線索順序串接數量，保留前導零；藏頭取各書名首字；排序依全部關係解出完整順序。不要回傳名詞清單或等價寫法。suggestions、answersDraft 各只含同一個正解字串。另附 derivation 物件：certain 布林值、reasoning 交代推導過程與結論、evidence 字串陣列逐字引述題目和道具各一處。無法唯一解出時 certain 必須為 false。';
@@ -42,6 +44,7 @@ const deriveRule = '依老師的 questionIdea、questionDraft、目前題目及 
 export function fieldText(request: AiFieldAssistRequest): string {
   const { blueprint, stage, field } = request;
   switch (field) {
+    case 'puzzleSpec': return request.userPrompt ?? stage?.questionIdea ?? '';
     case 'scriptTitle': return blueprint.title;
     case 'scriptDescription': return blueprint.description;
     case 'stageTitle': return stage?.title ?? '';
@@ -55,12 +58,19 @@ export function fieldText(request: AiFieldAssistRequest): string {
   }
 }
 
-function stageSummary({ title, locationNote, routeRiddle, questionContent, storyFragment }: StageBlueprint) {
-  return { title, locationNote, routeRiddle, questionContent, storyFragment };
+function stageSummary({ title, locationNote, routeRiddle, questionContent, storyFragment, puzzleSpec }: StageBlueprint) {
+  return { title, locationNote, routeRiddle, questionContent, storyFragment, puzzleSpec };
 }
 
 export function fieldAssistPrompt(request: AiFieldAssistRequest, prompts: AiPromptTemplates = defaultAiPrompts) {
   const { blueprint, field, stage } = request;
+  if (field === 'puzzleSpec') {
+    const instruction = fieldText(request).trim();
+    return {
+      systemPrompt: [framework, specRule].join('\n'),
+      userPrompt: JSON.stringify({ field, instruction, kind: mechanism(instruction).kind, locationNote: stage?.locationNote, audience: blueprint.targetAudience }),
+    };
+  }
   const script = field === 'scriptTitle' || field === 'scriptDescription' || field === 'introOutro';
   const question = field === 'questionContent';
   const propOnly = field === 'propPrompt';
@@ -73,9 +83,12 @@ export function fieldAssistPrompt(request: AiFieldAssistRequest, prompts: AiProm
     propOnly ? '同時對照 instruction（老師「說想法」原文）與 questionDraft（AI 題目草稿），從原文取得物件、數量、方位和玩法，從草稿辨認隱喻對應的可見線索。input 是目前題目，編輯過的部分以 input 為準。其他關卡資料僅供補充，不沿用相衝突的舊設定。只設計道具，不改寫題目。'
       : design ? '依 instruction 中老師的白話想法設計新題目，舊題僅供參考。把老師描述的操作轉為故事中的線索，勿沿用與新想法衝突的舊答案、提示或解析。'
       : input ? '以原文為基礎改寫，保留作者的意圖與事實，不必照抄原文用語。' : '原文空白，請依提供的情境自行設計。',
-    field === 'explanation' || field === 'acceptedAnswers' ? '' : spoilerRule,
+    field === 'explanation' || field === 'acceptedAnswers' || propOnly ? '' : spoilerRule,
     question ? prompts.questionDraftPrompt : propOnly ? '' : derive ? deriveRule : tasks[field],
-    scene ? '場景只採用地點備註、想法、道具與已確認欄位的事實。缺乏地點備註時只寫抽象的引導；絕不自行補造地標、方向、顏色、附近物件。' : '',
+    scene ? '場景只採用地點備註與 puzzleSpec 的實體；沒有規格時才參考想法與道具。缺乏地點備註時只寫抽象的引導；絕不自行補造地標、方向、顏色、附近物件。' : '',
+    stage?.puzzleSpec ? 'puzzleSpec 是唯一事實來源，忽略舊欄位中矛盾的資訊。關名及每段提示須逐字呼應至少一個實體、可見特徵、書脊或名牌。' : '',
+    stage?.puzzleSpec && question ? '計數依序逐字用每個 clue，不報數量；藏頭要有書脊與開頭意象，不列答案；排序保留全部人名，使用「甲在乙前」或「甲早於乙」的關係逐對串起 order，不能直接列解答。' : '',
+    stage?.puzzleSpec && (propOnly || field === 'explanation') ? '逐項完整保留 requiredProps，每一項原樣寫入正文（計數是逐區繪製數量，不是印出數字；排序是逐卡配對，不是解答順序）。不得刪減或顛倒。' : '',
     field === 'explanation' ? '結尾逐字寫明 acceptedAnswers 的第一個正解。' : '',
     question && stage ? answerRules[stage.questionType] : '',
     propOnly ? prompts.propDesignPrompt : '',
@@ -84,27 +97,27 @@ export function fieldAssistPrompt(request: AiFieldAssistRequest, prompts: AiProm
     request.correction ? '這次只修正 correction 指出的問題。原欄位是待修內容，不是可靠的事實；禁止沿用有問題的描述。' : '',
     question ? 'suggestions 只放玩家可見的題目草稿，不交付道具或生圖指令。' : '',
     propOnly ? 'suggestions 只放一個字串，內容為可直接複製的道具附件生圖提示詞。' : '',
-    script ? '以已建立的關卡為準，不虛構關卡或指定遊玩順序。標題保留至少一個關卡原有的具體詞彙，簡介串聯至少兩關（若有）的原有具體詞彙；不能照搬關名，禁止寫出 hiddenAnswers。' : '',
+    script ? '以已建立的關卡為準，不虛構關卡或指定遊玩順序。標題和簡介各自都要逐字呼應超過半數關卡的具體意象（關名關鍵詞、規格內實體或特徵）；不能照搬關名，禁止寫出 hiddenAnswers。' : '',
     derive ? '推導僅供教師，允許在 derivation 交代推理。' : '',
     '只回傳 JSON 物件，suggestions 為非空字串陣列。除另有指定外，只放一份可直接填入欄位的成稿，不加標籤、說明或 Markdown。',
   ].filter(Boolean).join('\n');
   const userPrompt = JSON.stringify({
     field, tone: request.tone,
-    correction: request.correction, requiredLettering: propOnly ? textLayout(request.userPrompt) : undefined,
+    correction: request.correction, requiredLettering: propOnly ? stage.puzzleSpec?.requiredProps.join('、') ?? textLayout(request.userPrompt) : undefined,
     layoutMode: propOnly ? (/闖關題卡|標題欄|作答格|作答方格/.test(request.userPrompt) ? '闖關題卡模式' : '沉浸純道具模式') : undefined,
     ...(propOnly ? propPromptInputs(request, input) : { input, instruction: request.userPrompt }),
     theme: THEMES[blueprint.themeId].name, audience: blueprint.targetAudience,
     style: question || propOnly ? blueprint.styleAnchor : undefined,
     title: blueprint.title, description: blueprint.description,
-    stages: script ? blueprint.stages.map(stageSummary).filter(summary => Object.values(summary).some(text => text.trim())) : undefined,
-    hiddenAnswers: script ? blueprint.stages.flatMap(item => item.acceptedAnswers) : undefined,
+    stages: script ? blueprint.stages.map(stageSummary).filter(summary => summary.puzzleSpec || Object.values(summary).some(value => typeof value === 'string' && value.trim())) : undefined,
+    hiddenAnswers: script ? blueprint.stages.flatMap(item => [...item.acceptedAnswers, ...item.puzzleSpec ? [item.puzzleSpec.answer] : []]) : undefined,
     otherTitles: field === 'stageTitle' ? blueprint.stages.filter(item => item.id !== stage?.id).map(item => item.title).filter(Boolean) : undefined,
     stage: !script && stage ? {
       ...stageSummary(stage), ...puzzleFacts(blueprint, stage), questionType: stage.questionType, choices: stage.choices,
       questionIdea: request.userPrompt ?? stage.questionIdea ?? '', questionDraft: stage.questionDraft,
       routeHints: field === 'routeHint' ? stage.routeHints.map(hint => hint.content) : undefined,
       answerSlotCount: question ? stage.answerSlotCountOverride : undefined,
-      acceptedAnswers: stage.acceptedAnswers, explanation: stage.explanation,
+      acceptedAnswers: stage.puzzleSpec && field !== 'acceptedAnswers' ? [stage.puzzleSpec.answer] : stage.acceptedAnswers, explanation: stage.explanation,
       puzzleHints: (field === 'puzzleHints' ? stage.puzzleHints.slice(0, 3) : stage.puzzleHints).map(({ title, content }) => ({ title, content })),
     } : undefined,
     hintNumber: request.field === 'hintContent' ? request.hintIndex + 1 : undefined,
@@ -155,14 +168,44 @@ function demoHint(stage: StageBlueprint | undefined, index: number) {
   };
 }
 
-export function demoFieldDraft(request: AiFieldAssistRequest): Pick<AiFieldAssistResult, 'suggestions' | 'hintsDraft' | 'answersDraft'> {
+type FieldDraft = Pick<AiFieldAssistResult, 'suggestions' | 'hintsDraft' | 'answersDraft' | 'puzzleSpec'>;
+
+export function demoFieldDraft(request: AiFieldAssistRequest): FieldDraft {
+  const { field, stage, blueprint } = request;
+  const { systemPrompt, userPrompt } = fieldAssistPrompt(request);
+  let problem = '';
+  for (const attempt of [request, { ...request, correction: '重寫成品' }]) {
+    const draft = demoTemplate(attempt);
+    if (stage?.puzzleSpec || field === 'puzzleSpec' || (field.startsWith('script') && blueprint.stages.some(item => item.puzzleSpec))) {
+      const review = reviewSuggestions(draft, field, systemPrompt, userPrompt);
+      if (review.value) return review.value;
+      problem = review.error ?? '';
+    } else {
+      const values = [...draft.suggestions, ...draft.answersDraft ?? [], ...draft.hintsDraft?.flatMap(hint => [hint.title, hint.content]) ?? []];
+      if (!values.some(value => echo(value, systemPrompt, request.userPrompt))) return draft;
+      problem = '回覆重複了指令或任務說明。';
+    }
+  }
+  throw new Error(`${invalidResponse}已重試一次。${problem}`);
+}
+
+function demoTemplate(request: AiFieldAssistRequest): FieldDraft {
   const { field, blueprint, stage } = request;
+  if (field === 'puzzleSpec') return { suggestions: ['謎題規格已驗算'], puzzleSpec: demoSpec(fieldText(request)) };
+  if (stage?.puzzleSpec) {
+    const generated = demoPuzzle(request, stage.puzzleSpec);
+    if (generated) return generated;
+  }
   const input = request.correction ? '' : fieldText(request).trim();
   const theme = THEMES[blueprint.themeId].name;
   const name = stage?.title.trim() || stage?.locationNote.trim() || '神祕角落';
   const draft = (text: string) => ({ suggestions: [text] });
   switch (field) {
     case 'scriptTitle': case 'scriptDescription': {
+      if (blueprint.stages.some(item => item.puzzleSpec)) {
+        const motifs = blueprint.stages.map(item => item.puzzleSpec ? specTerms(item.puzzleSpec)[0] : item.title).filter(Boolean);
+        return draft(field === 'scriptTitle' ? `${motifs.join('與')}的祕密` : `${motifs.join('、')}留下的線索彼此呼應，誰能揭開這場失蹤事件的真相？`);
+      }
       const places = blueprint.stages.map(item => item.title.trim() || item.locationNote.trim()
         || item.questionContent.trim().slice(0, 12) || item.routeRiddle.trim().slice(0, 12) || item.storyFragment.trim().slice(0, 12)).filter(Boolean);
       const setting = places.length > 1 ? `${places[0]}與${places.at(-1)}` : places[0] || theme;

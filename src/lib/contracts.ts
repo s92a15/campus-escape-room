@@ -1,4 +1,5 @@
 import * as z from 'zod/v4/mini';
+import { puzzleSpec } from '../../supabase/functions/ai-copilot/spec';
 import type { GameBlueprint, PlayerSessionState } from '../types/domain';
 
 const text = z.string();
@@ -159,7 +160,7 @@ const blueprint = z.object({
     blueprintId: text, locationNote: text, routeRiddle: text, routeRiddleImageUrl: z.optional(text),
     routeHints: z.array(z.object({ id: text, content: text, penaltyPoints: numeric })),
     arrivalToken: text, arrivalCode: text, questionContent: text, acceptedAnswers: strings,
-    questionIdea: z.optional(text), questionDraft: z.optional(text),
+    questionIdea: z.optional(text), questionDraft: z.optional(text), puzzleSpec: z.optional(puzzleSpec),
     matchOptions: z.object({ ignoreCase: flag, ignoreWhitespace: flag, normalizeFullWidth: flag, ignorePunctuation: flag }),
     answerSlotCountOverride: z.nullable(numeric),
     puzzleHints: z.array(z.object({ ...hintFields, content: text, imageUrl: z.optional(text) })),

@@ -1,4 +1,5 @@
 import type { OfflineKit, PlayEvent } from '../lib/contracts';
+import type { PuzzleSpec } from '../../supabase/functions/ai-copilot/spec';
 
 export type ThemeId = 'campus' | 'manor' | 'cyber' | 'archive';
 export type OrderMode = 'FREE' | 'SEQUENTIAL';
@@ -86,6 +87,7 @@ export interface StageBlueprint {
   arrivalInputMode: AnswerInputMode;
   questionIdea?: string;
   questionDraft?: string;
+  puzzleSpec?: PuzzleSpec;
   questionContent: string;
   mediaAttachments: MediaAttachment[];
   questionType: QuestionType;
@@ -399,7 +401,7 @@ export type AiFieldAssistRequest = {
   | ({ field: 'propPrompt'; stage: StageBlueprint } & PropPromptSource)
   | {
     field: 'scriptTitle' | 'scriptDescription' | 'stageTitle' | 'routeRiddle' | 'routeHint' | 'locationCode'
-      | 'questionContent' | 'acceptedAnswers' | 'puzzleHints' | 'introOutro' | 'explanation' | 'storyFragment';
+      | 'puzzleSpec' | 'questionContent' | 'acceptedAnswers' | 'puzzleHints' | 'introOutro' | 'explanation' | 'storyFragment';
     stage?: StageBlueprint;
   }
 );
@@ -409,6 +411,7 @@ export interface AiFieldAssistResult {
   fallbackPrompt: string;
   isFallbackCopyOnly: boolean;
   suggestions: string[];
+  puzzleSpec?: PuzzleSpec;
   hintsDraft?: { title: string; content: string; unlockDelaySec: number; penaltyPoints: number }[];
   answersDraft?: string[];
   derivation?: { certain: boolean; reasoning: string; evidence: string[] };
