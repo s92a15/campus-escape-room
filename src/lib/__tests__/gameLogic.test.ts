@@ -152,22 +152,12 @@ describe('generateCode & cooldown', () => {
 });
 
 describe('buildPropImagePrompt & CSV export', () => {
-  it('adds blank-zone anti-garbled-text instruction for overlay posters', () => {
-    const { promptEn } = buildPropImagePrompt(
-      {
-        title: '百年校史泛黃平面圖',
-        usageType: 'PRINTABLE_POSTER',
-        clueSpec: ['clock showing 4:15', 'three red birds'],
-        aspectRatio: '3:4',
-        textOverlayMode: 'BLANK_ZONE_OVERLAY',
-        overlayText: '藏書編號 1928',
-      },
-      { themeId: 'campus', styleAnchor: 'cream paper field journal', targetAudience: '國小高年級' },
-      'natural'
-    );
-    expect(promptEn).toContain('blank parchment');
-    expect(promptEn).toContain('Do NOT generate any letters');
-    expect(promptEn).toContain('cream paper field journal');
+  it('將海報比例和留白套到同一份提示詞，不加入疊字內容', () => {
+    const prompt = buildPropImagePrompt({
+      promptZh: '直式 3:4、米白色日誌風格的完整海報。', aspectRatio: '16:9', textOverlayMode: 'BLANK_ZONE_OVERLAY',
+    });
+    expect(prompt).toMatch(/16:9.*米白色.*空白區域.*不要生成文字/s);
+    expect(prompt).not.toMatch(/直式|3:4/);
   });
 
   it('includes UTF-8 BOM in exported CSV', () => {

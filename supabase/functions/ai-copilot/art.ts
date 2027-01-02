@@ -5,7 +5,9 @@ export function isReusableArt(value: string) {
   return /[a-z]{3}/i.test(content) && !/[\d\u4e00-\u9fff]/.test(content) && !quantityOrPosition.test(content);
 }
 
-export function isArtNote(value: string) {
-  const note = value.normalize('NFKC').replace(/\b300\s*dpi\b/gi, '');
-  return !/(?:答案|正解|密碼)\s*(?:[：:=]|是|為)|\d{3,}|[\d零一二兩三四五六七八九十]+\s*[隻匹尾朵棵]|[左中右]窗\s*[：:]?\s*\d/.test(note);
+export function isAttachmentPrompt(value: string) {
+  const prompt = value.normalize('NFKC');
+  if (/(?:底圖|干擾層|素材庫|關卡圖片)提示詞\s*:|(?:^|\n)\s*(?:base|distractors|底圖|干擾層)\s*:/i.test(prompt)) return false;
+  if (/^\s*(?:```|\{|\[\s*")/.test(prompt)) return false;
+  return !/(?:答案|正解|謎底|通關碼|密碼|answer|solution)\s*(?:[：:=]|是|為|is\b)|(?:印上|寫上|print|write)\s*\d{3,}/i.test(prompt);
 }

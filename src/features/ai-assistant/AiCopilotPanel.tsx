@@ -1,55 +1,49 @@
-import { useState } from 'react';
-import { CircleAlert, CircleCheck, ShieldCheck, Sparkles, TriangleAlert } from 'lucide-react';
+import { CircleAlert, CircleCheck, Plus, ShieldCheck, TriangleAlert } from 'lucide-react';
 import type { PublishIssue } from '../../lib/blueprint';
-import { backend } from '../../services/backend';
-import { buildPropImagePrompt, printableLayers } from '../../lib/gameLogic';
+import { buildPropImagePrompt } from '../../lib/gameLogic';
+import { printableProp } from '../../services/questionProps';
 import type {
   AiQaIssue,
   AiQaReport,
-  AspectRatioOption,
   GameBlueprint,
   PropAsset,
-  PropPlan,
   StageBlueprint,
 } from '../../types/domain';
-import { showError } from '../../lib/useAction';
+import { InlineAssist } from './InlineAssist';
 import { CopyPrompt } from './CopyPrompt';
 
 interface PropWorkshopProps {
   blueprint: GameBlueprint;
   stage: StageBlueprint;
-  plan: PropPlan;
+  prompt: string;
+  preview: boolean;
+  onPrompt: (prompt: string) => void;
   onUpdateProps: (update: (props: PropAsset[]) => PropAsset[]) => void;
 }
 
-export function PropWorkshop({ blueprint, stage, plan, onUpdateProps }: PropWorkshopProps) {
-  const [promptFormat, setPromptFormat] = useState<'natural' | 'tagged'>('natural');
+export function PropWorkshop({ blueprint, stage, prompt, preview, onPrompt, onUpdateProps }: PropWorkshopProps) {
+  const stageProps = blueprint.props.filter(prop => prop.stageId === stage.id);
 
-  const stageProps = blueprint.props.filter((p) => p.stageId === stage.id);
+  function addPoster() {
+    const poster = printableProp(blueprint, stage, prompt);
+    onUpdateProps(props => [...props, poster]);
+  }
 
-  const handlePlanProps = async () => {
-    const suggested = await backend.planStageProps(blueprint, stage, plan);
-    onUpdateProps(props => [...props, ...suggested]);
-  };
-
-  const updateOneProp = (id: string, patch: Partial<PropAsset>) => {
-    onUpdateProps(props =>
-      props.map((p) => {
-        if (p.id !== id || p.stageId !== stage.id) return p;
-        const merged = { ...p, ...patch };
-        const rebuilt = buildPropImagePrompt(merged, blueprint, promptFormat);
-        return { ...merged, ...rebuilt };
-      })
-    );
-  };
+  function updateOneProp(id: string, patch: Partial<PropAsset>) {
+    onUpdateProps(props => props.map(prop => prop.id === id && prop.stageId === stage.id ? { ...prop, ...patch } : prop));
+  }
 
   return (
     <div className="flex flex-col gap-3 copilot-body">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">道具工坊（{stageProps.length}）</h3>
-        <button type="button" className="btn-primary text-xs min-h-[36px] px-3" onClick={() => handlePlanProps().catch(showError)}>
-          <Sparkles size={14} />
-          AI 規劃新道具
+      <InlineAssist field="propPrompt" label="道具工坊" blueprint={blueprint} stage={stage} onApply={onPrompt}/>
+      {prompt ? <>
+        <p className="question-note">{preview && '目前顯示本機範本。'}複製整段提示詞貼給生圖 AI，產出一張完整附件。核對線索與數量後，在下方上傳成品。</p>
+        <CopyPrompt label="道具附件提示詞" text={prompt}/>
+      </> : <p className="question-note">先寫下題目或產生草稿，就能在這裡取得道具附件提示詞。</p>}
+      <div className="question-row">
+        <strong>本關道具（{stageProps.length}）</strong>
+        <button type="button" className="question-action" onClick={addPoster}>
+          <Plus size={16} aria-hidden="true"/>新增列印道具
         </button>
       </div>
 
@@ -58,10 +52,7 @@ export function PropWorkshop({ blueprint, stage, plan, onUpdateProps }: PropWork
           本關尚無道具
         </div>
       ) : (
-        stageProps.map((prop) => {
-          const { promptEn } = buildPropImagePrompt(prop, blueprint, promptFormat);
-          const layers = printableLayers(prop);
-          return (
+        stageProps.map(prop => (
             <details key={prop.id} className="prop-sheet">
               <summary className="cursor-pointer font-bold text-sm">
                   {prop.title}
@@ -78,7 +69,7 @@ export function PropWorkshop({ blueprint, stage, plan, onUpdateProps }: PropWork
               <div className="flex flex-col gap-3 mt-3">
 
               <div className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--ink-muted)]">防中文亂碼生圖模式</span>
+                <span className="text-xs text-[var(--ink-muted)]">文字顯示方式</span>
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
@@ -106,7 +97,7 @@ export function PropWorkshop({ blueprint, stage, plan, onUpdateProps }: PropWork
               </div>
 
               <div className="grid grid-cols-4 gap-1.5">
-                {(['3:4', '4:3', '1:1', '16:9'] as AspectRatioOption[]).map((ar) => (
+                {(['3:4', '4:3', '1:1', '16:9'] as const).map((ar) => (
                   <button
                     key={ar}
                     type="button"
@@ -122,43 +113,14 @@ export function PropWorkshop({ blueprint, stage, plan, onUpdateProps }: PropWork
                 ))}
               </div>
 
-              <div className="flex flex-col gap-1.5">
-                <div className="prompt-format text-xs text-[var(--ink-muted)]">
-                  <span>提示詞格式</span>
-                  <div className="paired-actions">
-                    <button
-                      type="button"
-                      className={`cursor-pointer ${promptFormat === 'natural' ? 'font-bold text-[var(--primary)]' : ''}`}
-                      onClick={() => setPromptFormat('natural')}
-                    >
-                      通用自然語言
-                    </button>
-                    <button
-                      type="button"
-                      className={`cursor-pointer ${promptFormat === 'tagged' ? 'font-bold text-[var(--primary)]' : ''}`}
-                      onClick={() => setPromptFormat('tagged')}
-                    >
-                      參數標籤
-                    </button>
-                  </div>
-                </div>
-                <CopyPrompt label="生圖提示詞" text={promptEn}/>
-                {layers && <div className="question-prompts">
-                  <CopyPrompt label="工坊底圖提示詞" text={layers.base}/>
-                  <CopyPrompt label="工坊干擾層提示詞" text={layers.distractors}/>
-                </div>}
-              </div>
-
-              <div className="text-xs text-[var(--ink-muted)] bg-[var(--surface-muted)] p-2.5 rounded-[var(--radius-sm)]">
-                <p className="font-semibold text-[var(--ink)] mb-1">{layers ? '製作說明' : '中文對照'}</p>
-                <p className="whitespace-pre-line">{prop.promptZh}</p>
-                {layers && <p>{prop.printNote}</p>}
-              </div>
-
+              {prop.printNote && <p className="question-note">{prop.printNote}</p>}
+              {prop.usageType === 'PRINTABLE_POSTER' && !prop.promptEn && prop.promptZh && buildPropImagePrompt(prop) !== prompt &&
+                <button type="button" className="question-action self-start" onClick={() => onPrompt(buildPropImagePrompt(prop))}>
+                  載入這份道具的提示詞
+                </button>}
               </div>
             </details>
-          );
-        })
+        ))
       )}
     </div>
   );

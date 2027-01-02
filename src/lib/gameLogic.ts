@@ -1,4 +1,3 @@
-import { isReusableArt } from '../../supabase/functions/ai-copilot/art';
 import type {
   AntiCheatConfig,
   BroadcastMessage,
@@ -15,7 +14,6 @@ import type {
   SubmitAnswerResult,
   Team,
 } from '../types/domain';
-import { THEMES } from '../themes/themes';
 
 const SAFE_CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -294,62 +292,13 @@ export function sortLeaderboard(entries: LeaderboardEntry[]): LeaderboardEntry[]
   });
 }
 
-export function printableLayers(prop: Pick<PropAsset, 'usageType' | 'clueSpec' | 'aspectRatio'>) {
-  if (prop.usageType !== 'PRINTABLE_POSTER' || prop.clueSpec.length !== 3 || !prop.clueSpec.every(isReusableArt)) return;
-  const [library, base, distractors] = prop.clueSpec.map(prompt => prompt.replace(/\b(?:3:4|4:3|1:1|16:9)\b/g, prop.aspectRatio));
-  return { library, base, distractors };
-}
-
-export function buildPropImagePrompt(
-  prop: Pick<PropAsset, 'title' | 'usageType' | 'clueSpec' | 'aspectRatio' | 'textOverlayMode' | 'overlayText'>,
-  blueprint: Pick<GameBlueprint, 'themeId' | 'styleAnchor' | 'targetAudience'>,
-  format: 'natural' | 'tagged' = 'natural'
-): { promptEn: string; negativePrompt: string } {
-  const theme = THEMES[blueprint.themeId];
-  const anchor = blueprint.styleAnchor.trim() || theme.styleAnchor;
-  const printable = prop.usageType === 'PRINTABLE_POSTER';
-  const layers = printableLayers(prop);
-  const title = printable ? '' : prop.title;
-  const style = layers ? '' : printable && !isReusableArt(anchor) ? theme.englishName : anchor;
-  const clues = printable
-    ? layers?.library ?? 'Reusable A4 cutout assets mixed with varied distractors, flat front view, plain solid background for removal, cut margins and bleed. No fixed layout, groupings, hands, tabletop or 3D render.'
-    : prop.clueSpec.join(format === 'tagged' ? ', ' : '; ');
-  const cluePart = !printable && clues ? `Key visual clues that must be clearly depicted: ${clues}.` : clues;
-  const usageDesc =
-    prop.usageType === 'BADGE'
-      ? 'Clean centered emblem icon suitable for a collectible game badge.'
-      : prop.usageType === 'PRINTABLE_POSTER'
-      ? 'High-contrast printable A4 puzzle material with crisp readable details.'
-      : 'Digital clue illustration optimized for mobile screen zoom inspection.';
-
-  const textRule =
-    prop.textOverlayMode === 'BLANK_ZONE_OVERLAY'
-      ? 'Leave a clean uncluttered blank parchment or panel zone in the center for later Chinese text overlay. Do NOT generate any letters, words, numbers, or characters anywhere on the image.'
-      : 'Pure visual storytelling clue with zero text, zero letters, zero numbers, zero captions, and zero watermarks.';
-
-  const ratioDesc = `Aspect ratio ${prop.aspectRatio}.`;
-  const negativePrompt =
-    'text, letters, chinese characters, garbled typography, watermark, signature, blurry details, low contrast, distorted hands, extra fingers, neon purple-blue gradient, photorealistic clutter';
-
-  if (format === 'tagged') {
-    const promptEn = [
-      title,
-      style,
-      clues,
-      prop.textOverlayMode === 'BLANK_ZONE_OVERLAY' ? 'blank clean center space for overlay' : 'no text',
-      'high contrast, print-ready',
-      `--ar ${prop.aspectRatio}`,
-      `--no text, letters, watermark, garbled typography`,
-    ]
-      .filter(Boolean)
-      .join(', ');
-    return { promptEn, negativePrompt };
-  }
-
-  const promptEn = [usageDesc, title && `${title}.`, cluePart, style && `Visual style: ${style}.`, textRule, ratioDesc]
-    .filter(Boolean)
-    .join(' ');
-  return { promptEn, negativePrompt };
+export function buildPropImagePrompt(prop: Pick<PropAsset, 'promptZh' | 'aspectRatio' | 'textOverlayMode'>) {
+  const { aspectRatio, promptZh, textOverlayMode } = prop;
+  const ratio = /(?:直式\s*|橫式\s*)?(?:3:4|4:3|1:1|16:9)/;
+  const layout = aspectRatio === '3:4' ? promptZh : ratio.test(promptZh)
+    ? promptZh.replace(ratio, aspectRatio) : `${promptZh}\n畫面比例為 ${aspectRatio}。`;
+  return textOverlayMode === 'BLANK_ZONE_OVERLAY'
+    ? `${layout}\n中央預留乾淨的空白區域以便疊字，圖中不要生成文字或數字。` : layout;
 }
 
 export function recordWrongAnswer(

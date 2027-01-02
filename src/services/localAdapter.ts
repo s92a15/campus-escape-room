@@ -18,7 +18,7 @@ import {
 import { prepareNewBlueprint } from './importBlueprint';
 import { checkPublishable, publishIssues } from '../lib/blueprint';
 import { demoFieldDraft, fieldAssistPrompt } from './fieldAssist';
-import { printableProp } from './questionProps';
+import { defaultAiPrompts, resolveAiPrompts } from './aiPrompts';
 import { playerDetails } from '../lib/joinForm';
 import { createSeedBlueprint, createSeedDemoRoom } from '../data/seedBlueprint';
 import type {
@@ -38,8 +38,6 @@ import type {
   Player,
   PlayerSafeStageView,
   PlayerSessionState,
-  PropAsset,
-  PropPlan,
   RoomSession,
   RoomStatus,
   StageBlueprint,
@@ -70,6 +68,7 @@ interface LocalDb {
 }
 
 const DEFAULT_AI_SETTINGS: HostAiSettings = {
+  ...defaultAiPrompts,
   useByok: false,
   provider: 'gemini',
   apiBaseUrl: 'https://api.openai.com/v1',
@@ -1166,29 +1165,26 @@ const local: BackendAdapter = {
   },
 
   async getAiSettings(): Promise<HostAiSettings> {
-    return loadDb().aiSettings;
+    const { aiSettings } = loadDb();
+    return { ...aiSettings, ...resolveAiPrompts(aiSettings) };
   },
 
   async saveAiSettings(settings: HostAiSettings): Promise<HostAiSettings> {
     const db = loadDb();
-    db.aiSettings = settings;
+    db.aiSettings = { ...settings, ...resolveAiPrompts(settings) };
     saveDb(db);
-    return settings;
+    return db.aiSettings;
   },
 
   async runFieldAssist(req: AiFieldAssistRequest): Promise<AiFieldAssistResult> {
     const db = loadDb();
-    const { systemPrompt, userPrompt } = fieldAssistPrompt(req);
+    const { systemPrompt, userPrompt } = fieldAssistPrompt(req, resolveAiPrompts(db.aiSettings));
     db.aiSettings.platformQuotaUsed = Math.min(db.aiSettings.platformQuotaLimit, db.aiSettings.platformQuotaUsed + 1);
     saveDb(db);
     return {
       ...demoFieldDraft(req), providerLabel: '本機示範',
       fallbackPrompt: [systemPrompt, userPrompt].join('\n'), isFallbackCopyOnly: false,
     };
-  },
-
-  async planStageProps(blueprint: GameBlueprint, stage: StageBlueprint, plan?: PropPlan): Promise<PropAsset[]> {
-    return [printableProp(blueprint, stage, plan)];
   },
 
   async runBlueprintQa(blueprint: GameBlueprint): Promise<AiQaReport> {

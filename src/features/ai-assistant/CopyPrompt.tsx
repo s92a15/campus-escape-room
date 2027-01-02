@@ -27,7 +27,7 @@ export function CopyPrompt({ label, text }: { label: string; text: string }) {
         <span aria-live="polite">{status === 'copied' ? '已複製' : '複製'}</span>
       </button>
     </div>
-    <textarea readOnly aria-label={label} className="field-input" rows={3} value={text} onFocus={event => event.currentTarget.select()}/>
+    <textarea readOnly aria-label={label} className="field-input" rows={6} value={text} onFocus={event => event.currentTarget.select()}/>
     {status === 'failed' && <p role="alert">無法自動複製，請選取提示詞後手動複製。</p>}
   </div>;
 }

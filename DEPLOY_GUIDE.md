@@ -8,7 +8,7 @@
 
 1. 前往 [Supabase](https://supabase.com/)，直接用 **GitHub 帳號登入**。
 2. 點擊 **New project**，選擇離台灣最近的區域（如 `Northeast Asia (Tokyo)` 或 `Southeast Asia (Singapore)`），設定資料庫密碼並建立專案。
-3. 進入 **SQL Editor**，依序執行尚未套用的 migration，直到 `000019`。若已套用到 `000018`，只需執行 `000019`，不要重跑舊檔。**執行 `000019` 前，先確認指定管理員已建立帳號、完成信箱驗證，且 `host_profiles` 的 `is_approved` 和 `is_admin` 都是 `true`。** 新專案請先在 Authentication 建立這位管理員，再套用最後一份 migration。
+3. 進入 **SQL Editor**，依序執行尚未套用的 migration，直到 `000020`。若已套用到 `000019`，只需執行 `000020`，不要重跑舊檔。**執行 `000019` 前，先確認指定管理員已建立帳號、完成信箱驗證，且 `host_profiles` 的 `is_approved` 和 `is_admin` 都是 `true`。** 新專案請先在 Authentication 建立這位管理員，再套用 `000019`。
    - [20261231000001_init_schema.sql](supabase/migrations/20261231000001_init_schema.sql)（建立資料表、Realtime、Storage Bucket `escape-media` 與 RLS 防作弊規則）
    - [20261231000002_game_rpcs.sql](supabase/migrations/20261231000002_game_rpcs.sql)（建立加入房間、安全讀取字數方格等 RPC）
    - [20261231000003_auth_host_trigger.sql](supabase/migrations/20261231000003_auth_host_trigger.sql)（主持人帳號建立流程）
@@ -28,6 +28,7 @@
    - [20270102000017_answer_cooldown.sql](supabase/migrations/20270102000017_answer_cooldown.sql)（先套用再部署前端。預設每連錯 3 次冷卻 20 秒，冷卻後重新計次，保留排行榜累計錯答。）
    - [20270102000018_cancel_arrival_help.sql](supabase/migrations/20270102000018_cancel_arrival_help.sql)（先套用再部署前端。讓房間主持人取消掃碼解鎖請求，不改動關卡進度或分數。）
    - [20270102000019_host_registration.sql](supabase/migrations/20270102000019_host_registration.sql)（先套用再部署前端。預設關閉教師註冊，保留既有帳號與核准狀態。重跑不會重設開關。）
+   - [20270102000020_ai_prompt_templates.sql](supabase/migrations/20270102000020_ai_prompt_templates.sql)（為每位主持人儲存題目草稿和道具設計兩份指令。舊帳號未設定時使用預設值。套用後先重新部署 `ai-copilot`，再部署前端。）
 
    選擇沒有進行中場次的時段升級。`000007` 會回填舊通關紀錄；舊資料只有累計暫停時間，無法精確還原完賽後才發生的暫停。舊關卡得分不會重算。部署後請主持人重新載入編輯器，避免舊頁面沿用分次儲存流程。
 
@@ -54,7 +55,7 @@
 
 ## 步驟三：部署 AI 助手 Edge Function（支援 Gemini & OpenAI 相容介面）
 
-若已啟用 AI 助手，套用 `000013` 後請重新部署 `ai-copilot`（包含同目錄的 `deno.json` 與 `contract.ts`）。新版用登入者身分讀取主持人核准狀態、設定與配額，只在寫入使用紀錄時使用服務角色。此步驟不會隨 SQL migration 或前端部署自動執行。
+若已啟用 AI 助手，套用 `000020` 後請重新部署 `ai-copilot`（包含同目錄的 `deno.json`、`contract.ts` 與 `art.ts`），讓工坊接收單一附件提示詞。函式用登入者身分讀取主持人核准狀態、設定與配額，只在寫入使用紀錄時使用服務角色。此步驟不會隨 SQL migration 或前端部署自動執行。
 
 部署後，用已核准帳號開啟劇本的「提示」頁。按「AI 生成三段提示」，確認三段內容直接填入。修改其中一段，再按「AI 改寫三段提示」，確認 AI 參考新內容改寫，沒有追加三段。另確認未核准帳號仍無法呼叫模型。
 

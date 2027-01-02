@@ -16,7 +16,6 @@ import type {
   Player,
   PlayerSessionState,
   PropAsset,
-  PropPlan,
   RoomSession,
   RoomStatus,
   StageBlueprint,
@@ -29,7 +28,8 @@ import { checkPublishable } from '../lib/blueprint';
 import { answerResult, offlineKit, parseLeaderboard, parsePlayerState, playerSession, stageActionResult } from '../lib/contracts';
 import { aiFailure, invalidResponse, parseSuggestions } from '../../supabase/functions/ai-copilot/contract';
 import { localAdapter } from './localAdapter';
-import { fieldAssistPrompt, questionImagePrompts } from './fieldAssist';
+import { fieldAssistPrompt } from './fieldAssist';
+import { resolveAiPrompts } from './aiPrompts';
 import { prepareNewBlueprint } from './importBlueprint';
 import * as z from 'zod/v4/mini';
 
@@ -42,6 +42,10 @@ const resumeResult = z.union([
 const stateMetadata = z.object({ revision: z.optional(z.string().check(z.minLength(1))), unchanged: z.optional(z.literal(true)) });
 const stateClock = z.object({ serverNowMs: z.number(), effectiveElapsedMs: z.number() });
 const registrationStatus = z.object({ open: z.boolean(), canManage: z.boolean() });
+
+function readPrompts(row: { question_draft_prompt?: unknown; prop_design_prompt?: unknown } | null) {
+  return resolveAiPrompts({ questionDraftPrompt: row?.question_draft_prompt, propDesignPrompt: row?.prop_design_prompt });
+}
 
 function checkError({ error }: { error: unknown }) {
   if (error) throw error;
@@ -568,6 +572,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       [settingsRes, profileRes, usageRes].forEach(checkError);
       const s = settingsRes.data;
       return {
+        ...readPrompts(s),
         useByok: Boolean(s?.use_byok),
         provider: s?.provider === 'openai_compatible' ? 'openai_compatible' : 'gemini',
         apiBaseUrl: String(s?.api_base_url ?? 'https://api.openai.com/v1'),
@@ -584,8 +589,11 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       const { data: authData, error: authError } = await supabase.auth.getUser();
       if (authError) throw authError;
       if (!authData.user) throw new Error('請先登入主持人帳號。');
+      const prompts = resolveAiPrompts(settings);
       checkError(await supabase.from('host_ai_settings').upsert({
         host_id: authData.user.id,
+        question_draft_prompt: prompts.questionDraftPrompt,
+        prop_design_prompt: prompts.propDesignPrompt,
         use_byok: settings.useByok,
         provider: settings.provider,
         api_base_url: settings.apiBaseUrl,
@@ -594,11 +602,18 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         api_key_encrypted: settings.apiKey,
         enable_direct_image_api: settings.enableDirectImageApi,
       }));
-      return settings;
+      return { ...settings, ...prompts };
     },
 
     async runFieldAssist(req: AiFieldAssistRequest): Promise<AiFieldAssistResult> {
-      const { userPrompt, systemPrompt } = fieldAssistPrompt(req);
+      let prompts;
+      if (req.field === 'questionContent' || req.field === 'propPrompt') {
+        const saved = await supabase.from('host_ai_settings').select('question_draft_prompt, prop_design_prompt')
+          .eq('host_id', req.blueprint.ownerId).maybeSingle();
+        checkError(saved);
+        prompts = readPrompts(saved.data);
+      }
+      const { userPrompt, systemPrompt } = fieldAssistPrompt(req, prompts);
       const { data, error } = await supabase.functions.invoke('ai-copilot', {
         body: { action: 'field_assist', field: req.field, userPrompt, systemPrompt },
       });
@@ -613,17 +628,10 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       if (failure.success) throw new Error(failure.data.message);
       const result = parseSuggestions(data, req.field);
       if (!result) throw new Error(invalidResponse);
-      if (req.field === 'questionContent' && req.stage && !result.imagePrompts) {
-        result.imagePrompts = questionImagePrompts(req.blueprint, req.stage, req.userPrompt || req.stage.questionContent || result.suggestions[0]);
-      }
       return {
         ...result, providerLabel: result.providerLabel ?? 'AI 助手',
         fallbackPrompt: result.fallbackPrompt ?? userPrompt, isFallbackCopyOnly: false,
       };
-    },
-
-    async planStageProps(blueprint: GameBlueprint, stage: StageBlueprint, plan?: PropPlan): Promise<PropAsset[]> {
-      return localAdapter.planStageProps(blueprint, stage, plan);
     },
 
     async runBlueprintQa(blueprint: GameBlueprint): Promise<AiQaReport> {

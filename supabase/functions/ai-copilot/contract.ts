@@ -1,20 +1,14 @@
 import * as z from 'zod/v4/mini';
-import { isArtNote, isReusableArt } from './art.ts';
+import { isAttachmentPrompt } from './art.ts';
 
 const text = z.string().check(z.trim(), z.minLength(1));
 const texts = z.array(text).check(z.minLength(1));
 const count = z.int().check(z.nonnegative());
 const hint = z.object({ title: text, content: text, unlockDelaySec: count, penaltyPoints: count });
-const artwork = text.check(z.refine(isReusableArt));
-const artNote = text.check(z.refine(isArtNote));
-const imagePrompts = z.object({
-  kind: z.enum(['count', 'dice', 'solid', 'overlay', 'cards', 'map', 'detail']),
-  base: artwork, prop: artwork, distractors: artwork, stage: artNote,
-  breakdown: artNote, assembly: artNote, reuse: artNote,
-});
+const attachment = text.check(z.refine(isAttachmentPrompt));
 const suggestions = z.object({
   suggestions: texts,
-  imagePrompts: z.catch(z.optional(imagePrompts), undefined),
+  propPrompt: z.catch(z.optional(attachment), undefined),
   answersDraft: z.optional(texts),
   hintsDraft: z.optional(z.array(hint).check(z.length(3))),
   note: z.optional(text),
@@ -35,6 +29,7 @@ export function parseSuggestions(data: unknown, field: string) {
   const result = suggestions.safeParse(data);
   if (!result.success) return null;
   const { hintsDraft, answersDraft } = result.data;
+  if (field === 'propPrompt' && (result.data.suggestions.length !== 1 || !isAttachmentPrompt(result.data.suggestions[0]))) return null;
   if (field === 'questionContent' && result.data.suggestions.some(hasQuestionSteps)) return null;
   if ((field === 'puzzleHints') !== Boolean(hintsDraft)) return null;
   if ((field === 'acceptedAnswers') !== Boolean(answersDraft)) return null;

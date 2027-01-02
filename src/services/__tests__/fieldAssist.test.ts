@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { blankBlueprint } from '../../lib/blueprint';
-import { buildPropImagePrompt } from '../../lib/gameLogic';
 import type { AiFieldAssistRequest } from '../../types/domain';
-import { demoFieldDraft, fieldAssistPrompt, questionImagePrompts } from '../fieldAssist';
-import { printableProp } from '../questionProps';
+import { demoFieldDraft, fieldAssistPrompt } from '../fieldAssist';
+import { defaultAiPrompts, resolveAiPrompts } from '../aiPrompts';
+import { printableProp, questionPropPrompt } from '../questionProps';
 
 const animalIdea = '我想讓學生找出圖書館窗戶上的三種動物，從左到右數一數，把數量排成三位數密碼。';
 
@@ -18,6 +18,7 @@ describe('各欄位共用創作規則，依揭露時機交稿', () => {
   const fields = {
     scriptTitle: '劇名', scriptDescription: '邀請玩家', stageTitle: '關名', routeRiddle: '不說地名',
     routeHint: '縮小範圍', locationCode: '4 至 6', questionContent: '謎語意象', acceptedAnswers: 'answersDraft',
+    propPrompt: '不分層',
     puzzleHints: 'hintsDraft', hintContent: 'hintNumber', introOutro: '開場', explanation: '過關後的解答解析', storyFragment: '過關後才發生',
   } satisfies Record<AiFieldAssistRequest['field'], string>;
 
@@ -29,7 +30,7 @@ describe('各欄位共用創作規則，依揭露時機交稿', () => {
     expect(JSON.parse(userPrompt).field).toBe(field);
     for (const rule of ['繁體中文', '現場', '干擾項', 'JSON', 'suggestions', task]) expect(systemPrompt).toContain(rule);
     expect(systemPrompt.includes('不要洩漏正解')).toBe(!['acceptedAnswers', 'explanation'].includes(field));
-    expect(systemPrompt.includes('imagePrompts')).toBe(field === 'questionContent');
+    expect(systemPrompt.includes('propPrompt')).toBe(field === 'questionContent');
   });
 
   function isField(name: string): name is keyof typeof fields {
@@ -45,22 +46,22 @@ describe('各欄位共用創作規則，依揭露時機交稿', () => {
     expect(systemPrompt).toContain(rule);
     expect(systemPrompt).toMatch(/行為、姿態、習性.*隱喻/);
     expect(systemPrompt).toMatch(/不可.*數一數.*排成三位數.*輸入密碼.*依序填入/);
-    expect(systemPrompt).toMatch(/高密度混合.*可數/);
-    expect(systemPrompt).toMatch(/嚴禁最終答案、正確數量、指定分組.*後製合成/);
-    expect(systemPrompt).toMatch(/base、prop、distractors.*英文提示詞/);
-    expect(systemPrompt).toMatch(/breakdown.*assembly.*reuse/);
+    expect(systemPrompt).toMatch(/不重疊且可數/);
+    expect(systemPrompt).toMatch(/一張可直接列印.*A4/);
+    expect(systemPrompt).toMatch(/不得印出正解/);
+    expect(systemPrompt).not.toMatch(/imagePrompts|base、prop、distractors|素材庫/);
     expect(systemPrompt).not.toContain('以一個明確問題收尾');
   });
 });
 
 describe('謎面、提示與解析', () => {
-  it.each([animalIdea, undefined])('出新題和改寫都要求玩家推理，並分開交付兩種圖稿：%s', userPrompt => {
+  it.each([animalIdea, undefined])('出新題和改寫都要求玩家推理，並交付一段完整附件提示詞：%s', userPrompt => {
     const { blueprint, stage } = setup('窗邊的借書客留下什麼密碼？');
     const prompt = fieldAssistPrompt({ field: 'questionContent', blueprint, stage, userPrompt });
     expect(prompt.systemPrompt).toContain('推理');
     expect(prompt.systemPrompt).toMatch(/不可.*步驟/);
     expect(prompt.systemPrompt).not.toContain('將觀察對象、解謎動作和作答方式寫給玩家');
-    expect(prompt.systemPrompt).toMatch(/imagePrompts.*prop.*stage/s);
+    expect(prompt.systemPrompt).toMatch(/propPrompt.*道具附件/);
     expect(prompt.systemPrompt).toMatch(/動物.*數量.*順序/s);
     expect(prompt.systemPrompt).toMatch(/骰子.*展開圖/s);
     expect(JSON.parse(prompt.userPrompt).style).toBe(blueprint.styleAnchor);
@@ -68,12 +69,11 @@ describe('謎面、提示與解析', () => {
 
   it('三窗意象只能對照現場辨認，不說出位數或計數規則', () => {
     const { blueprint, stage } = setup();
-    const { suggestions, imagePrompts } = demoFieldDraft({ field: 'questionContent', blueprint, stage, userPrompt: animalIdea });
+    const { suggestions, propPrompt } = demoFieldDraft({ field: 'questionContent', blueprint, stage, userPrompt: animalIdea });
     expect(suggestions[0]).toMatch(/暮色.*圖書館.*玻璃.*三道光影.*羽翼.*旅人.*尾巴.*靜默帳本/);
     expect(suggestions[0]).not.toMatch(/學生|數一數|從左到右|依序|排成|輸入|三位|密碼|一筆|兔|鳥|貓|動物|\d/);
-    expect(imagePrompts?.prop).toMatch(/birds.*foxes.*hedgehogs.*rabbits.*owls.*cats/);
-    expect(imagePrompts?.stage).toMatch(/4:3.*圖書館/);
-    expect(imagePrompts?.stage).not.toMatch(/兔|鳥|貓|羽翼|帳本|243/);
+    expect(propPrompt).toMatch(/圖書館.*小鳥.*長耳兔.*貓.*狐狸.*貓頭鷹/);
+    expect(propPrompt).not.toMatch(/帳本|243/);
   });
 
   it('單段與整組提示都留推理空間，過關解析可點破正解', () => {
@@ -88,7 +88,7 @@ describe('謎面、提示與解析', () => {
     expect(explanation.systemPrompt).not.toContain('不要洩漏正解');
   });
 
-  it('換正解、數量或方向仍能使用相同素材，只改謎面意象先後', () => {
+  it('換正解不印出解答，畫面仍保留指定的觀察線索', () => {
     const { blueprint, stage } = setup();
     const userPrompt = '由左到右數一數牆上貓、狗、兔子的數量，排成三位數密碼。';
     stage.acceptedAnswers = ['527'];
@@ -98,10 +98,10 @@ describe('謎面、提示與解析', () => {
     expect(first.suggestions[0]).toMatch(/左窗.*弓.*中窗.*舌.*右窗.*耳/);
     expect(next.suggestions[0]).toMatch(/右窗.*耳.*中窗.*舌.*左窗.*弓/);
     expect(first.suggestions[0]).not.toMatch(/貓|狗|兔|527/);
-    expect(next.imagePrompts).toEqual(first.imagePrompts);
-    expect(first.imagePrompts?.prop).toMatch(/dogs.*foxes.*rabbits.*cats/);
-    expect(JSON.stringify(first.imagePrompts)).not.toMatch(/527|036|左窗|右窗|\d+ 隻/);
-    expect(questionImagePrompts(blueprint, stage, '左2兔中4鳥右3貓')).toEqual(questionImagePrompts(blueprint, stage, '左5兔中1鳥右6貓'));
+    expect(next.propPrompt).toEqual(first.propPrompt);
+    expect(first.propPrompt).toMatch(/貓.*狗.*兔.*狐狸/);
+    expect(first.propPrompt).not.toMatch(/527|036/);
+    expect(questionPropPrompt(blueprint, stage, '左2兔中4鳥右3貓')).toContain('左2兔、中4鳥、右3貓');
   });
 
   it.each(['左2兔中4鳥右3貓', '左窗2隻兔、中窗4隻鳥、右窗3隻貓', '牆上有2隻兔4隻鳥3隻貓',
@@ -112,77 +112,90 @@ describe('謎面、提示與解析', () => {
       const result = demoFieldDraft({ field: 'questionContent', blueprint, stage, userPrompt });
       expect(result.suggestions[0]).not.toMatch(/學生|順序|數出|清點|由左到右|依序|排列|輸入|兔|鳥|貓|\d/);
       expect(result.suggestions[0]).toMatch(/左窗.*右窗.*靜默帳本/);
-      expect(result.imagePrompts?.prop).toMatch(/birds.*rabbits.*cats/);
-      expect(JSON.stringify(result.imagePrompts)).not.toMatch(/527|243|隻|左窗|中窗|右窗|\b(?:left|middle|right|two|three|four)\b/i);
+      expect(result.propPrompt).toContain('狐狸');
+      expect(result.propPrompt).not.toMatch(/527|243|答案：/);
     }
   });
 
   it.each([
-    ['讓玩家數一數牆上的 6 隻藍色海星', /牆.*藍色.*五.*伸/, /crabs.*shells.*starfish/],
-    ['公園裡有12朵紅色花，請數一數。', /公園.*紅色.*舒展/, /ferns.*flowers.*petals/],
-  ] as const)('指定特徵僅用於辨認，不把精準數量交給生圖：%s', (userPrompt, clue, materials) => {
+    ['讓玩家數一數牆上的 6 隻藍色海星', /牆.*藍色.*五.*伸/, /海星.*貝殼.*螃蟹/, '6 隻藍色海星'],
+    ['公園裡有12朵紅色花，請數一數。', /公園.*紅色.*舒展/, /花朵.*蕨類.*花苞/, '12朵紅色花'],
+  ] as const)('成品包含精確的視覺線索，但不在謎面破梗：%s', (userPrompt, clue, materials, detail) => {
     const { blueprint, stage } = setup();
     const result = demoFieldDraft({ field: 'questionContent', blueprint, stage, userPrompt });
     expect(result.suggestions[0]).toMatch(clue);
     expect(result.suggestions[0]).not.toMatch(/\d|數一數|紅色花|海星/);
-    expect(result.imagePrompts?.prop).toMatch(materials);
-    expect(result.imagePrompts?.prop).not.toMatch(/\b(?:6|12|six|twelve)\b/);
+    expect(result.propPrompt).toMatch(materials);
+    expect(result.propPrompt).toContain(detail);
     stage.questionContent = result.suggestions[0];
-    expect(questionImagePrompts(blueprint, stage).prop).toMatch(materials);
+    expect(questionPropPrompt(blueprint, stage)).toMatch(materials);
   });
 
   it.each([
-    ['找出能吻合的拼圖，依序填入。', '缺口', 'notches', '配對'], ['疊合兩張透明片，輸入密碼。', '星辰', 'fragments', '開孔'],
-    ['在地圖上找出正確方位。', '日出', 'forks', '指北'], ['用立方體找出銜接的線。', '墨河', 'seams', '摺線'],
-    ['骰子面朝上的是四點，找出底面點數。', '四點', 'dots', '黏貼翼'],
+    ['找出能吻合的拼圖，依序填入。', '缺口', '缺口', '配對'], ['疊合兩張透明片，輸入密碼。', '星辰', '碎紋', '開孔'],
+    ['在地圖上找出正確方位。', '日出', '岔路', '指北'], ['用立方體找出銜接的線。', '墨河', '接縫', '摺線'],
+    ['骰子面朝上的是四點，找出底面點數。', '四點', '六面', '黏貼翼'],
   ])('非計數玩法：%s', (userPrompt, image, feature, step) => {
     const { blueprint, stage } = setup();
     const result = demoFieldDraft({ field: 'questionContent', blueprint, stage, userPrompt });
     expect(result.suggestions[0]).toContain(image);
     expect(result.suggestions[0]).not.toMatch(/填入|找出|輸入|密碼|拼圖|透明片|地圖|立方體|骰子|三點/);
-    expect(result.imagePrompts?.distractors).toContain(feature);
-    expect(result.imagePrompts?.assembly).toContain(step);
-    expect(result.imagePrompts?.prop).not.toMatch(/rabbits|birds|four pips|bottom face/);
+    expect(result.propPrompt).toContain(feature);
+    expect(result.propPrompt).toContain(step);
+    expect(result.propPrompt).not.toMatch(/小鳥|長耳兔|答案：/);
   });
 });
 
-describe('可重用的分層道具', () => {
+describe('完整闖關道具附件', () => {
   it.each([
     ['石碑右側的紋路少了哪一筆？', '觀察圖', '張貼'], ['牆上的動物各自少了什麼？', '觀察圖', '張貼'],
     ['窗上有 2 隻貓和 5 隻兔子，今晚要準備幾份晚餐？', '點數圖', '核對數量'],
     ['地圖上哪一條小路穿過溪谷？', '方位線索圖', '確認圖上方位'], ['兩張圖疊合時哪個紋章露出來了？', '遮罩', '挖空內孔'],
     ['紙模型的兩個面藏著什麼？', '立體紙模型', '黏貼翼'], ['骰子朝上的面有四點。', '骰子展開圖', '裁切線'],
-  ])('每層可獨立生圖，製作細節留給後製：%s', (question, kind, setupNote) => {
+  ])('同一段指令完成一張附件，現場指引另存：%s', (question, kind, setupNote) => {
     const { blueprint, stage } = setup(question);
-    const prompts = questionImagePrompts(blueprint, stage);
-    expect(prompts.base).toMatch(/blank background.*no objects/);
-    expect(prompts.prop).toMatch(/cutout.*distractors.*countable.*non-overlapping/);
-    expect(prompts.distractors).toMatch(/Dense mixed.*No groups/);
-    for (const layer of [prompts.base, prompts.prop, prompts.distractors]) {
-      expect(layer).toMatch(/A4.*3:4.*300 dpi.*bleed.*front-facing.*solid background.*removal/);
-      expect(layer).toMatch(/No text.*watermark.*hands.*tabletop.*3D/);
-      expect(layer).not.toMatch(/[\u4e00-\u9fff]|\b(?:2|5|two|five|left|right)\b/);
-    }
-    const asset = printableProp(blueprint, stage);
+    const result = demoFieldDraft({ field: 'propPrompt', blueprint, stage });
+    expect(result.suggestions).toHaveLength(1);
+    const [prompt] = result.suggestions;
+    expect(prompt).toMatch(/一張.*A4.*3:4.*300 dpi.*安全邊界.*同一張成品/);
+    expect(prompt).not.toMatch(/分層|後製|素材庫|提示詞：/);
+    const asset = printableProp(blueprint, stage, prompt);
     expect(asset.title).toContain(kind);
     expect(asset.printNote).toContain(setupNote);
-    expect(asset.printNote).toMatch(/後製合成.*座標.*A4/);
-    expect(asset.promptZh).toMatch(/道具拆解.*底圖.*素材庫.*干擾層.*複用防呆/s);
-    expect(asset.clueSpec).toEqual([prompts.prop, prompts.base, prompts.distractors]);
-    expect(asset.promptEn).toContain(prompts.prop);
-    expect(asset.promptEn).not.toContain(prompts.base);
-    expect(asset.promptEn).not.toContain(prompts.distractors);
+    expect(asset.promptZh).toBe(prompt);
+    expect(asset.clueSpec).toEqual([]);
   });
 
-  it.each(['natural', 'tagged'] as const)('工坊 %s 不把舊稿、檔名、關名或答案排版回填到生圖提示詞', format => {
+  it('不把檔名、關名或舊畫風裡的答案帶進附件', () => {
     const { blueprint, stage } = setup('左2兔中4鳥右3貓');
     stage.title = '答案：243';
     blueprint.styleAnchor = 'Place two rabbits in the left window.';
     const asset = printableProp(blueprint, stage, undefined, '243.png');
-    for (const prop of [asset, { ...asset, clueSpec: ['左2兔中4鳥右3貓'] }]) {
-      const { promptEn } = buildPropImagePrompt(prop, blueprint, format);
-      expect(promptEn).toContain('cutout');
-      expect(promptEn).not.toMatch(/243|兔|鳥|貓|two rabbits|left window/);
+    expect(asset.promptZh).not.toMatch(/243|two rabbits|left window/);
+  });
+});
+
+describe('主持人自訂提示詞', () => {
+  it('新題、改寫使用兩份指令，單獨設計道具只用道具指令，其他欄位不受影響', () => {
+    const { blueprint, stage } = setup('月光的形狀');
+    const prompts = { questionDraftPrompt: '扮演探險隊長。', propDesignPrompt: '畫復古版畫。' };
+    for (const userPrompt of ['看月亮', undefined]) {
+      const { systemPrompt } = fieldAssistPrompt({ field: 'questionContent', blueprint, stage, userPrompt }, prompts);
+      expect(systemPrompt).toMatch(/探險隊長.*復古版畫.*propPrompt.*JSON/s);
+      expect(systemPrompt).not.toContain(defaultAiPrompts.questionDraftPrompt);
+      expect(systemPrompt).not.toContain(defaultAiPrompts.propDesignPrompt);
     }
+    const prop = fieldAssistPrompt({ field: 'propPrompt', blueprint, stage }, prompts);
+    expect(prop.systemPrompt).toContain('復古版畫');
+    expect(prop.systemPrompt).not.toContain('探險隊長');
+    expect(JSON.parse(prop.userPrompt).input).toBe('月光的形狀');
+    const title = fieldAssistPrompt({ field: 'stageTitle', blueprint, stage }, prompts);
+    expect(title.systemPrompt).not.toMatch(/探險隊長|復古版畫/);
+  });
+
+  it('舊設定、空白或格式錯誤的欄位各自回到預設', () => {
+    expect(resolveAiPrompts({})).toEqual(defaultAiPrompts);
+    expect(resolveAiPrompts({ questionDraftPrompt: '  ', propDesignPrompt: 42 })).toEqual(defaultAiPrompts);
+    expect(resolveAiPrompts({ propDesignPrompt: '  紙雕風  ' })).toEqual({ ...defaultAiPrompts, propDesignPrompt: '紙雕風' });
   });
 });

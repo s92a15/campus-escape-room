@@ -236,7 +236,11 @@ try {
   await check('library', ['.library-tools .btn-primary', '.journal .btn-primary', '.library-modes button:last-child']);
   await click('AI 與金鑰設定');
   const providerSwitch = 'dialog[open] [role=switch]';
-  await check('settings', [providerSwitch, '.settings-actions .btn-primary']);
+  await check('settings', [providerSwitch], reveal(providerSwitch));
+  await check('question template', ['#questionDraftPrompt'], reveal('#questionDraftPrompt'));
+  await check('prop template', ['#propDesignPrompt'], reveal('#propDesignPrompt'));
+  await check('save settings', ['.settings-actions .btn-primary'], reveal('.settings-actions .btn-primary'));
+  await reveal(providerSwitch)();
   if (!await page.locator(providerSwitch).isChecked()) await activate(page.locator(providerSwitch));
   await check('provider', ['input[type=password]', 'select', '.settings-actions .btn-primary']);
   await click('關閉視窗');
@@ -287,8 +291,9 @@ try {
     if (tab === '題目') {
       await check('question-idea', ['#question-idea', '.question-step .btn-primary', ...tools], reveal('#question-idea'));
       await check(tab, [field, '.field-assist button', ...tools], reveal(field));
-      await check('image-prompts', ['.image-prompt .question-action', ...tools], reveal('.image-prompt .question-action'));
-      await check('prop-workshop', ['#stage-props .btn-primary', ...tools], reveal('#stage-props .btn-primary'));
+      assert.equal(await page.locator('.image-prompt').count(), 1);
+      await check('prop-workshop', ['#stage-props .field-assist button', ...tools], reveal('#stage-props .field-assist button'));
+      await check('attachment prompt', ['#stage-props .image-prompt .question-action', ...tools], reveal('#stage-props .image-prompt .question-action'));
       await check('question-upload', ['.question-upload', ...tools], reveal('.question-upload'));
       continue;
     }

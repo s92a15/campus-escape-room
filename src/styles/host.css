@@ -391,7 +391,6 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .question-action[aria-label^='移除'] { color: var(--danger); }
 .question-step textarea { resize: vertical; line-height: 1.55; }
 .question-note { font-size: .875rem; color: var(--ink-muted); line-height: 1.6; }
-.question-prompts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 16rem),1fr)); gap: 8px 16px; }
 .image-prompt textarea { display: block; background: var(--surface-muted); font-size: .875rem; }
 .question-upload { position: relative; cursor: pointer; }
 .question-upload:focus-within { outline: 2px solid var(--secondary); outline-offset: 3px; }
@@ -410,8 +409,6 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .qa-row button:hover { background: var(--surface-muted); }
 .prop-sheet { border-top: 1px dashed var(--border-strong); padding-top: 16px; }
 .prop-sheet summary { min-height: 44px; }
-.prompt-format .paired-actions { margin-top: 5px; gap: 5px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.prompt-format .paired-actions button { font-size: .8rem; }
 @media (max-width: 1139px) {
   .stage-index { grid-column: 1/-1; grid-template-columns: minmax(0,1fr) auto; grid-template-rows: auto; }
   .stage-index select { display: block; }

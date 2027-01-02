@@ -22,7 +22,7 @@ import { startOfflineGame } from '../offlineGame';
 import { ProjectorPage } from '../../features/projector/ProjectorPage';
 import { SEED_ROOM_CODE, SEED_ROOM_ID } from '../../data/seedBlueprint';
 import { backend } from '../backend';
-import { questionImagePrompts } from '../questionProps';
+import { defaultAiPrompts } from '../aiPrompts';
 
 const camera = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), scanFile: vi.fn() }));
 vi.mock('html5-qrcode', () => ({
@@ -1675,7 +1675,7 @@ it('在題目之後顯示本關道具，完整度檢查可直接跳回工坊', a
   await exactButton('題目');
   await act(async () => { await vi.dynamicImportSettled(); });
   expect(container.text).toMatch(/解謎題目內容.*道具工坊.*線索附件/s);
-  await press('AI 規劃新道具');
+  await press('新增列印道具');
   expect(container.find(labelled('道具工坊'))?.text).toContain('待上傳成品');
   await press('新增關卡');
   await exactButton('題目');
@@ -1690,7 +1690,7 @@ it('在題目之後顯示本關道具，完整度檢查可直接跳回工坊', a
   expect((await backend.getBlueprint(blueprint.id))?.props.map(prop => prop.stageId)).toEqual([blueprint.stages[0].id]);
 });
 
-it('由白話想法產生可編輯的題目，分開複製兩種提示詞，切關後仍可復原', async () => {
+it('白話想法產生可編輯的題目，只在工坊複製一段完整提示詞，切關後仍可復原', async () => {
   await backend.signInHostWithEmail('', '');
   const [blueprint] = await backend.listBlueprints();
   const [first, second] = blueprint.stages;
@@ -1709,23 +1709,17 @@ it('由白話想法產生可編輯的題目，分開複製兩種提示詞，切�
   await exactButton('AI 產生題目草稿');
   expect(container.find(question)?.value).toMatch(/牆.*五.*伸/);
   expect(container.find(question)?.value).not.toMatch(/海星|數一數/);
-  expect(container.find(labelled('道具圖片提示詞'))?.value).toMatch(/shells.*starfish/);
-  expect(container.text).toMatch(/道具拆解.*後製合成.*複用防呆/s);
+  const workshop = container.find(labelled('道具工坊'));
+  expect(workshop?.find(labelled('道具附件提示詞'))?.value).toMatch(/A4.*海星.*貝殼/);
+  expect(container.text).not.toMatch(/道具拆解|底圖提示詞|干擾層提示詞|關卡圖片提示詞|提示詞格式/);
   expect(container.find(question)?.value).not.toBe(instruction);
   await fire('input', question, '灰牆上有幾顆藍色海星？');
   expect(container.find(labelled('玩家預覽'))?.text).toContain('灰牆上有幾顆藍色海星？');
-  await fire('click', labelled('複製道具圖片提示詞'));
-  await fire('click', labelled('複製關卡圖片提示詞'));
-  expect(writeText).toHaveBeenNthCalledWith(1, expect.stringMatching(/starfish.*A4/));
-  expect(writeText).toHaveBeenNthCalledWith(2, expect.stringMatching(/4:3.*牆/));
-  expect(writeText.mock.calls[1][0]).not.toContain('海星');
-  await fire('click', labelled('複製底圖提示詞'));
-  await fire('click', labelled('複製干擾層提示詞'));
-  expect(writeText).toHaveBeenNthCalledWith(3, expect.stringContaining('blank background'));
-  expect(writeText).toHaveBeenNthCalledWith(4, expect.stringContaining('Dense mixed'));
-  for (const index of [0, 2, 3]) expect(writeText.mock.calls[index][0]).not.toMatch(/後製|拆解|答案|海星/);
+  await fire('click', labelled('複製道具附件提示詞'));
+  expect(writeText).toHaveBeenCalledOnce();
+  expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/一張.*A4.*灰牆.*海星.*同一張成品/));
   writeText.mockRejectedValueOnce(new Error());
-  await fire('click', labelled('複製道具圖片提示詞'));
+  await fire('click', labelled('複製道具附件提示詞'));
   expect(container.text).toContain('手動複製');
   await press(second.title);
   expect(container.find(idea)?.value).toBe('');
@@ -1743,7 +1737,7 @@ it('由白話想法產生可編輯的題目，分開複製兩種提示詞，切�
   expect(saved?.stages[1].questionContent).toBe('自己寫的第二關');
 });
 
-it('原地改寫保留 AI 的道具規格，工坊與手動改題使用當下這一版', async () => {
+it('原地改寫與手動改題共用唯一提示詞，規劃道具保留當時版本', async () => {
   const host = await backend.signInHostWithEmail('', '');
   const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
   await openEditor(blueprint.id);
@@ -1751,35 +1745,64 @@ it('原地改寫保留 AI 的道具規格，工坊與手動改題使用當下這
   await act(async () => { await vi.dynamicImportSettled(); });
   const question = (element: TestElement) => element.id === 'question-content';
   await fire('input', question, '骰子下面藏了什麼？');
-  const imagePrompts = {
-    ...questionImagePrompts(blueprint, blueprint.stages[0], '骰子下面藏了什麼？'),
-    prop: 'A4 cutout library of golden leaf motifs and varied botanical distractors.', stage: '4:3 林間的遊戲區。',
-  };
-  vi.spyOn(backend, 'runFieldAssist').mockResolvedValueOnce({
-    suggestions: ['桌面吻住了哪一片葉？'], imagePrompts, providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false,
+  const propPrompt = '繪製一張 A4 金葉圖案的骰子展開圖，裁切線清晰。';
+  const assist = vi.spyOn(backend, 'runFieldAssist').mockResolvedValueOnce({
+    suggestions: ['六面小屋的窗外，哪一片葉吻住桌面？'], propPrompt, providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false,
   });
+  const output = labelled('道具附件提示詞');
   await fire('click', labelled('AI 輔助：解謎題目內容'));
-  expect(container.find(labelled('道具圖片提示詞'))?.value).toBe(imagePrompts.prop);
-  expect(container.find(labelled('關卡圖片提示詞'))?.value).toBe(imagePrompts.stage);
-  await press('AI 規劃新道具');
-  expect(container.find(labelled('生圖提示詞'))?.value).toContain('golden leaf');
-  expect(container.find(labelled('工坊底圖提示詞'))?.value).toBe(imagePrompts.base);
-  expect(container.find(labelled('工坊干擾層提示詞'))?.value).toBe(imagePrompts.distractors);
-  await exactButton('參數標籤');
-  expect(container.find(labelled('生圖提示詞'))?.value).toMatch(/golden leaf.*--ar/);
-  expect(container.find(labelled('生圖提示詞'))?.value).not.toMatch(/Dense mixed|blank background|後製合成/);
+  expect(container.find(output)?.value).toBe(propPrompt);
+  await press('新增列印道具');
+  expect(container.text.match(/道具附件提示詞/g)).toHaveLength(1);
+  expect(container.text).not.toMatch(/參數標籤|工坊底圖|工坊干擾層/);
   await exactButton('16:9');
-  for (const label of ['生圖提示詞', '工坊底圖提示詞', '工坊干擾層提示詞']) {
-    expect(container.find(labelled(label))?.value).toContain('16:9');
-    expect(container.find(labelled(label))?.value).not.toContain('3:4');
-  }
-  await fire('input', question, '牆上的動物各藏了幾顆糖？');
-  expect(container.find(labelled('道具圖片提示詞'))?.value).not.toContain('golden leaf');
+  await exactButton('載入這份道具的提示詞');
+  expect(container.find(output)?.value).toContain('16:9');
+  await exactButton('手動模式');
+  const edited = '牆上的動物各藏了幾顆糖？';
+  await fire('input', question, edited);
+  expect(container.find(output)?.value).not.toContain('金葉');
+  assist.mockResolvedValueOnce({ suggestions: ['繪製整張糖果牆。'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false });
+  await exactButton('AI 產生道具提示詞');
+  expect(assist).toHaveBeenCalledTimes(2);
+  expect(assist.mock.calls[1][0].field).toBe('propPrompt');
+  expect(container.find(output)?.value).toBe('繪製整張糖果牆。');
+  expect(container.find(question)?.value).toBe(edited);
+  assist.mockResolvedValueOnce({ suggestions: ['一面古鐘'], propPrompt: '繪製古鐘。', providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false });
+  await fire('click', labelled('AI 輔助：解謎題目內容'));
+  expect(container.find(output)?.value).toBe('繪製古鐘。');
+  await exactButton('復原題目');
+  expect(container.find(question)?.value).toBe(edited);
+  expect(container.find(output)?.value).toBe('繪製整張糖果牆。');
   await fire('click', labelled('儲存劇本'));
   const saved = await backend.getBlueprint(blueprint.id);
-  expect(saved?.props[0]).toMatchObject({ clueSpec: [imagePrompts.prop, imagePrompts.base, imagePrompts.distractors], textOverlayMode: 'NO_TEXT' });
-  expect(saved?.props[0].promptZh).toMatch(/道具拆解.*複用防呆/s);
+  expect(saved?.props).toHaveLength(1);
+  expect(saved?.props[0]).toMatchObject({ promptZh: propPrompt, textOverlayMode: 'NO_TEXT', aspectRatio: '16:9' });
   expect(saved?.props[0].printNote).toMatch(/裁.*摺.*黏/);
+});
+
+it('單獨重產失敗或改題期間收到舊回覆，不覆蓋當前題目和提示詞', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [blueprint] = await backend.listBlueprints();
+  await openEditor(blueprint.id);
+  await exactButton('題目');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  const output = labelled('道具附件提示詞');
+  const original = container.find(output)?.value;
+  const assist = vi.spyOn(backend, 'runFieldAssist').mockRejectedValueOnce(new Error('道具產生失敗'));
+  await exactButton('AI 產生道具提示詞');
+  expect(container.text).toContain('道具產生失敗');
+  expect(container.find(output)?.value).toBe(original);
+  let finish!: () => void;
+  assist.mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { finish = resolve; });
+    return { suggestions: ['舊版道具'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false };
+  });
+  await exactButton('重試 AI 輔助');
+  await fire('input', element => element.id === 'question-content', '新題目的地圖');
+  await act(async () => finish());
+  expect(container.text).toContain('已保留你的編輯');
+  expect(container.find(output)?.value).toContain('俯視地圖');
 });
 
 it('產生失敗或等待時已手動修改，不會覆蓋原題或其他關卡', async () => {
@@ -1884,7 +1907,7 @@ it('快速上傳沿用已規劃的海報，失敗時不替換原圖，音訊和�
   await openEditor(blueprint.id);
   await exactButton('題目');
   await act(async () => { await vi.dynamicImportSettled(); });
-  await press('AI 規劃新道具');
+  await press('新增列印道具');
   const image = new File(['poster'], '海報.png', { type: 'image/png' });
   const poster = 'data:image/png;base64,cG9zdGVy';
   const audio = 'data:audio/mpeg;base64,YXVkaW8=';
@@ -2731,6 +2754,38 @@ it('does not change progress or team scores if the host cancels a rescue', async
   await cancelConfirmation('確認調整分數');
   expect(clear).not.toHaveBeenCalled();
   expect(adjust).not.toHaveBeenCalled();
+});
+
+it('AI 設定能編輯、儲存、重新載入兩份指令，關閉不存，還原不互相覆蓋', async () => {
+  await backend.signInHostWithEmail('', '');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+  const question = (element: TestElement) => element.id === 'questionDraftPrompt';
+  const prop = (element: TestElement) => element.id === 'propDesignPrompt';
+  await press('AI 與');
+  expect(container.find(question)?.value).toBe(defaultAiPrompts.questionDraftPrompt);
+  expect(container.find(prop)?.value).toBe(defaultAiPrompts.propDesignPrompt);
+  await fire('input', question, '使用偵探口吻');
+  await fire('input', prop, '指定剪紙插畫');
+  await exactButton('儲存設定');
+  await press('AI 與');
+  expect(container.find(question)?.value).toBe('使用偵探口吻');
+  expect(container.find(prop)?.value).toBe('指定剪紙插畫');
+  await fire('input', question, '不應儲存');
+  await exactButton('關閉');
+  const [blueprint] = await backend.listBlueprints();
+  const result = await backend.runFieldAssist({ field: 'questionContent', blueprint, stage: blueprint.stages[0] });
+  expect(result.fallbackPrompt).toMatch(/使用偵探口吻.*指定剪紙插畫/s);
+  expect(result.fallbackPrompt).not.toContain('不應儲存');
+  await press('AI 與');
+  await fire('click', labelled('還原產生題目草稿的提示詞預設值'));
+  expect(container.find(question)?.value).toBe(defaultAiPrompts.questionDraftPrompt);
+  expect(container.find(prop)?.value).toBe('指定剪紙插畫');
+  await fire('input', prop, '   ');
+  await exactButton('儲存設定');
+  const saved = await backend.getAiSettings();
+  expect(saved.questionDraftPrompt).toBe(defaultAiPrompts.questionDraftPrompt);
+  expect(saved.propDesignPrompt).toBe(defaultAiPrompts.propDesignPrompt);
+  await exactButton('登出');
 });
 
 it('waits for the library and rooms without empty messages or an AI settings request', async () => {

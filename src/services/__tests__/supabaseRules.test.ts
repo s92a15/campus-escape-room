@@ -4,6 +4,7 @@ import { createSeedBlueprint } from '../../data/seedBlueprint';
 import { blankBlueprint } from '../../lib/blueprint';
 import type { RoomSession } from '../../types/domain';
 import { localAdapter } from '../localAdapter';
+import { defaultAiPrompts } from '../aiPrompts';
 
 const client = vi.hoisted(() => ({
   rpc: vi.fn(), from: vi.fn(), functions: { invoke: vi.fn() },
@@ -110,6 +111,7 @@ it.each([
   ['hint', () => remote.unlockHint('room', 'a', 'b', 'c', 'route')], ['settings', () => remote.getAiSettings()],
   ['AI suggestions', () => remote.runFieldAssist({ field: 'routeHint', blueprint: createSeedBlueprint() })],
   ['save settings', () => remote.saveAiSettings({
+    ...defaultAiPrompts,
     useByok: false, provider: 'gemini', apiBaseUrl: '', model: '', reviewModel: '', apiKey: '',
     enableDirectImageApi: false, platformQuotaUsed: 0, platformQuotaLimit: 0,
   })],
@@ -167,6 +169,7 @@ it.each([
   ['puzzleHints', { suggestions: ['OK'], hintsDraft: [{ title: 'one', content: 'x', unlockDelaySec: 1, penaltyPoints: 0 }] }],
   ['puzzleHints', { suggestions: ['OK'], hintsDraft: [{ title: 'one', content: 'x', unlockDelaySec: 1, penaltyPoints: -1 }] }],
 ] as const)('rejects unusable %s responses: %j', async (field, data) => {
+  if (field === 'questionContent') mockPrompts();
   client.functions.invoke.mockResolvedValueOnce({ data, error: null });
   await expect(remote.runFieldAssist({ field, blueprint: createSeedBlueprint() })).rejects.toThrow(/格式/);
 });
@@ -175,6 +178,7 @@ it.each([
   ['questionContent', '當陌生的點數出現，對面的窗也悄悄熄了燈。'],
   ['explanation', '數一數每扇窗裡符合特徵的訪客，依序填入就能開鎖。'],
 ] as const)('不把 %s 的正常敘述當成謎面操作指令', async (field, text) => {
+  if (field === 'questionContent') mockPrompts();
   client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: [text] }, error: null });
   const result = await remote.runFieldAssist({ field, blueprint: createSeedBlueprint() });
   expect(result.suggestions).toEqual([text]);
@@ -223,37 +227,83 @@ it.each(['scriptTitle', 'scriptDescription'] as const)('依已填關卡撰寫 %s
   expect(payload).not.toHaveProperty('blueprint');
 });
 
-it('以白話想法設計新題目，保留舊題作參考，分別接收道具和關卡圖片提示詞', async () => {
+function mockPrompts(data: Record<string, unknown> | null = null) {
+  const query = {
+    data, error: null, select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
+    maybeSingle: vi.fn().mockReturnThis(), gte: vi.fn().mockReturnThis(), upsert: vi.fn().mockReturnThis(),
+  };
+  client.from.mockReturnValueOnce(query);
+  return query;
+}
+
+it('讀寫主持人兩份提示詞，舊設定也能套用預設值', async () => {
+  mockPrompts();
+  mockPrompts();
+  mockPrompts();
+  const original = await remote.getAiSettings();
+  expect(original.questionDraftPrompt).toBe(defaultAiPrompts.questionDraftPrompt);
+  expect(original.propDesignPrompt).toBe(defaultAiPrompts.propDesignPrompt);
+  const templates = { questionDraftPrompt: '像童謠', propDesignPrompt: '像水彩' };
+  const write = mockPrompts();
+  await remote.saveAiSettings({ ...original, ...templates });
+  const row = write.upsert.mock.calls[0][0];
+  expect(row.host_id).toBe('owner');
+  expect(row.question_draft_prompt).toBe(templates.questionDraftPrompt);
+  expect(row.prop_design_prompt).toBe(templates.propDesignPrompt);
+  mockPrompts(row);
+  mockPrompts();
+  mockPrompts();
+  const saved = await remote.getAiSettings();
+  expect(saved.questionDraftPrompt).toBe(templates.questionDraftPrompt);
+  expect(saved.propDesignPrompt).toBe(templates.propDesignPrompt);
+});
+
+it('以儲存的指令設計新題目，保留舊題作參考，只收一份道具提示詞', async () => {
   const blueprint = createSeedBlueprint();
   const stage = blueprint.stages[0];
   const idea = '我想讓學生依序找出石碑上的三種樹葉';
-  const imagePrompts = {
-    kind: 'cards', base: 'Blank textured frame, A4 portrait.', prop: 'Loose cutout leaf rubbings, solid background, A4.',
-    distractors: 'Mixed lookalike foliage, A4 portrait.', stage: '校門口的石碑和落葉',
-    breakdown: '框線、葉片與干擾紋理分層。', assembly: '後製裁切與配對。', reuse: '換題時替換葉片。',
-  };
-  client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['石碑上有哪些葉形？'], imagePrompts }, error: null });
+  const propPrompt = '畫一張 A4 石碑拓印，三種葉脈混在落葉裡，留出頁邊。';
+  const query = mockPrompts({ question_draft_prompt: '改寫為童謠', prop_design_prompt: '採用水彩畫法' });
+  client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['石碑上有哪些葉形？'], propPrompt }, error: null });
   const result = await remote.runFieldAssist({ field: 'questionContent', blueprint, stage, userPrompt: idea });
   const { userPrompt, systemPrompt } = client.functions.invoke.mock.calls[0][1].body;
   expect(JSON.parse(userPrompt)).toMatchObject({ instruction: idea, input: stage.questionContent, style: blueprint.styleAnchor });
   expect(systemPrompt).toContain('舊題僅供參考');
-  expect(systemPrompt).toContain('imagePrompts');
-  expect(result.imagePrompts).toEqual(imagePrompts);
+  expect(query.select).toHaveBeenCalledWith('question_draft_prompt, prop_design_prompt');
+  expect(query.eq).toHaveBeenCalledWith('host_id', blueprint.ownerId);
+  expect(systemPrompt).toMatch(/改寫為童謠.*採用水彩畫法.*propPrompt/s);
+  expect(result.propPrompt).toBe(propPrompt);
 });
 
-it.each([
-  ['prop', '左窗2隻兔、中窗4隻鳥、右窗3隻貓'], ['base', 'Draw two rabbits on the left and four birds in the middle.'],
-  ['distractors', 'Paint 243 on a poster.'], ['stage', '窗上有２隻兔子。'], ['assembly', '答案：243'], ['reuse', '複用左窗2兔。'],
-])('模型若把答案配置帶回 %s，保留謎面並改用安全分層素材', async (field, leak) => {
+it.each(['答案：243', 'print 243 on the poster', '  ', ['底圖', '道具'], { base: '舊格式' },
+  '底圖提示詞：留白。\n干擾層提示詞：落葉。', '{"base":"背景","prop":"物件"}'])(
+  '道具提示詞無效時保留有效謎面：%j', async propPrompt => {
     const blueprint = blankBlueprint('author');
-    const stage = blueprint.stages[0];
-    const imagePrompts = { kind: 'count', base: 'Empty border', prop: 'Wildlife cutouts', distractors: 'Mixed wildlife', stage: '窗景',
-      breakdown: '底圖', assembly: '合成', reuse: '複用', [field]: leak };
-    client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['窗邊的帳本聽見了晚風。'], imagePrompts }, error: null });
-    const result = await remote.runFieldAssist({ field: 'questionContent', blueprint, stage, userPrompt: '左2兔中4鳥右3貓' });
-    expect(result.suggestions[0]).toBe('窗邊的帳本聽見了晚風。');
-    expect(result.imagePrompts?.prop).toMatch(/cutout.*foxes.*rabbits/);
-    expect(JSON.stringify(result.imagePrompts)).not.toContain(leak);
+    mockPrompts();
+    client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['窗邊的帳本聽見了晚風。'], propPrompt }, error: null });
+    const result = await remote.runFieldAssist({ field: 'questionContent', blueprint, stage: blueprint.stages[0] });
+    expect(result.suggestions).toEqual(['窗邊的帳本聽見了晚風。']);
+    expect(result.propPrompt).toBeUndefined();
+  });
+
+it('單獨重產道具只用道具指令，拒絕多段或明示正解的回覆', async () => {
+  const blueprint = createSeedBlueprint();
+  const request = { field: 'propPrompt', blueprint, stage: blueprint.stages[0] } as const;
+  for (const suggestions of [['一張版畫'], ['底圖', '圖卡'], ['正解為貓']]) {
+    mockPrompts({ question_draft_prompt: '改成詩句', prop_design_prompt: '改成版畫' });
+    client.functions.invoke.mockResolvedValueOnce({ data: { suggestions }, error: null });
+    if (suggestions[0] === '一張版畫') {
+      expect((await remote.runFieldAssist(request)).suggestions).toEqual(suggestions);
+      const { systemPrompt } = client.functions.invoke.mock.calls[0][1].body;
+      expect(systemPrompt).toContain('改成版畫');
+      expect(systemPrompt).not.toContain('改成詩句');
+    } else await expect(remote.runFieldAssist(request)).rejects.toThrow(/格式/);
+  }
+});
+
+it('無法讀取自訂指令時，不用錯誤的設定消耗 AI 額度', async () => {
+  await expect(remote.runFieldAssist({ field: 'questionContent', blueprint: createSeedBlueprint() })).rejects.toThrow('unavailable');
+  expect(client.functions.invoke).not.toHaveBeenCalled();
 });
 
 it('只在指定段落空白時自行設計，並參考同關的其他提示', async () => {

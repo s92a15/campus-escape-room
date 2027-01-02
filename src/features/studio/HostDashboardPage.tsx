@@ -30,6 +30,7 @@ import type { GameBlueprint, HostAccount, HostAiSettings, PlayMode, RoomSession,
 import { HostSession } from '../auth/HostSession';
 import { HostLoading } from '../../components/ui/HostLoading';
 import { ModelSettings } from './ModelSettings';
+import { defaultAiPrompts } from '../../services/aiPrompts';
 import { HostRegistrationSwitch } from './HostRegistrationSwitch';
 import { extraDrafts, readDraft, sameContent } from './studioDraft';
 import { displayTime } from './studioTime';
@@ -711,6 +712,23 @@ function Dashboard() {
             />
 
             {aiOpen && aiSettings.useByok && <ModelSettings settings={aiSettings} change={setAiSettings}/>}
+
+            <fieldset className="min-w-0 flex flex-col gap-3" disabled={pending}>
+              <legend className="font-semibold mb-1">題目與道具提示詞</legend>
+              <p className="question-note">儲存後套用至之後的 AI 生成。系統會自動帶入關卡資料和回傳格式，留白則使用預設值。</p>
+              {([
+                ['questionDraftPrompt', '產生題目草稿的提示詞'],
+                ['propDesignPrompt', '設計道具提示詞的指令'],
+              ] as const).map(([field, label]) => <div key={field}>
+                <div className="question-row">
+                  <label htmlFor={field} className="font-semibold text-sm">{label}</label>
+                  <button type="button" className="question-action" aria-label={`還原${label}預設值`}
+                    onClick={() => setAiSettings({ ...aiSettings, [field]: defaultAiPrompts[field] })}>還原預設</button>
+                </div>
+                <textarea className="field-input resize-y" id={field} rows={5} value={aiSettings[field]}
+                  onChange={event => setAiSettings({ ...aiSettings, [field]: event.target.value })}/>
+              </div>)}
+            </fieldset>
 
             <div className="settings-actions flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
               <button type="button" className="btn-outline" onClick={closeAi}>

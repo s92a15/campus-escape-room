@@ -12,7 +12,8 @@ type AssistProps = {
 } & (
   | { field: 'scriptTitle' | 'scriptDescription'; stage?: never; onApply: (text: string) => void }
   | { field: 'stageTitle' | 'routeRiddle' | 'explanation' | 'storyFragment' | 'locationCode'; stage: StageBlueprint; onApply: (text: string) => void }
-  | { field: 'questionContent'; stage: StageBlueprint; onApply: (text: string, prompts?: AiFieldAssistResult['imagePrompts']) => void }
+  | { field: 'questionContent'; stage: StageBlueprint; onApply: (text: string, propPrompt?: string) => void }
+  | { field: 'propPrompt'; stage: StageBlueprint; onApply: (text: string) => void }
   | { field: 'hintContent'; stage: StageBlueprint; hintIndex: number; onApply: (text: string) => void }
   | { field: 'puzzleHints'; stage: StageBlueprint; onApply: (hints: NonNullable<AiFieldAssistResult['hintsDraft']>) => void }
   | { field: 'acceptedAnswers'; stage: StageBlueprint; onApply: (answers: string[]) => void }
@@ -27,6 +28,7 @@ export function InlineAssist(props: AssistProps) {
   const { label, htmlFor, blueprint, stage, field } = props;
   const request: AiFieldAssistRequest = props.field === 'hintContent'
     ? { field: props.field, blueprint, stage: props.stage, hintIndex: props.hintIndex }
+    : props.field === 'propPrompt' ? { field: props.field, blueprint, stage: props.stage }
     : { field: props.field, blueprint, stage };
   const input = fieldText(request);
   const target = field === 'puzzleHints' || field === 'hintContent' ? stage.puzzleHints
@@ -59,7 +61,7 @@ export function InlineAssist(props: AssistProps) {
       } else {
         const text = result.suggestions[0]?.trim();
         if (!text) throw new Error('沒有可填入的內容。');
-        if (props.field === 'questionContent') props.onApply(text, result.imagePrompts);
+        if (props.field === 'questionContent') props.onApply(text, result.propPrompt);
         else props.onApply(field === 'scriptTitle' || field === 'stageTitle' ? text.replace(/[\r\n]+/g, ' ') : text);
       }
       setState({ kind: 'idle' });
@@ -69,13 +71,14 @@ export function InlineAssist(props: AssistProps) {
   };
 
   const action = field === 'acceptedAnswers' ? 'AI 補全答案' : field === 'locationCode' ? 'AI 建議'
+    : field === 'propPrompt' ? 'AI 產生道具提示詞'
     : field === 'puzzleHints' ? (input.trim() ? 'AI 改寫三段提示' : 'AI 生成三段提示')
     : input.trim() ? 'AI 改寫' : 'AI 生成';
   const description = isDemoMode ? `${action}（本機示範，不會呼叫 AI 模型）` : action;
   return <div className="field-assist">
-    {htmlFor ? <label htmlFor={htmlFor}>{label}</label> : <span>{label}</span>}
-    <button type="button" className="btn-outline text-xs px-2.5" disabled={state.kind === 'pending'}
-      aria-label={`AI 輔助：${label}`} title={description} aria-busy={state.kind === 'pending'} onClick={run}>
+    {field === 'propPrompt' ? <h3>{label}</h3> : htmlFor ? <label htmlFor={htmlFor}>{label}</label> : <span>{label}</span>}
+    <button type="button" className="btn-outline text-xs px-2.5" disabled={state.kind === 'pending' || (field === 'propPrompt' && !input.trim())}
+      aria-label={field === 'propPrompt' ? undefined : `AI 輔助：${label}`} title={description} aria-busy={state.kind === 'pending'} onClick={run}>
       <Sparkles size={14} aria-hidden="true" />
       {state.kind === 'pending' ? '處理中…' : state.kind === 'error' ? '重試 AI 輔助' : action}
     </button>

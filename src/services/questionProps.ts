@@ -1,55 +1,41 @@
 import { isReusableArt } from '../../supabase/functions/ai-copilot/art';
-import { buildPropImagePrompt, generateId } from '../lib/gameLogic';
+import { generateId } from '../lib/gameLogic';
 import { THEMES } from '../themes/themes';
-import type { GameBlueprint, PropAsset, PropPlan, StageBlueprint } from '../types/domain';
+import type { GameBlueprint, PropAsset, StageBlueprint } from '../types/domain';
 
-const fold = '後製套用驗證過的等比例展開圖，補上實線裁切線、虛線摺線與黏貼翼。依面向貼圖，裁剪、摺合並試組，確認接縫與朝向。';
+const fold = '沿裁切線剪下，依摺線摺合，黏貼翼朝內，試組核對接縫與面向。';
 const layouts = {
   dice: {
-    title: '骰子展開圖素材', base: 'blank square face texture with an unmarked center',
-    library: 'loose pip symbols, floral stamps, abstract emblems and border swatches',
-    mix: 'intermixed rosettes, dots and similar geometric motifs, never printed on faces',
-    assembly: `${fold}骰子點位與對面關係由後製決定，不讓模型代排。`, focus: '遊戲區周圍的光影，面上的細節在視野外',
+    title: '骰子展開圖', note: fold,
+    scene: '畫正方體骰子展開圖，四格相連，第二格上下各接一格，六面等大且對面點數相加為七。外緣加黏貼翼、實線裁切線與虛線摺線。',
   },
   solid: {
-    title: '立體紙模型素材', base: 'seamless paper stock and neutral blank panel borders',
-    library: 'detached ornamental surface patches, ink strokes and edge textures',
-    mix: 'interleaved similar curved strokes and broken seams, no joined edges or completed form',
-    assembly: `${fold}相鄰面與跨面紋路在試組後核對。`, focus: '手作區的紙影，不展示完成品',
+    title: '立體紙模型', note: fold,
+    scene: '畫可摺成立體紙屋的完整展開圖。讓墨河紋路跨過接縫，穿插近似但無法銜接的支流，加上黏貼翼、實線裁切線與虛線摺線。',
   },
   overlay: {
-    title: '鏤空對位遮罩素材', base: 'unmarked translucent paper texture with a plain rim',
-    library: 'isolated crests, stars and fragments of ornamental silhouettes',
-    mix: 'scattered similar heraldic fragments with varied contours, no revealed silhouette',
-    assembly: '後製對齊等尺寸底圖與遮罩，再加對位標記、開孔與裁切線。分開裁下、挖空內孔，試疊並排除其他讀法。', focus: '透入室內的微光與紙影',
+    title: '鏤空對位遮罩', note: '分開裁下、挖空內孔，對齊四角試疊，核對圖形。',
+    scene: '並排等大的紋章圖與鏤空遮罩，兩者四角有對位星號。對準時透過開孔能看見連續紋章，孔外保留相似碎紋。標示裁切線，不畫疊合結果。',
   },
   cards: {
-    title: '可裁切線索卡素材', base: 'reusable blank card border with an empty interior',
-    library: 'detached card motifs, brush strokes, torn edges and silhouette fragments',
-    mix: 'interspersed lookalike fragments with similar notches and subtly different strokes, no matched pairs',
-    assembly: '後製決定配對關係、接縫與裁切線，打散卡片後試拼。確認近似缺口能憑紋理排除，不印連線或完成圖。', focus: '圖案朝下的散落紙片',
+    title: '可裁切線索卡', note: '沿裁切線剪下並打散，確認能憑紋理排除近似缺口。',
+    scene: '把線索圖卡打散排在同頁，卡邊有裁切線與留白。用能相接的缺口和連續筆勢形成配對，穿插相近的缺口，不畫配對連線。',
   },
   map: {
-    title: '方位線索圖素材', base: 'empty top-down terrain canvas with a quiet map border, no plotted routes',
-    library: 'detached trees, landmarks, river bends, paths and junctions in overhead projection',
-    mix: 'intermixed similar landmarks and alternate forks, disconnected and without destinations or arrows',
-    assembly: '後製定位地標、岔路與指北標記，確認圖上方位與現場一致。保留可排除的支路，不標出終點或正確路線。', focus: '路口周圍的景色，不展示路網',
+    title: '方位線索圖', note: '確認圖上方位與現場一致，試走路線。',
+    scene: '畫俯視地圖，包含指北標記、地標、溪谷、岔路與可辨認的支線。各條小路粗細相同，不標示終點或正確路線。',
   },
   count: {
-    title: '現場點數圖素材', base: 'empty backdrop with a single continuous border, no internal divisions or slots',
-    library: 'varied silhouettes, poses and surface patterns',
-    mix: 'interleaved lookalikes in varied poses, mixed species or shapes with visible distinguishing traits',
-    assembly: '後製才依題意複製、增減、分布及定位素材。讓多種候選交錯混雜、輪廓完整、互不遮擋，逐一核對數量可數，不能靠分區總數猜中。', focus: '遠處的觀察區，細節隱在光影裡',
+    title: '現場點數圖', note: '逐一核對數量、方位與輪廓，確認干擾物可排除。',
+    scene: '讓不同姿態的物件自然交錯、輪廓清楚、彼此不重疊，可以逐一辨認及計數。',
   },
   detail: {
-    title: '現場觀察圖素材', base: 'neutral blank display surface with a subtle empty frame',
-    library: 'engraved motifs, contour variants, surface details and ornamental impressions',
-    mix: 'near-identical silhouettes with varied textures and stroke directions, no highlighted difference',
-    assembly: '後製選用與現場相符的細節，混入輪廓相近的候選，核對差異可辨再張貼。不要圈選或突出特定物件。', focus: '現場地標的遠景，細節留在畫面之外',
+    title: '現場觀察圖', note: '核對細節可辨再張貼，不圈選特定物件。',
+    scene: '同一畫面並列多個輪廓相近的印記，只有一處筆勢反向。細節清楚，所有圖樣等大且對比一致，不圈選差異。',
   },
-} satisfies Record<PropPlan['kind'], Record<'title' | 'base' | 'library' | 'mix' | 'assembly' | 'focus', string>>;
+};
 
-export function propKind(text: string): PropPlan['kind'] {
+export function propKind(text: string): keyof typeof layouts {
   if (/骰|色子|六面小屋/.test(text)) return 'dice';
   if (/立體|紙模型|正方體|立方體|長方體|角柱|角錐|展開圖|紙屋站起/.test(text)) return 'solid';
   if (/鏤空|遮罩|疊合|疊圖|透明片|四角的星辰/.test(text)) return 'overlay';
@@ -64,25 +50,22 @@ export function withoutSolution(text: string) {
 }
 
 const traits = [
-  { pattern: /鳥|燕|雀|鴿/, art: 'birds folding their wings over paper', clue: '會替書頁折角的羽翼' },
-  { pattern: /兔/, art: 'long-eared rabbits crouching near books', clue: '豎著長耳、翻頁不發聲的旅人' },
-  { pattern: /貓/, art: 'watchful cats with curled tails', clue: '弓著背、懂得守夜的尾巴' },
-  { pattern: /狗|犬/, art: 'dogs with wagging tails', clue: '吐著舌頭搖尾的守門人' },
-  { pattern: /海星/, art: 'starfish', clue: '五條手臂向外伸展的海底旅人' },
-  { pattern: /魚/, art: 'fish', clue: '擺尾吐泡的泳者' },
-  { pattern: /蝶/, art: 'butterflies', clue: '薄翼停在花間的舞者' },
-  { pattern: /龜/, art: 'turtles', clue: '背著圓屋的慢行客' },
-  { pattern: /星星|星形/, art: 'stars', clue: '閃爍的夜行燈' },
-  { pattern: /月亮|新月/, art: 'moons', clue: '夜空中彎彎的小舟' },
-  { pattern: /太陽/, art: 'suns', clue: '四周放射金光的圓盤' },
-  { pattern: /花/, art: 'flowers', clue: '迎著晨光舒展花瓣的舞者' },
-  { pattern: /葉/, art: 'leaves', clue: '一脈分出許多細枝的小舟' },
+  { pattern: /鳥|燕|雀|鴿/, art: '折翼的小鳥', clue: '會替書頁折角的羽翼' },
+  { pattern: /兔/, art: '長耳兔', clue: '豎著長耳、翻頁不發聲的旅人' },
+  { pattern: /貓/, art: '捲尾貓', clue: '弓著背、懂得守夜的尾巴' },
+  { pattern: /狗|犬/, art: '搖尾巴的狗', clue: '吐著舌頭搖尾的守門人' },
+  { pattern: /海星/, art: '海星', clue: '五條手臂向外伸展的海底旅人' },
+  { pattern: /魚/, art: '魚', clue: '擺尾吐泡的泳者' },
+  { pattern: /蝶/, art: '蝴蝶', clue: '薄翼停在花間的舞者' },
+  { pattern: /龜/, art: '烏龜', clue: '背著圓屋的慢行客' },
+  { pattern: /星星|星形/, art: '星形', clue: '閃爍的夜行燈' },
+  { pattern: /月亮|新月/, art: '彎月', clue: '夜空中彎彎的小舟' },
+  { pattern: /太陽/, art: '太陽', clue: '四周放射金光的圓盤' },
+  { pattern: /花/, art: '花朵', clue: '迎著晨光舒展花瓣的舞者' },
+  { pattern: /葉/, art: '葉片', clue: '一脈分出許多細枝的小舟' },
 ];
 
-const settings = [
-  ['圖書館', 'library'], ['公園', 'park'], ['花園', 'garden'], ['校門', 'school entrance'],
-  ['走廊', 'corridor'], ['灰牆', 'grey wall'], ['牆', 'wall'], ['窗', 'window'], ['石碑', 'stone monument'],
-];
+const places = ['圖書館', '公園', '花園', '校門', '走廊', '灰牆', '牆', '窗', '石碑'];
 
 function subjects(source: string) {
   const found = traits.flatMap(trait => {
@@ -91,11 +74,11 @@ function subjects(source: string) {
   }).sort((first, second) => first.index - second.index);
   if (found.length) return found;
   if (/動物|三扇窗|三道光影/.test(source)) return traits.slice(0, 3);
-  return [{ art: 'crescent-patterned motifs', clue: '披著月牙紋的旅人' }];
+  return [{ art: '月牙紋', clue: '披著月牙紋的旅人' }];
 }
 
 export function countRiddle(source: string) {
-  const place = settings.find(([name]) => source.includes(name))?.[0];
+  const place = places.find(name => source.includes(name));
   const visitors = subjects(source).map(item => item.clue);
   if (visitors.length === 3) {
     const verses = visitors.map((visitor, index) => `${['左窗停著', '中窗躲著', '右窗映著'][index]}${visitor}`);
@@ -107,48 +90,39 @@ export function countRiddle(source: string) {
   return `暮色染上${place || '長廊'}。${color ? `一身${color}、` : ''}${visitors.join('和')}悄悄赴約，微光替來客寫下靜默帳本。`;
 }
 
-function mixedSubjects(source: string) {
+function countScene(source: string) {
   const items = subjects(source).map(item => item.art);
-  const others = items.includes('starfish') || items.includes('fish') ? ['scallop shells', 'crabs', 'seaweed', 'coral']
-    : items.includes('flowers') || items.includes('leaves') ? ['ferns', 'berries', 'buds', 'petals']
-    : /動物|兔|鳥|貓|狗|羽翼|長耳|尾巴/.test(source) ? ['foxes', 'squirrels', 'hedgehogs', 'owls', 'mice']
-    : ['rosettes', 'wave patterns', 'diamonds', 'spirals'];
-  return [...items, ...others].sort().join(', ');
+  const others = /海星|魚/.test(items.join('')) ? '貝殼、螃蟹、海草'
+    : /花朵|葉片/.test(items.join('')) ? '蕨類、莓果、花苞'
+    : /動物|兔|鳥|貓|狗|羽翼|長耳|尾巴/.test(source) ? '狐狸、松鼠、刺蝟、貓頭鷹' : '菱形、波紋、螺旋';
+  const details = source.match(/(?:[左中右]窗?\s*)?[\d一二兩三四五六七八九十]+\s*[隻頭尾匹顆朵棵個片]?\s*(?:[紅藍黃綠白黑]色)?(?:兔子?|鳥|貓|狗|海星|魚|蝴蝶|烏龜|星星|月亮|太陽|花|葉)/g);
+  const windows = /三扇窗|三道光影|左.*中.*右/.test(source) ? '以三扇並排的窗戶為構圖。' : '';
+  return windows + '畫出' + items.join('、') + '，混入' + others + '作為干擾。'
+    + (details ? '畫面配置：' + details.join('、') + '。' : '');
 }
 
-export const artRule = 'A4 print sheet, 3:4 artwork within safe margins, 300 dpi, bleed allowance. Flat front-facing orthographic artwork, crisp edges, even lighting, plain solid background for easy removal. No text, labels, numbers, watermark, hands, tabletop, 3D render or mockup.';
-
-export function questionImagePrompts(blueprint: GameBlueprint, stage: StageBlueprint, idea = ''): PropPlan & { stage: string } {
+export function questionPropPrompt(blueprint: GameBlueprint, stage: StageBlueprint, idea = ''): string {
+  const source = withoutSolution(idea) || withoutSolution(stage.questionContent);
+  const kind = propKind(source);
   const theme = THEMES[blueprint.themeId];
-  const source = withoutSolution(idea) || withoutSolution(stage.questionContent) || withoutSolution(stage.title);
-  const primary = propKind(source);
-  const kind = primary === 'detail' && !idea ? propKind(stage.title) : primary;
-  const layout = layouts[kind];
-  const [place, setting] = settings.find(([name]) => `${source} ${stage.locationNote}`.includes(name)) ?? [];
-  const style = isReusableArt(blueprint.styleAnchor) ? blueprint.styleAnchor : theme.styleAnchor.replace(/\d+s\b/g, 'vintage');
-  const context = `${setting ? `${setting} theme. ` : ''}${style}. ${artRule}`;
-  const motifs = kind === 'count' ? mixedSubjects(source) : layout.library;
-  const variety = 'Mix varied poses, shapes and colors at equal scale, fully visible, individually countable, non-overlapping. No groups, fixed quantities, ordering, coordinates, highlights or solution marks.';
-  return {
-    kind,
-    base: `Reusable blank background: ${layout.base}. Empty interior, no objects or predetermined layout. ${context}`,
-    prop: `Reusable cutout asset library: ${motifs}. Include varied lookalikes and distractors, with generous cutting space around each silhouette. ${variety} ${context}`,
-    distractors: `Dense mixed distractor layer: ${layout.mix}. Scatter ${motifs} naturally with clear gaps. ${variety} ${context}`,
-    stage: `繪製 4:3 橫式手機場景圖。${place ? `${place}。` : ''}${layout.focus}。${theme.name}風格，${theme.description}玩家視角，不重現完整道具、目標特徵、確切數量或解題順序，不印文字或浮水印。`,
-    breakdown: `${layout.title}：底圖只留無字框線，素材庫提供可去背、可裁切的獨立圖件，干擾層混入特徵相近但能排除的候選。`,
-    assembly: `${layout.assembly}精準數量、排列、座標與標記只在後製設定。保留出血及安全邊界，A4 原尺寸試印。`,
-    reuse: '保留空白底圖、去背單體與干擾層的原檔。複用時只換合成層，勿採信模型生成的數量；請另一人依謎面盲測，確認無暗示且只有一種合理解讀。',
-  };
+  const place = places.find(name => source.includes(name) || stage.locationNote.includes(name));
+  const style = isReusableArt(blueprint.styleAnchor) ? blueprint.styleAnchor : theme.description;
+  return [
+    '繪製一張可直接列印的 A4 闖關道具附件，直式 3:4、300 dpi，正視平面構圖，四周保留安全邊界。',
+    (place ? '場景：' + place + '。' : '') + theme.name + '風格，' + style.replace(/[。.]+$/, '') + '。',
+    kind === 'count' ? countScene(source) : '',
+    layouts[kind].scene,
+    '將背景、線索和干擾物整合在同一張成品中。不要文字、數字、浮水印、手、桌面或解答標記。',
+  ].join('');
 }
 
-export function printableProp(blueprint: GameBlueprint, stage: StageBlueprint, plan: PropPlan = questionImagePrompts(blueprint, stage), title?: string): PropAsset {
-  const asset = {
+export function printableProp(blueprint: GameBlueprint, stage: StageBlueprint, prompt = questionPropPrompt(blueprint, stage), title?: string): PropAsset {
+  const layout = layouts[propKind(stage.questionContent)];
+  return {
     id: generateId('prop'), blueprintId: blueprint.id, stageId: stage.id,
-    title: title || [stage.title, layouts[plan.kind].title].filter(Boolean).join('｜'),
+    title: title || [stage.title, layout.title].filter(Boolean).join('｜'),
     usageType: 'PRINTABLE_POSTER', textOverlayMode: 'NO_TEXT', aspectRatio: '3:4',
-    promptZh: `道具拆解：${plan.breakdown}\n複用防呆：${plan.reuse}`,
-    clueSpec: [plan.prop, plan.base, plan.distractors], status: 'PROMPT_ONLY',
-    printNote: `後製合成：${plan.assembly}`,
-  } satisfies Omit<PropAsset, 'promptEn' | 'negativePrompt'>;
-  return { ...asset, ...buildPropImagePrompt(asset, blueprint) };
+    promptZh: prompt, promptEn: '', negativePrompt: '', clueSpec: [], status: 'PROMPT_ONLY',
+    printNote: 'A4 試印。' + layout.note,
+  };
 }
