@@ -36,7 +36,7 @@ export function quantities(value: string) {
     .sort((first, second) => first.index - second.index).map(item => ({ ...item, name: item.name.replace(/^小鳥$/, '鳥').replace(/兔子/, '兔') }));
 }
 
-export function orderedNames(idea: string, names: string[]) {
+function orderEdges(idea: string, names: string[]) {
   idea = compactText(idea).replace(/(?:拿著|手持|手拿|攜帶|持有|佩戴|配戴)[^,。;!?、]{1,16}?(?=走在|排在|站在|比|早於|晚於|緊跟)/g, '')
     .replace(/(?:卻|則|還|剛好|恰好|就|反而|總是|明明|也|正好|一定|必須|要)(?=排在|站在|比|在|早於|晚於|先於|緊跟)/g, '')
     .replace(/(?:還要|來得|要|更|還|稍微|稍)(?=早|晚|快|慢|高|矮|先)/g, '')
@@ -49,6 +49,13 @@ export function orderedNames(idea: string, names: string[]) {
     if (['在', '排在', '站在', '比'].some(link => ['後', '之後', '的後', '右', '的右', '晚', '矮', '慢'].some(end => idea.includes(first + link + second + end)))
       || ['緊跟', '晚於', '跟在', '後於', '的前面是', '的前方是', '前面是', '之前是'].some(link => idea.includes(first + link + second))) edges.get(first)?.add(second);
   }
+  return edges;
+}
+
+const reverseReading = /矮到高|低到高|右到左|晚到早|後到前/;
+
+export function orderedNames(idea: string, names: string[]) {
+  const edges = orderEdges(idea, names);
   const ordered: string[] = [];
   while (edges.size) {
     const ready = [...edges].filter(([, before]) => !before.size);
@@ -58,23 +65,24 @@ export function orderedNames(idea: string, names: string[]) {
     edges.delete(name);
     for (const before of edges.values()) before.delete(name);
   }
-  if (/矮到高|低到高|右到左|晚到早|後到前/.test(idea)) ordered.reverse();
+  if (reverseReading.test(idea)) ordered.reverse();
   return ordered;
 }
 
 type Mapping = { name: string; item: string; code?: string };
 
 function reversedPair(text: string, order: string[]) {
+  const edges = orderEdges(text, order);
   for (const [index, name] of order.entries()) {
     for (const next of order.slice(index + 1)) {
-      if (orderedNames(text, [name, next])?.[0] === next) return { name, next };
+      if (reverseReading.test(text) ? edges.get(next)?.has(name) : edges.get(name)?.has(next)) return { name, next };
     }
   }
 }
 
 function mappings(text: string, names: string[]): Mapping[] {
   const compact = compactText(text.replace(/\n/g, '。')).replace(/(?:[,(、:→-])?(?:物品)?(?:代碼|編號|代號)(?:為|是|:)?/g, '→')
-    .replace(/(?:的物品(?:是|為|:)|對應(?:的物品)?(?:是|為|:)?|配對|拿著|持有|手持|手拿|代表|配戴|攜帶|佩戴|=>|=|:|[—–-]|\()(?:一[支把個本張件])?/g, '→');
+    .replace(/(?:的物品(?:是|為|:)|對應(?:的物品)?(?:是|為|:)?|配對|拿著|帶著|持有|手持|手拿|代表|配戴|攜帶|佩戴|=>|=|:|[—–-]|\()(?:一[支把個本張件])?/g, '→');
   return names.flatMap(name => {
     const parts = compact.split(`${name}→`).slice(1);
     return parts.flatMap(part => {
@@ -102,10 +110,14 @@ export function mechanism(idea: string) {
   const quoted = Array.from(source.matchAll(/[「“"]([^」”"\n]+)[」”"]/g), match => match[1]);
   const list = source.match(/(?:書名|人名|名字|人物|學生|角色|名牌|排序)(?:(?:分別)?(?:為|是|有|如下)[：: ]*|[：: ]+)([\p{L}]{1,12}(?:[、,，][\p{L}]{1,12})+)/u)?.[1];
   const items = list?.split(/[、,，]/).filter(item => !/^(?:依|按|排|從|由|用|照)|在.+[前後]|比.+[早晚高矮]/.test(item)) ?? [];
-  const names = unique(source.match(/(?:小|阿)[\u4e00-\u9fff]/g) ?? []);
+  const names = unique(source.match(/(?:小(?!朋友|學生|孩|組|隊|時)|阿)[\u4e00-\u9fff]/g) ?? []);
   if (/藏頭|書名/.test(source) || books.length) return { kind: 'books', labels: books.length ? books : quoted.length ? quoted : items } as const;
   const counting = /計數|數一數|數量|清點|數出|幾隻|幾個|總數|加總|各有多少/.test(source) || quantities(source).length > 0;
-  if (/人名|人物排序|排隊|高矮|站位|名次/.test(source) || (!counting && (/排序|排出|先後|排在/.test(source) || names.length >= 2))) {
+  const people = /同學|學生|姓名|名牌|人物|角色|小朋友|選手|隊員|[三四五六七八九兩二\d]個?人/.test(source);
+  const sequence = /排序|順序|次序|先後|排在|排成一[排列隊]|相對位置|誰先|誰最早|誰最後|早於|晚於|早到晚|晚到早|依快慢|(?:抵達|到達|到場|出場|進場|到校|入場)的?時間/.test(source);
+  const personalItems = /物品|名牌|各拿|各帶|各持|分別拿|分別帶/.test(source);
+  if (/人名|人物排序|排隊|高矮|站位|名次/.test(source) || (people && sequence && (!counting || personalItems))
+    || (!counting && (/排序|排出|先後|排在/.test(source) || names.length >= 2))) {
     return { kind: 'order', labels: items.length >= 2 ? unique(items) : names.length >= 2 ? names : unique(quoted) } as const;
   }
   if (/對照表|符號表|對應表|符號對照|字母表/.test(source)) {
@@ -120,7 +132,8 @@ export function stageMechanism({ questionIdea, questionContent, props }: PuzzleF
   const puzzle = mechanism(questionIdea);
   if (puzzle.kind !== 'other' && (puzzle.kind !== 'order' || puzzle.labels.length >= 2)) return puzzle;
   const fromContent = mechanism(`${questionContent}。${props.join('。')}`);
-  return fromContent.kind === 'order' && (puzzle.kind === 'order' || /排序|名牌|排隊|早於|晚於|排在|在.{1,6}[前後]|比.{1,6}[早晚]/.test(questionContent)) ? fromContent : puzzle;
+  return fromContent.kind === 'order' && (puzzle.kind === 'order' || mechanism(questionContent).kind === 'order' || /名牌|早於|晚於|在.{1,6}[前後]|比.{1,6}[早晚]/.test(questionContent))
+    ? { kind: 'order' as const, labels: unique([...puzzle.labels, ...fromContent.labels]) } : puzzle;
 }
 
 export function deriveAnswer(facts: PuzzleFacts) {
@@ -169,7 +182,7 @@ export function deriveAnswer(facts: PuzzleFacts) {
       return ordered.join('');
     }
   }
-  if (questionContent.trim() && layout.trim()) return explicit;
+  if (kind !== 'order' && questionContent.trim() && layout.trim()) return explicit;
 }
 
 export function leaksAnswer(text: string, answers: string[]) {
@@ -219,7 +232,7 @@ export function specIdeaProblem(spec: PuzzleSpec, idea: string) {
       if (answer && answer !== spec.answer) return `計數順序與想法不符，應為 ${answer}`;
     }
   } else {
-    const amount = numerals(idea).match(spec.kind === 'books' ? /(?<![第每\d])(\d+)本書(?!架|櫃)/ : /(?<![第每\d])(\d+)(?:張名牌|位(?:學生|角色|同學)|人排序)/)?.[1];
+    const amount = numerals(idea).match(spec.kind === 'books' ? /(?<![第每\d])(\d+)本書(?!架|櫃)/ : /(?<![第每\d])(\d+)(?:張名牌|[位個名](?:學生|角色|同學|小朋友|選手|隊員)|人(?!物))/)?.[1];
     if (amount && Number(amount) > 1 && Number(amount) !== spec.entities.length) return `請依想法列出 ${amount} ${spec.kind === 'books' ? '本書的完整書名' : '組人物與物品對應'}，目前為 ${spec.entities.length} 項`;
     const missing = expected.labels.filter(label => !spec.entities.some(entity => entity.name === label));
     if (missing.length) return `規格缺少：${missing.join('、')}`;
@@ -231,7 +244,7 @@ export function specIdeaProblem(spec: PuzzleSpec, idea: string) {
       const compact = idea.replace(/[\s「」]/g, '');
       const [conflict] = mappingProblems(idea, spec.entities, false);
       if (conflict) return conflict;
-      if (/依序(?:輸入|串接|填入)(?:物品的?)?(?:編號|代碼|代號)/.test(idea) && spec.readout !== 'codes') return '應按順序串接物品代碼';
+      if (/(?:輸入|串接|填入|讀出|組合).{0,8}(?:編號|代碼|代號)|物品的?(?:編號|代碼|代號)/.test(idea) && spec.readout !== 'codes') return '應按順序串接物品代碼';
       const reversed = reversedPair(compact, spec.order);
       if (reversed) return `順序應為${reversed.next}在${reversed.name}前`;
     }
@@ -272,6 +285,56 @@ function countValues(text: string, name: string) {
   return Array.from(numerals(compactText(text)).matchAll(pattern), match => Number(match[1] ?? match[2] ?? match[3]));
 }
 
+function hintTargets(text: string, spec: PuzzleSpec) {
+  const terms = specTerms(spec).map(sceneKey);
+  const targets = [
+    ...quantities(text).map(item => item.name),
+    ...Array.from(compactText(text).matchAll(/(?:數一數|數出|清點|加總)([\p{Script=Han}]{1,8}?)(?=的?(?:數量|總數|有幾)|[,。;!?]|$)/gu), match => match[1]),
+    ...Array.from(compactText(text).matchAll(/(?:依照|按照|根據|找出|對照|讀出|取出|取|依|按|用|看)([\p{Script=Han}]{1,8}?)的(?:數量|總數|代碼|編號|首字|尾字)/gu), match => match[1]),
+  ];
+  const missing = unique(targets).filter(target => !/每|各|所有|幾|多少|這|那|線索|物品|圖案|數字|順序|位置|關係|不同|答案|密碼/.test(target)
+    && !terms.some(term => term.includes(sceneKey(target)) || sceneKey(target).includes(term)));
+  return missing.length ? [`提示使用規格外的解題實體：${missing.join('、')}`] : [];
+}
+
+function orderClues(text: string, spec: Extract<PuzzleSpec, { kind: 'order' }>, problems: string[]) {
+  let clues = compactText(text.replace(/\n/g, '。')).replace(/(?:拿著?|帶著?|手持|持有|攜帶|佩戴)([^,。;!?、]{1,10}?)的(?:人|同學|學生|(?=排在|在|比|前面|後面))/g, (phrase, item: string) => {
+    const owner = spec.entities.find(entity => sceneKey(entity.item) === sceneKey(item));
+    if (!owner) problems.push(`規格沒有這件物品：${item}`);
+    return owner?.name ?? phrase;
+  });
+  for (const { name, item, code } of spec.entities) {
+    for (const label of [name, item]) {
+      for (const suffix of clues.split(label).slice(1)) {
+        const stated = suffix.match(/^的?(?:物品)?(?:代碼|編號|代號)(?:為|是|:)?([a-z\d]+)/i)?.[1];
+        if (stated && stated !== code) problems.push(`${name}→${item}的代碼${code ? `應為${code}` : '未提供'}`);
+      }
+    }
+    clues = clues.replaceAll(`${name}的${item}`, name);
+  }
+  for (const clause of clues.split(/[,。;!?]/)) {
+    const pair = clause.match(/^(?:留意|注意|想想|記得)?(\p{Script=Han}{2,4}?)(?:早於|晚於|先於|後於|緊跟)(\p{Script=Han}{2,4})$/u);
+    const actors: string[] = clause.match(/(?:小(?!朋友|學生|孩|組|隊|時)|阿)\p{Script=Han}(?=早於|晚於|先於|後於|緊跟|排在|站在|在.+[前後]|比|是?最[早晚後]|第|拿著|帶著|手持|持有|攜帶|佩戴|對應|的物品|的?代碼|→)|(?<=比|早於|晚於|先於|後於|緊跟|在)(?:小|阿)\p{Script=Han}/gu) ?? [];
+    if (pair && pair.slice(1).some(name => spec.order.includes(name))) actors.push(...pair.slice(1));
+    for (const name of actors) {
+      if (!spec.order.some(person => name.includes(person) || person.includes(name)) && !/^(?:自己|他人|對方|他們|其他人|任何人)$/.test(name)) problems.push(`規格沒有這位排序人物：${name}`);
+    }
+    for (const [index, name] of spec.order.entries()) {
+      if (!clause.includes(name)) continue;
+      const suffix = clause.split(name)[1];
+      const rank = suffix.match(/^(不)?(?:是|排在|排|站在|位於)?(?:第([一二三四五六七八九十\d]+)|最(早|先|前|晚|後|慢))/);
+      if (rank) {
+        const position = rank[2] ? Number(numerals(rank[2])) : /早|先|前/.test(rank[3]) ? 1 : spec.order.length;
+        if ((position === index + 1) === Boolean(rank[1])) problems.push(`順序應為${name}在第 ${index + 1} 位`);
+      }
+      for (const next of spec.order) {
+        if (clause.includes(`${name}緊跟${next}`) && spec.order[index - 1] !== next) problems.push(`順序不符：${name}並非緊跟${next}`);
+      }
+    }
+  }
+  return clues;
+}
+
 function specContentProblems(field: string, text: string, spec: PuzzleSpec) {
   const problems: string[] = [];
   const prop = field === 'propPrompt';
@@ -281,6 +344,7 @@ function specContentProblems(field: string, text: string, spec: PuzzleSpec) {
   const full = prop || explanation;
   const compact = compactText(text);
   if (!full && !question && !hint) return problems;
+  if (hint) problems.push(...hintTargets(text, spec));
   if (spec.kind === 'count') {
     const visual = sceneKey(text);
     let previous = -1;
@@ -310,16 +374,14 @@ function specContentProblems(field: string, text: string, spec: PuzzleSpec) {
     if (question && (!/書脊|書名|書本|書背|書封|書架|書櫃|每本書/.test(text) || !/開頭|首|起頭|最初|第一|起點|開端|最前|領頭/.test(text))) problems.push('謎面缺少書名與開頭的線索，請以書脊和第一個字暗示藏頭，不直接列出答案');
   } else {
     problems.push(...mappingProblems(text, spec.entities, full));
-    for (const person of spec.entities) {
-      if (question && !compact.includes(person.name)) problems.push(`缺少必要文字：${person.name}`);
-    }
-    if (question || hint || explanation) {
-      const order = orderedNames(compact, spec.order);
-      if ((question && !order) || order?.some((name, index) => spec.order[index] !== name)) problems.push(`須用先後關係唯一決定順序：${spec.order.join('→')}`);
-      else if (!order) {
-        const reversed = reversedPair(compact, spec.order);
-        if (reversed) problems.push(`順序應為${reversed.name}在${reversed.next}前`);
-      }
+    for (const person of spec.entities) if ((question || prop) && !compact.includes(person.name)) problems.push(`缺少必要文字：${person.name}`);
+    const clues = orderClues(text, spec, problems);
+    if (question) {
+      const order = orderedNames(clues, spec.order);
+      if (!order || order.some((name, index) => spec.order[index] !== name)) problems.push(`須用先後關係唯一決定順序：${spec.order.join('→')}`);
+    } else {
+      const reversed = reversedPair(clues, spec.order);
+      if (reversed) problems.push(`順序應為${reversed.name}在${reversed.next}前`);
     }
   }
   return problems;
@@ -369,12 +431,15 @@ export function fieldProblems(field: string, text: string, facts: PuzzleFacts) {
       const unknown = Array.from(text.matchAll(/《([^》]+)》/g), match => match[1]).filter(title => !labels.includes(title) && !layout.includes(title));
       if (unknown.length) problems.push(`未提供的書名：${unknown.join('、')}`);
     }
+    if (!spec && kind === 'order' && labels.length < 2) problems.push('排序缺少可核對的人名、物品對應與先後關係，請重新產生排序規格');
     if (!spec && kind === 'order' && labels.length >= 2) {
       problems.push(...mappingProblems(text, mappings(questionIdea, labels), prop));
-      if (prop && /編號|代碼|代號/.test(questionIdea || facts.questionContent)) {
+      const instruction = questionIdea || facts.questionContent;
+      const codes = /編號|代碼|代號/.test(instruction);
+      if (prop && (codes || /物品|各拿|各持|各帶/.test(instruction))) {
         const pairs = mappings(text, labels);
         for (const name of labels) {
-          if (!pairs.some(pair => pair.name === name && pair.code)) problems.push(`請補上${name}的物品與代碼對應`);
+          if (!pairs.some(pair => pair.name === name && (!codes || pair.code))) problems.push(`請補上${name}的物品${codes ? '與代碼' : ''}對應`);
         }
       }
       if (question) {

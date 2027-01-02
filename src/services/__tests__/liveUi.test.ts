@@ -2699,6 +2699,24 @@ it('distinguishes identical script titles and timestamps in the library and both
   expect(hostConfirmation('確認刪除')?.text).toContain('#A1234');
 });
 
+it('正解無法驗算仍能存檔，但劇本庫說明阻擋原因、本機開不了房', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [sample] = await backend.listBlueprints();
+  sample.stages[1].questionIdea = '依圖上的暗記找出植物名稱。';
+  const saved = await backend.saveBlueprint(sample);
+  const rooms = await backend.listRooms();
+  await expect(backend.createRoom({ blueprintId: saved.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
+    allowLateJoin: true, allowSplitTeam: false })).rejects.toThrow(/第 2 關.*無法獨立驗算/);
+  expect(await backend.listRooms()).toEqual(rooms);
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+  const shelf = container.find(element => element.attributes.get('class') === 'journal-shelf');
+  expect(shelf?.text).not.toContain('可發布');
+  expect(shelf?.text).toMatch(/第 2 關.*無法獨立驗算/);
+  expect(shelf?.find(element => element.tagName === 'BUTTON' && element.text === '發布並建立房間')?.attributes.has('disabled')).toBe(true);
+  await fire('change', labelled('劇本篩選'), 'ready');
+  expect(container.text).not.toContain(saved.title);
+});
+
 it('keeps empty scripts editable and filters them separately from publishable scripts', async () => {
   const host = await backend.signInHostWithEmail('library@example.test', '');
   const [sample] = await backend.listBlueprints();

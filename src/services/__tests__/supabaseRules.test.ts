@@ -204,6 +204,15 @@ it('checks the latest stored blueprint before creating a room, even if the dashb
   expect(client.from).not.toHaveBeenCalled();
 });
 
+it('遠端開房前拒絕已儲存但無規格、正解無法驗算的關卡', async () => {
+  const draft = createSeedBlueprint();
+  draft.stages[1].questionIdea = '依圖上的暗記找出植物名稱。';
+  vi.spyOn(remote, 'getBlueprint').mockResolvedValueOnce(draft);
+  await expect(remote.createRoom({ blueprintId: draft.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
+    allowLateJoin: true, allowSplitTeam: false })).rejects.toThrow(/第 2 關.*無法獨立驗算/);
+  expect(client.from).not.toHaveBeenCalled();
+});
+
 it('returns usable AI drafts with provider, prompt and application metadata', async () => {
   const hintsDraft = ['向北看', '找出星座', '連線'].map(content => ({ title: '觀察', content, unlockDelaySec: 5, penaltyPoints: 0 }));
   client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['提示'], hintsDraft, providerLabel: 'Gemini' }, error: null });

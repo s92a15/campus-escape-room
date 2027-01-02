@@ -41,7 +41,7 @@ type Section = typeof sections[number];
 type StageInputs = Partial<Record<'answer' | 'choice', string>> & LinkInputs;
 
 const targets = {
-  道具: '#stage-props',
+  道具: '#stage-props', 解析: '#stage-explanation',
   標題: '#script-title', 簡介: '#script-description', 限時: '#script-limit', 新增關卡: '.stage-index button',
   名稱: '#stage-title', 謎語: '#route-riddle', 題目: '#question-content', 暗號: '[aria-label="地點暗號"]',
   QR: '.editor-fields [aria-pressed="true"]', 選項: '[aria-label="新選項文字"]', 提示: '.hint-row:not([hidden]) textarea',

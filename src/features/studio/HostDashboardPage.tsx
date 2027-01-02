@@ -64,9 +64,11 @@ function libraryCard(saved: GameBlueprint) {
     record = readDraft(saved);
   } catch {}
   const preview = record && !sameContent(record.draft, saved) ? record.draft : saved;
-  const draft = preview !== saved || publishIssues(saved).length > 0;
+  const issues = preview === saved ? publishIssues(saved) : [];
+  const draft = preview !== saved || issues.length > 0;
+  const blocker = issues.find(issue => issue.finding?.field === 'acceptedAnswers') ?? issues.find(issue => issue.finding);
   const stale = draft && staleDraft(preview !== saved && record ? record.backedUpAt : Date.parse(saved.updatedAt));
-  return { saved, preview, archived, draft, stale, copy: record ?? null };
+  return { saved, preview, archived, draft, stale, blocker, copy: record ?? null };
 }
 
 function libraryTitle(blueprint: GameBlueprint) {
@@ -427,7 +429,7 @@ function Dashboard() {
             ? <p role="status">所有劇本都已在本機封存。<button className="btn-outline" onClick={() => setFilter('archived')}>查看已封存劇本</button></p>
             : <p role="status">找不到符合的劇本。<button className="btn-outline" onClick={() => { setQuery(''); setFilter('active'); }}>重設篩選</button></p>)}
           <div className="journal-shelf">
-            {visible.map(({ saved, preview: bp, archived, draft, stale, copy }) => {
+            {visible.map(({ saved, preview: bp, archived, draft, stale, blocker, copy }) => {
               const theme = THEMES[bp.themeId];
               const localDraft = bp !== saved;
               const description = blueprintDescription(bp);
@@ -458,6 +460,10 @@ function Dashboard() {
                   </div>
                   {stale && <p className="text-sm text-[var(--warning)]">{staleNotice}</p>}
                   {description && <p className="text-sm text-[var(--ink-muted)] line-clamp-2">{description}</p>}
+                  {!archived && blocker && <div className="grid gap-1">
+                    <button type="button" className="btn-outline" disabled aria-describedby={`blocked-${bp.id}`}>發布並建立房間</button>
+                    <p id={`blocked-${bp.id}`} className="text-sm text-[var(--danger)]">無法發布：{blocker.message}</p>
+                  </div>}
                   <div className="journal-tools mt-auto">
                     {archived ? <button className="btn-primary" onClick={toggleArchive}><ArchiveRestore size={16}/>取消封存</button>
                     : draft ? <button className="btn-primary" onClick={edit}><BookOpen size={16}/>{localDraft ? '還原本機草稿' : '繼續編輯'}</button> :

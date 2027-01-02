@@ -7,7 +7,7 @@ import type { GameBlueprint, StageBlueprint } from '../../types/domain';
 
 const warningSections = {
   scriptTitle: '劇本', scriptDescription: '劇本', stageTitle: '關卡', routeRiddle: '抵達', routeHint: '抵達',
-  questionContent: '題目', propPrompt: '題目', acceptedAnswers: '答案', hintContent: '提示', explanation: '過關',
+  puzzleSpec: '題目', questionContent: '題目', propPrompt: '題目', acceptedAnswers: '答案', hintContent: '提示', explanation: '過關',
 } as const satisfies Record<Finding['field'], string>;
 
 export function StageReview({ blueprint, stage, section, onChange }: {
@@ -41,7 +41,7 @@ export function StageReview({ blueprint, stage, section, onChange }: {
     {(!section || errors.length > 0) && <h3>{stage ? `第 ${stage.orderIndex + 1} 關` : '劇本'} · 一致性檢查</h3>}
     {errors.map(issue => <div className="question-row" key={`${issue.field}:${issue.index}:${issue.problem}`}>
       <span><strong>錯誤</strong> · {issue.label}：{issue.problem}</span>
-      <button className="question-action" type="button" disabled={pending} onClick={() => repair(issue)}>{issue.field === 'acceptedAnswers' && stage?.puzzleSpec ? '套用規格正解' : `重新生成${issue.label}`}</button>
+      {issue.field !== 'puzzleSpec' && <button className="question-action" type="button" disabled={pending} onClick={() => repair(issue)}>{issue.field === 'acceptedAnswers' && stage?.puzzleSpec ? '套用規格正解' : `重新生成${issue.label}`}</button>}
     </div>)}
     {Array.from(warnings, ([key, group]) => {
       const [issue] = group;

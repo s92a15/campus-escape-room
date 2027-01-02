@@ -1,12 +1,13 @@
 import * as z from 'zod/v4/mini';
 import { isAttachmentPrompt } from './art.ts';
 import { derivationProblem, deriveAnswer, fieldProblems, fieldWarnings, leaksAnswer, mechanism, specIdeaProblem, themeProblem, titleKey, type StageTheme } from './puzzle.ts';
-import { puzzleSpec, specRule } from './spec.ts';
+import { puzzleSpec, specQualityProblem, specRule } from './spec.ts';
 
 const text = z.string().check(z.trim(), z.minLength(1));
 const texts = z.array(text).check(z.minLength(1));
 const count = z.int().check(z.nonnegative());
 const hint = z.object({ title: text, content: text, unlockDelaySec: count, penaltyPoints: count });
+const orderDraft = z.object({ puzzleSpec: z.object({ kind: z.literal('order'), entities: z.array(z.object({ name: text, item: z.unknown() })) }) });
 export const propInputs = z.object({ instruction: text, questionDraft: text, input: text });
 export const incompleteProp = '請先填寫「說想法」並產生題目草稿，確認題目內容不為空白。';
 const suggestions = z.object({
@@ -85,10 +86,16 @@ function taskOnly(value: string, field: string) {
   return clauses.every(part => travel.test(part) && !clue.test(part));
 }
 
+function riddleInstruction(value: string) {
+  const clauses = value.normalize('NFKC').split(/[,。!?;\n]/);
+  return clauses.some(part => instructionSentence(part) || /(?:請勿|不要|不可|避免|不得|不能|不直接|勿直接).{0,10}(?:地名|目的地|地點名稱|正解|答案|謎底|導航指令)|(?:根據|依照|依據|使用|參考).{0,8}(?:地點備註|場景資訊|locationNote)|(?:只需|只寫|只給|只要|僅限).{0,6}(?:一句|謎語|成稿|文字)|(?:系統指令|寫作要求|輸出格式|抵達謎語)[:：]/i.test(part));
+}
+
 export function echo(value: string, system = '', instruction?: string, field = '') {
   const key = titleKey(value);
   if (!key || (instruction && key === titleKey(instruction)) || (key.length >= 8 && titleKey(system).includes(key))) return true;
   if (field === 'propPrompt' && /^請(?:生成|產生|設計|創作|繪製)(?:一張|一幅|一份)/.test(value) && !/提示詞|指令|JSON/i.test(value)) return false;
+  if (field === 'routeRiddle' && riddleInstruction(value)) return true;
   if (taskOnly(value, field) || value.normalize('NFKC').split(/[。!?\n]/).filter(line => line.trim()).every(instructionSentence)) return true;
   return /^(?:系統(?:指令|提示)|任務(?:說明|目標|要求)?[：:]|你是(?:一位|一名|實境)|請(?:生成|產生|撰寫|改寫|輸出|回傳|設計|創作)|(?:system|instruction|task|prompt)\b|you are (?:a|an)\b)|(?:suggestions|answersDraft|hintsDraft|questionDraft|systemPrompt|instruction)\b|只(?:能)?(?:輸出|回傳|交付)|(?:輸出|回傳)\s*JSON|(?:撰寫|改寫|生成|取一個|寫一段|設計一個).{0,12}(?:劇名|關名|抵達謎語|過關故事|劇本簡介|漸進提示)/i.test(value);
 }
@@ -102,6 +109,7 @@ export function writingWarnings(field: string, value: string, stages: StageTheme
   }
   if (['scriptTitle', 'stageTitle'].includes(field) && (/\n|^(?:劇本標題|關名|標題|劇名)[：:]/.test(value) || Array.from(value).length > 36)) warnings.push('建議使用單行短標題，不加標籤或說明。');
   if (field === 'questionContent' && hasQuestionSteps(value) && !taskOnly(value, field)) warnings.push('謎面含操作步驟，建議改為故事線索。');
+  if (field === 'routeRiddle' && /(?:^|[，,。！？；;\n])\s*(?:請|接著|然後|現在|立刻|再)*(?:前往|移動到|掃描|輸入密碼|完成任務)/.test(value) && !taskOnly(value, field)) warnings.push('抵達謎語含導航指令片段，建議只留尋路意象。');
   return warnings;
 }
 
@@ -112,10 +120,11 @@ export function repairInstruction(field: string, reason: string, user = '') {
     : field === 'locationCode' ? '{"suggestions":["暗號一","暗號二","暗號三"]}' : '{"suggestions":["本欄位的實際成稿"]}';
   const spec = context.safeParse(decode(user)).data?.stage?.puzzleSpec;
   const fix = [
-    /指令|任務說明/.test(reason) ? '刪除「前往」「請到」等任務指令，關名用名詞短語，謎語用可辨認的景物或隱喻提問。' : '',
+    /指令|任務說明/.test(reason) ? '刪除寫作要求、輸出格式及「前往」「請到」等指令片段，關名用名詞短語，謎語用可辨認的景物或隱喻提問。' : '',
     /洩漏|標出正解/.test(reason) ? '刪除正解、答案標記與完整作答序列，只保留可供推理的線索。' : '',
     spec && (field === 'propPrompt' || field === 'explanation') ? `請原樣包含全部${spec.kind === 'books' ? '書名，按閱讀順序排列' : spec.kind === 'order' ? '人名、物品與代碼的對應，打散名牌' : '區位、物件、數量和特徵'}：${spec.requiredProps.join('、')}。` : '',
-    spec?.kind === 'order' && field === 'questionContent' ? `保留全部人名，用「甲早於乙」逐對表達：${spec.order.slice(1).map((name, index) => `${spec.order[index]}早於${name}`).join('，')}。不得直接列出隊伍。` : '',
+    spec?.kind === 'order' && field === 'questionContent' ? `保留全部人名，用「甲早於乙」逐對表達：${spec.order.slice(1).map((name, index) => `${spec.order[index]}早於${name}`).join('，')}。核對名牌：${spec.requiredProps.join('、')}。不得直接列出隊伍。` : '',
+    spec && (field === 'hintContent' || field === 'puzzleHints') ? `提示只可取用規格實體與已提供的場景。${spec.kind === 'order' ? `先後為${spec.order.join('→')}，` : ''}核對${spec.requiredProps.join('、')}；只暗示局部關係，不透露答案。` : '',
     spec?.kind === 'count' && field === 'questionContent' ? `依次描寫${spec.entities.map(entity => entity.clue).join('、')}，不要寫出實際數量。` : '',
   ].filter(Boolean).join('\n');
   return `上次驗證未通過：${reason}\n${fix}\n只修復此欄，重新核對原始規格與所有缺項。只回傳合法 JSON，字串內的雙引號與換行必須跳脫，不加說明、指令或 Markdown。格式：${shape}。勿照抄範例佔位文字。`;
@@ -131,10 +140,13 @@ export function reviewSuggestions(data: unknown, field: string, system = '', use
   if (field === 'puzzleSpec') {
     const checked = z.object({ puzzleSpec }).safeParse(candidate);
     if (!checked.success) {
+      const order = orderDraft.safeParse(candidate).data?.puzzleSpec;
+      const missing = order?.entities.filter(entity => !text.safeParse(entity.item).success);
+      if (missing?.length) return { error: `排序規格缺少物品對應：${missing.map(entity => `${entity.name}→專屬物品`).join('、')}。逐人補上不同的 item。` };
       const issue = checked.error.issues[0];
       return { error: `謎題規格 ${issue.path.join('.')}：${issue.code === 'custom' ? issue.message : '請依指定 JSON 結構補齊欄位及正確型別'}` };
     }
-    const problem = specIdeaProblem(checked.data.puzzleSpec, input?.instruction ?? '');
+    const problem = specQualityProblem(checked.data.puzzleSpec) ?? specIdeaProblem(checked.data.puzzleSpec, input?.instruction ?? '');
     if (problem) return { error: problem };
     candidate = { ...checked.data, suggestions: ['謎題規格已驗算'] };
   }

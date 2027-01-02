@@ -1,5 +1,6 @@
 import { THEMES } from '../themes/themes';
-import { reviewStage } from '../services/stageReview';
+import { needsPuzzleReview, reviewStage, type Finding } from '../services/stageReview';
+import { puzzleFacts } from '../services/questionProps';
 import { leaksAnswer, titleKey } from '../../supabase/functions/ai-copilot/puzzle';
 import type { GameBlueprint, PuzzleHint, StageBlueprint } from '../types/domain';
 import { generateArrivalToken, generateId, normalizeAnswer } from './gameLogic';
@@ -53,11 +54,17 @@ export function blueprintDescription(blueprint: GameBlueprint) {
   return ['請填寫劇本簡介與背景故事。', '請填寫劇本簡介'].includes(description) ? '' : description;
 }
 
-type StageSection = '關卡' | '抵達' | '題目' | '答案' | '提示';
-export type PublishIssue = { message: string } & (
+type StageSection = '關卡' | '抵達' | '題目' | '答案' | '提示' | '過關';
+export type PublishIssue = { message: string; finding?: Finding } & (
   | { section: '劇本'; stage?: never; field: '標題' | '簡介' | '限時' | '新增關卡' }
-  | { section: StageSection; stage: StageBlueprint; field: '名稱' | '謎語' | '題目' | '道具' | '暗號' | 'QR' | '答案' | '選項' | '提示' }
+  | { section: StageSection; stage: StageBlueprint; field: '名稱' | '謎語' | '題目' | '道具' | '暗號' | 'QR' | '答案' | '選項' | '提示' | '解析' }
 );
+
+const reviewTargets = {
+  stageTitle: ['關卡', '名稱'], routeRiddle: ['抵達', '謎語'], routeHint: ['抵達', '謎語'],
+  puzzleSpec: ['題目', '題目'], questionContent: ['題目', '題目'], propPrompt: ['題目', '道具'], acceptedAnswers: ['答案', '答案'],
+  hintContent: ['提示', '提示'], explanation: ['過關', '解析'],
+} as const satisfies Record<Exclude<Finding['field'], 'scriptTitle' | 'scriptDescription'>, [StageSection, PublishIssue['field']]>;
 
 export function publishIssues(blueprint: GameBlueprint) {
   const issues: PublishIssue[] = [];
@@ -75,19 +82,17 @@ export function publishIssues(blueprint: GameBlueprint) {
     const add = (section: StageSection, field: Extract<PublishIssue, { stage: StageBlueprint }>['field'], task: string) => {
       issues.push({ stage, section, field, message: `第 ${stage.orderIndex + 1} 關 · ${task}` });
     };
+    const designed = needsPuzzleReview(puzzleFacts(blueprint, stage));
     if (missing(stage.title, '第一關：起點線索') || /^新關卡 \d+$/.test(stage.title.trim())) add('關卡', '名稱', '填寫關卡名稱');
-    else if (blueprint.stages.some(other => other.id !== stage.id && titleKey(other.title) === titleKey(stage.title))) add('關卡', '名稱', '關卡名稱重複');
+    else if (!designed && blueprint.stages.some(other => other.id !== stage.id && titleKey(other.title) === titleKey(stage.title))) add('關卡', '名稱', '關卡名稱重複');
     if (missing(stage.routeRiddle, '請寫下引導玩家前往此關卡所在地的謎語。')) add('抵達', '謎語', '填寫目的地謎語');
     if (missing(stage.questionContent, '請輸入解謎題目內容。')) add('題目', '題目', '填寫題目');
-    if (stage.puzzleSpec) {
-      if (!stage.questionDraft) add('題目', '題目', '想法已變更，請重新產生規格與題目');
-      for (const issue of reviewStage(blueprint, stage)) {
-        if (issue.severity === 'warning') continue;
-        if (issue.field === 'propPrompt') add('題目', '道具', issue.problem);
-        if (issue.field === 'questionContent') add('題目', '題目', issue.problem);
-        if (issue.field === 'acceptedAnswers') add('答案', '答案', issue.problem);
-        if (issue.field === 'hintContent') add('提示', '提示', issue.problem);
-        if (issue.field === 'routeRiddle' || issue.field === 'routeHint') add('抵達', '謎語', issue.problem);
+    if (stage.puzzleSpec && !stage.questionDraft) add('題目', '題目', '想法已變更，請重新產生規格與題目');
+    if (designed) {
+      for (const finding of reviewStage(blueprint, stage)) {
+        if (finding.severity === 'warning' || finding.field === 'scriptTitle' || finding.field === 'scriptDescription') continue;
+        const [section, field] = reviewTargets[finding.field];
+        issues.push({ stage, section, field, finding, message: `第 ${stage.orderIndex + 1} 關 · ${finding.label}：${finding.problem}` });
       }
     }
     if (!blueprint.props.some(prop => prop.stageId === stage.id && prop.usageType !== 'BADGE'
@@ -95,12 +100,14 @@ export function publishIssues(blueprint: GameBlueprint) {
     if (stage.arrivalMode === 'LOCATION_CODE' && missing(stage.arrivalCode.toUpperCase(), 'CODE')) add('抵達', '暗號', '設定地點暗號');
     if (stage.arrivalMode === 'QR_CODE' && !stage.arrivalToken.trim()) add('抵達', 'QR', '補上抵達 QR 或更換驗證方式');
     const answers = stage.acceptedAnswers;
-    const protectedAnswers = answers.filter(answer => titleKey(answer).length >= 2);
-    if (leaksAnswer(stage.title, protectedAnswers)) add('關卡', '名稱', '關名洩漏正解');
-    if (leaksAnswer(stage.routeRiddle, protectedAnswers)) add('抵達', '謎語', '抵達謎語洩漏正解');
-    if (stage.routeHints.some(hint => leaksAnswer(hint.content, protectedAnswers))) add('抵達', '謎語', '抵達提示洩漏正解');
-    if (leaksAnswer(stage.questionContent, protectedAnswers)) add('題目', '題目', '題目洩漏正解');
-    if (stage.puzzleHints.some(hint => leaksAnswer(hint.title + ' ' + hint.content, protectedAnswers))) add('提示', '提示', '提示洩漏正解');
+    if (!designed) {
+      const protectedAnswers = answers.filter(answer => titleKey(answer).length >= 2);
+      if (leaksAnswer(stage.title, protectedAnswers)) add('關卡', '名稱', '關名洩漏正解');
+      if (leaksAnswer(stage.routeRiddle, protectedAnswers)) add('抵達', '謎語', '抵達謎語洩漏正解');
+      if (stage.routeHints.some(hint => leaksAnswer(hint.content, protectedAnswers))) add('抵達', '謎語', '抵達提示洩漏正解');
+      if (leaksAnswer(stage.questionContent, protectedAnswers)) add('題目', '題目', '題目洩漏正解');
+      if (stage.puzzleHints.some(hint => leaksAnswer(hint.title + ' ' + hint.content, protectedAnswers))) add('提示', '提示', '提示洩漏正解');
+    }
     if (!answers.length || answers.some(answer => !normalizeAnswer(answer, stage.matchOptions))) add('答案', '答案', '設定正確答案');
     else if (answers.length === 1 && answers[0].trim() === '1234') add('答案', '答案', '更換預設答案 1234');
     if (stage.questionType !== 'PASSWORD' && (new Set(stage.choices).size < 2 || answers.some(answer => !stage.choices.includes(answer)))) {

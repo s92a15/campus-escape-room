@@ -1,5 +1,5 @@
 import { mechanism, orderedNames, quantities } from '../../supabase/functions/ai-copilot/puzzle';
-import { puzzleSpec, solveSpec, type PuzzleDesign, type PuzzleSpec } from '../../supabase/functions/ai-copilot/spec';
+import { puzzleSpec, solveSpec, specQualityProblem, type PuzzleDesign, type PuzzleSpec } from '../../supabase/functions/ai-copilot/spec';
 import type { AiFieldAssistRequest } from '../types/domain';
 
 function design(idea: string): PuzzleDesign {
@@ -29,6 +29,8 @@ export function demoSpec(idea: string) {
   const answer = solveSpec(plan);
   const result = puzzleSpec.safeParse({ ...plan, answer, format: { type: /^\d+$/.test(answer) ? 'digits' : 'text', slots: Array.from(answer).length } });
   if (!result.success) throw new Error('本機示範無法驗算這份規格，請確認物件、順序與數量。');
+  const problem = specQualityProblem(result.data);
+  if (problem) throw new Error(problem);
   return result.data;
 }
 

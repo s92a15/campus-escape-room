@@ -35,6 +35,42 @@ function fixture() {
 }
 
 describe('題目、附件與答案同源', () => {
+  it('無規格時一致性檢查的漏人名與無法驗算也必須阻擋發布', () => {
+    const blueprint = fixture();
+    const stage = blueprint.stages[2];
+    stage.questionIdea = '人名排序：小安、小美、小明。依序輸入物品代碼。';
+    stage.questionContent = '小明早於小安。';
+    stage.acceptedAnswers = ['312'];
+    const errors = reviewStage(blueprint, stage).filter(issue => issue.severity === 'error');
+    const blocked = publishIssues(blueprint).filter(issue => issue.stage === stage);
+    expect(errors.map(issue => issue.problem).join()).toMatch(/小美.*無法獨立驗算/);
+    for (const error of errors) expect(blocked.map(issue => issue.message).join()).toContain(error.problem);
+  });
+
+  it('規格正解之外的錯誤答案也擋發布，套用正解保留判分等價寫法', () => {
+    const blueprint = fixture();
+    const stage = blueprint.stages[0];
+    stage.puzzleSpec = puzzleSpec.parse({ kind: 'count', operation: 'concat', answer: '342', format: { type: 'digits', slots: 3 },
+      entities: [{ name: '鳥', quantity: 3, clue: '羽翼' }, { name: '魚', quantity: 4, clue: '泳者' }, { name: '貓', quantity: 2, clue: '捲尾' }] });
+    stage.acceptedAnswers = ['342', '３４２', '432'];
+    const issue = reviewStage(blueprint, stage).find(item => item.field === 'acceptedAnswers');
+    if (!issue) throw new Error('錯誤別名未被檢出');
+    expect(publishIssues(blueprint).some(item => item.stage === stage && item.message.includes(issue.problem))).toBe(true);
+    const repaired = applyRepair(blueprint, stage, issue);
+    expect(repaired.stages[0].acceptedAnswers).toEqual(['342', '３４２']);
+    expect(publishIssues(repaired).filter(item => item.stage?.id === stage.id && item.field === '答案')).toEqual([]);
+  });
+
+  it('沒有想法也無規格的白話排序，不能靠自行填入答案繞過驗算', () => {
+    const blueprint = fixture();
+    const stage = blueprint.stages[2];
+    stage.questionIdea = '';
+    stage.questionContent = '三位同學各拿一件物品，依抵達時間由早到晚串接姓名。';
+    stage.acceptedAnswers = ['小明小安小美'];
+    blueprint.props[2].promptZh = '畫三張空白卡片。';
+    expect(publishIssues(blueprint).filter(item => item.stage === stage).map(item => item.message).join()).toContain('無法獨立驗算');
+  });
+
   it.each(puzzles)('$title 驗算唯一正解與格數，拒絕破梗', puzzle => {
     const blueprint = fixture();
     const stage = blueprint.stages[puzzles.indexOf(puzzle)];

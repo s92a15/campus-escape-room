@@ -65,6 +65,17 @@ export const puzzleSpec = z.pipe(modelSpec.check(z.check(context => {
 })), z.transform(spec => ({ ...spec, requiredProps: requiredProps(spec) })));
 export type PuzzleSpec = z.infer<typeof puzzleSpec>;
 
+export function specQualityProblem(spec: PuzzleSpec) {
+  if (solveSpec(spec) !== spec.answer) return '規格的實體與正解驗算不符';
+  if (spec.kind !== 'books') return;
+  const placeholder = (word: string) => !/^\p{Script=Han}{2,}$/u.test(word) || new Set(word).size < 2
+    || /^[甲乙丙丁戊己庚辛壬癸]+$|^[一二三四五六七八九十]+$|^(?:書名|書本|標題|範例|測試|占位|佔位)[甲乙丙丁戊己庚辛壬癸一二三四五六七八九十]*$/.test(word);
+  const titles = spec.entities.filter(entity => placeholder(entity.name)).map(entity => `《${entity.name}》`);
+  if (placeholder(spec.answer) || titles.length) {
+    return `藏頭不得用字母、序號、重複字或占位書名${titles.join('、')}。先選有意義的中文詞語，再設計完整中文書名，讓首字依序組成該詞語`;
+  }
+}
+
 export function specTerms(spec: PuzzleSpec) {
   const names = spec.entities.map(entity => entity.name);
   switch (spec.kind) {

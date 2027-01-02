@@ -96,6 +96,135 @@ const scenarios = [
 
 const suggestion = (text: string) => ({ suggestions: [text] });
 
+it('只填劇名和三個想法：352、中文藏頭與白話排序均能自動修好並通過發布檢查', async () => {
+  const blueprint = blankBlueprint('teacher');
+  blueprint.title = '羽翼、書脊與名牌';
+  blueprint.stages = [];
+  const [count, books, order] = scenarios;
+  const counting = { ...count.spec, answer: '352', entities: count.spec.entities.map(entity => entity.name === '魚' ? { ...entity, quantity: 5 } : entity) };
+  const fourBooks = (answer: string, titles: string[]) => ({ kind: 'books', answer, format: { type: 'text', slots: 4 },
+    entities: titles.map(name => ({ name, quantity: 1 })) });
+  const titles = ['春日來信', '夏夜星光', '秋葉物語', '冬日戀歌'];
+  const riddle = '沉睡的影子在等誰？';
+  const hint = (content: string) => ({ ...suggestion('三段提示'), hintsDraft: [content, content, content].map((text, index) => ({
+    title: `提示 ${index + 1}`, content: text, unlockDelaySec: 0, penaltyPoints: 0,
+  })) });
+  const { assist, turns } = simulateModel([
+    { puzzleSpec: counting }, suggestion(count.question), suggestion(count.layout.replace('魚×4', '魚×5')),
+    suggestion(count.title), suggestion(riddle), hint(count.hints[0]),
+    { puzzleSpec: fourBooks('ABCD', ['A書', 'B書', 'C書', 'D書']) }, { puzzleSpec: fourBooks('春夏秋冬', titles) },
+    suggestion(books.question), suggestion(titles.map(title => `《${title}》`).join('')), suggestion(books.title),
+    suggestion('光影交會處，請依據場景撰寫一句謎語，誰在等你？'), suggestion(riddle), hint(books.hints[0]),
+    { puzzleSpec: order.spec }, suggestion('小明早於小安。'), suggestion(order.question),
+    suggestion('名牌上分別印小安、小美、小明，配上水壺、雨傘與鉛筆。'), suggestion(order.layout),
+    suggestion(order.title), suggestion(riddle), hint('小凱比小安早到。'), hint('小安比小美早到。'),
+    suggestion('失蹤的名牌藏進書脊，羽翼留下了線索。'),
+  ]);
+  for (const questionIdea of ['從左到右計數，三隻鳥、五尾魚、兩隻貓排成密碼。', '四本書的書名藏頭。', '三位同學各拿一件物品，依抵達時間由早到晚串接姓名。']) {
+    const stage = { ...blankStage(blueprint), questionIdea };
+    blueprint.stages.push(stage);
+    expect(usesPuzzleSpec(stage)).toBe(true);
+    const { patch, prompt } = await designPuzzle(blueprint, stage, assist, {});
+    Object.assign(stage, patch);
+    blueprint.props = designProps(blueprint, stage, prompt);
+    stage.title = (await assist({ field: 'stageTitle', blueprint, stage })).suggestions[0];
+    stage.routeRiddle = (await assist({ field: 'routeRiddle', blueprint, stage })).suggestions[0];
+    const hints = await assist({ field: 'puzzleHints', blueprint, stage });
+    stage.puzzleHints = (hints.hintsDraft ?? []).map((item, index) => ({ ...blankHint(index), ...item }));
+  }
+  blueprint.description = (await assist({ field: 'scriptDescription', blueprint })).suggestions[0];
+  expect(blueprint.stages.map(stage => stage.acceptedAnswers[0])).toEqual(['352', '春夏秋冬', '小明小安小美']);
+  expect(turns[7].system).toMatch(/中文.*首字/s);
+  expect(turns[12].system).toContain('指令');
+  expect(turns[16].system).toMatch(/缺少必要文字：小美.*小明早於小安.*小安早於小美/s);
+  for (const pair of order.layout.split('、')) expect(turns[18].system).toContain(`缺少物品對應：${pair}`);
+  expect(turns[22].system).toMatch(/小凱.*小明.*小安.*小美/s);
+  expect(blueprint.stages[1].routeRiddle).toBe(riddle);
+  expect(blueprint.stages[2].puzzleHints[0].content).toBe('小安比小美早到。');
+  expect(publishIssues(parseBlueprint(JSON.parse(JSON.stringify(blueprint))))).toEqual([]);
+});
+
+it.each(['三位同學各有物品，依抵達時間由早到晚串接姓名。', '三個學生，照到達順序讀出各自物品的編號。', '用三張名牌和隨身物品判斷誰先到。',
+  '三個學生的物品對應與順序推理。', '三個小朋友分別拿一支鉛筆、一本書和一把雨傘，排成一排。'])('白話人物順序不可繞過規格：%s', questionIdea => {
+  expect(usesPuzzleSpec({ ...blankBlueprint('teacher').stages[0], questionIdea })).toBe(true);
+  expect(reviewSuggestions({ puzzleSpec: scenarios[0].spec }, 'puzzleSpec', '', JSON.stringify({ instruction: questionIdea })).error).toContain('order');
+});
+
+it.each(['小凱先於小明。', '志明早於小安。', '小明在小凱前。', '小安手持指南針。', '拿雨傘的人比拿鉛筆的人早到。', '小美是第一位。',
+  '小明緊跟小安。', '先數出鑰匙的數量，再決定順序。', '依照鑰匙的編號排序。', '小安的水壺比小明的鉛筆早到。', '小明早於小安，小安早於小明。'])('解題必要的捏造或逆序提示須拒絕：%s', text => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = { ...blueprint.stages[0], puzzleSpec: puzzleSpec.parse(scenarios[2].spec) };
+  const prompt = fieldAssistPrompt({ field: 'hintContent', blueprint, stage, hintIndex: 0 });
+  expect(reviewSuggestions(suggestion(text), 'hintContent', prompt.systemPrompt, prompt.userPrompt).error).toBeDefined();
+});
+
+it('氛圍只警告、已提供場景與正確順序不誤殺，手改提示仍會擋發布', () => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = blueprint.stages[0];
+  stage.puzzleSpec = puzzleSpec.parse(scenarios[2].spec);
+  stage.locationNote = '書櫃、藍色布幕';
+  const prompt = fieldAssistPrompt({ field: 'hintContent', blueprint, stage, hintIndex: 0 });
+  const review = (text: string) => reviewSuggestions(suggestion(text), 'hintContent', prompt.systemPrompt, prompt.userPrompt);
+  expect(review('鐘樓的影子裡，小明比小安早到。').value?.warnings?.join()).toContain('鐘樓');
+  expect(review('藍色書架旁，小明比小安早到。').value?.suggestions).toHaveLength(1);
+  expect(review('拿鉛筆的人比拿雨傘的人早到。').value?.suggestions).toHaveLength(1);
+  expect(review('先找出共同點。').value?.suggestions).toHaveLength(1);
+  expect(review('小鳥的歌聲陪著小明走在小安前面。').value?.suggestions).toHaveLength(1);
+  stage.puzzleHints = [{ ...blankHint(0), content: '阿哲早於小安。' }];
+  expect(publishIssues(blueprint).some(issue => issue.field === '提示' && issue.message.includes('阿哲'))).toBe(true);
+});
+
+it('物品代碼不能移花接木，保留正確的局部提示', () => {
+  const blueprint = blankBlueprint('teacher');
+  const order = scenarios[2].spec;
+  const spec = puzzleSpec.parse({ ...order, readout: 'codes', answer: '312', format: { type: 'digits', slots: 3 },
+    entities: order.entities.map((entity, index) => ({ ...entity, code: String(index + 1) })) });
+  const prompt = fieldAssistPrompt({ field: 'hintContent', blueprint, stage: { ...blueprint.stages[0], puzzleSpec: spec }, hintIndex: 0 });
+  const review = (text: string) => reviewSuggestions(suggestion(text), 'hintContent', prompt.systemPrompt, prompt.userPrompt);
+  expect(review('小美的代碼是3。').error).toContain('小美');
+  expect(review('雨傘的代碼為3。').error).toContain('雨傘');
+  expect(review('小美的代碼是2。').value?.suggestions).toHaveLength(1);
+});
+
+it('排序規格本身缺物品時逐名要求修正，不等到衍生步驟', async () => {
+  const blueprint = blankBlueprint('teacher');
+  const order = scenarios[2];
+  const bad = { ...order.spec, entities: order.spec.entities.map(({ name, quantity }) => ({ name, quantity })) };
+  const { assist, turns } = simulateModel([{ puzzleSpec: bad }, { puzzleSpec: order.spec }]);
+  const result = await assist({ field: 'puzzleSpec', blueprint, stage: blueprint.stages[0], userPrompt: order.idea });
+  for (const entity of order.spec.entities) expect(turns[1].system).toContain(`${entity.name}→專屬物品`);
+  expect(result.puzzleSpec?.requiredProps).toEqual(order.layout.split('、'));
+});
+
+it('舊版 ABCD 草稿能讀取、保留原文並指出須重新產生規格', () => {
+  const blueprint = blankBlueprint('teacher');
+  const stage = blueprint.stages[0];
+  stage.puzzleSpec = puzzleSpec.parse({ kind: 'books', answer: 'ABCD', format: { type: 'text', slots: 4 },
+    entities: Array.from('ABCD', letter => ({ name: `${letter}書`, quantity: 1 })) });
+  stage.acceptedAnswers = ['ABCD'];
+  const restored = parseBlueprint(JSON.parse(JSON.stringify(blueprint)));
+  expect(restored.stages[0].acceptedAnswers).toEqual(['ABCD']);
+  expect(publishIssues(restored).some(issue => issue.message.includes('中文詞語'))).toBe(true);
+});
+
+it.each([['甲乙丙丁', ['甲書', '乙書', '丙書', '丁書']], ['天空', ['天', '空']], ['星星星', ['星光', '星月', '星空']]] as const)('藏頭不接受占位或退化書名：%s', (answer, titles) => {
+  const puzzleSpec = { kind: 'books', answer, format: { type: 'text', slots: titles.length }, entities: titles.map(name => ({ name, quantity: 1 })) };
+  expect(reviewSuggestions({ puzzleSpec }, 'puzzleSpec').error).toContain('中文');
+});
+
+it.each(['誰在書頁間低語？請勿直接說出地名。', '窗邊光影交疊，根據地點備註生成謎語，誰在守候？', '紙頁低語；請只輸出一句話。', '紙頁低語，輸出格式：一行繁體中文。'])('抵達謎語混入寫作指令片段：%s', text => {
+  expect(reviewSuggestions(suggestion(text), 'routeRiddle').error).toContain('指令');
+});
+
+it('抵達謎語夾雜導航時軟警告，不擋有意象的成稿', () => {
+  const result = reviewSuggestions(suggestion('誰在晨光中守候？請前往走廊。'), 'routeRiddle');
+  expect(result.value?.warnings?.join()).toContain('導航指令片段');
+});
+
+it.each(['誰在書頁間低語，替春天寫下一首詩？', '請聽，誰在光影交會處守候？', '從晨光到黃昏，誰替你保管故事？'])('正常尋路意象不誤殺：%s', text => {
+  expect(reviewSuggestions(suggestion(text), 'routeRiddle').value?.suggestions).toEqual([text]);
+});
+
 it('模擬正式介面從三個想法到規格、題目、道具、提示、解析、試答與劇本，只有壞欄位重試', async () => {
   const blueprint = blankBlueprint('teacher');
   blueprint.stages = [];
@@ -326,6 +455,8 @@ it('驗算加總、前導零、格數、書序、重複人名及物品代碼', (
 });
 
 it('「小鳥、小魚」計數不誤判成人名排序，解析必須遵守規格而非教師誤改的答案', () => {
+  const idea = '讓學生把3隻鳥、4尾魚、2隻貓依順序排成密碼。';
+  expect(reviewSuggestions({ puzzleSpec: scenarios[0].spec }, 'puzzleSpec', '', JSON.stringify({ instruction: idea })).value).toBeDefined();
   const blueprint = blankBlueprint('teacher');
   const stage = { ...blueprint.stages[0], questionIdea: '小鳥、小魚、小貓各有多少？數量從左到右排序。', acceptedAnswers: ['234'] };
   const plan = fieldAssistPrompt({ field: 'puzzleSpec', blueprint, stage });
