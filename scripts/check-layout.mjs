@@ -291,10 +291,19 @@ try {
     if (tab === '題目') {
       await check('question-idea', ['#question-idea', '.question-step .btn-primary', ...tools], reveal('#question-idea'));
       await check(tab, [field, '.field-assist button', ...tools], reveal(field));
+      assert.equal(await page.locator('.image-prompt').count(), 0);
+      assert.ok(await page.locator('#stage-props .field-assist button').isDisabled());
+      await enter('#question-idea', '讓玩家數一數公園裡的 6 隻藍色海星');
+      await reveal('.question-step .btn-primary')();
+      await click('AI 產生題目草稿');
+      await ready('#stage-props .image-prompt');
+      assert.match(await page.inputValue('#stage-props .image-prompt textarea'), /公園.*6 隻藍色海星/);
       assert.equal(await page.locator('.image-prompt').count(), 1);
       await check('prop-workshop', ['#stage-props .field-assist button', ...tools], reveal('#stage-props .field-assist button'));
       await check('attachment prompt', ['#stage-props .image-prompt .question-action', ...tools], reveal('#stage-props .image-prompt .question-action'));
       await check('question-upload', ['.question-upload', ...tools], reveal('.question-upload'));
+      await page.getByRole('button', { name: '復原題目' }).click();
+      await enter('#question-idea', '');
       continue;
     }
     await check(tab, [field, ...(['答案', 'AI 助手'].includes(tab) ? [] : ['.field-assist button']), ...tools]);

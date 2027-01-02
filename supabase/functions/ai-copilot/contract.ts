@@ -5,10 +5,10 @@ const text = z.string().check(z.trim(), z.minLength(1));
 const texts = z.array(text).check(z.minLength(1));
 const count = z.int().check(z.nonnegative());
 const hint = z.object({ title: text, content: text, unlockDelaySec: count, penaltyPoints: count });
-const attachment = text.check(z.refine(isAttachmentPrompt));
+export const propInputs = z.object({ instruction: text, questionDraft: text, input: text });
+export const incompleteProp = '請先填寫「說想法」並產生題目草稿，確認題目內容不為空白。';
 const suggestions = z.object({
   suggestions: texts,
-  propPrompt: z.catch(z.optional(attachment), undefined),
   answersDraft: z.optional(texts),
   hintsDraft: z.optional(z.array(hint).check(z.length(3))),
   note: z.optional(text),
@@ -20,6 +20,15 @@ const suggestions = z.object({
 
 export const aiFailure = z.object({ error: text, message: text });
 export const invalidResponse = 'AI 回傳格式錯誤：缺少有效建議，或欄位草稿不完整。請重新產生。';
+
+export function hasPropInputs(userPrompt: unknown) {
+  if (typeof userPrompt !== 'string') return false;
+  try {
+    return propInputs.safeParse(JSON.parse(userPrompt)).success;
+  } catch {
+    return false;
+  }
+}
 
 export function hasQuestionSteps(text: string) {
   return /數一數|數數看|數出(?!現)|清點|排成[一二兩三四五六七八九十\d]+位數|輸入(?:正確的?|這組)?密碼|依序(?:填入|輸入|排列)/.test(text.normalize('NFKC').replace(/\s/g, ''));

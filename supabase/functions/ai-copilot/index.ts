@@ -4,7 +4,7 @@
 
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
-import { invalidResponse, parseSuggestions } from './contract.ts';
+import { hasPropInputs, incompleteProp, invalidResponse, parseSuggestions } from './contract.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -90,6 +90,9 @@ serve(async (req) => {
 
     const body = await req.json();
     const { action, field, systemPrompt, userPrompt, useReviewModel } = body;
+    if (field === 'propPrompt' && !hasPropInputs(userPrompt)) {
+      return failure(400, 'INCOMPLETE_PROP_INPUT', incompleteProp);
+    }
 
     const { data: profile, error: profileError } = await supabase
       .from('host_profiles')

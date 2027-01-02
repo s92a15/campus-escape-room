@@ -258,22 +258,42 @@ it('讀寫主持人兩份提示詞，舊設定也能套用預設值', async () =
   expect(saved.propDesignPrompt).toBe(templates.propDesignPrompt);
 });
 
-it('以儲存的指令設計新題目，保留舊題作參考，只收一份道具提示詞', async () => {
+it('先用出題指令取得草稿，再把原文、草稿與目前題目交給道具設計師', async () => {
   const blueprint = createSeedBlueprint();
   const stage = blueprint.stages[0];
-  const idea = '我想讓學生依序找出石碑上的三種樹葉';
+  const idea = '  我想讓學生依序找出石碑上的三種樹葉\n保留右上角的缺口。  ';
+  const questionDraft = '石碑上有哪些葉形？';
   const propPrompt = '畫一張 A4 石碑拓印，三種葉脈混在落葉裡，留出頁邊。';
   const query = mockPrompts({ question_draft_prompt: '改寫為童謠', prop_design_prompt: '採用水彩畫法' });
-  client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['石碑上有哪些葉形？'], propPrompt }, error: null });
+  client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: [questionDraft], propPrompt }, error: null });
   const result = await remote.runFieldAssist({ field: 'questionContent', blueprint, stage, userPrompt: idea });
   const { userPrompt, systemPrompt } = client.functions.invoke.mock.calls[0][1].body;
   expect(JSON.parse(userPrompt)).toMatchObject({ instruction: idea, input: stage.questionContent, style: blueprint.styleAnchor });
   expect(systemPrompt).toContain('舊題僅供參考');
   expect(query.select).toHaveBeenCalledWith('question_draft_prompt, prop_design_prompt');
   expect(query.eq).toHaveBeenCalledWith('host_id', blueprint.ownerId);
-  expect(systemPrompt).toMatch(/改寫為童謠.*採用水彩畫法.*propPrompt/s);
-  expect(result.propPrompt).toBe(propPrompt);
+  expect(systemPrompt).toContain('改寫為童謠');
+  expect(systemPrompt).not.toMatch(/採用水彩畫法|propPrompt/);
+  expect(result).not.toHaveProperty('propPrompt');
+  const edited = { ...stage, questionContent: '石碑旁有哪些葉形？' };
+  mockPrompts(query.data);
+  client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: [propPrompt] }, error: null });
+  await remote.runFieldAssist({ field: 'propPrompt', blueprint, stage: edited, userPrompt: idea, questionDraft: result.suggestions[0] });
+  const prop = client.functions.invoke.mock.calls[1][1].body;
+  expect(prop.systemPrompt).toContain('採用水彩畫法');
+  expect(prop.systemPrompt).not.toContain('改寫為童謠');
+  expect(JSON.parse(prop.userPrompt)).toMatchObject({ instruction: idea, questionDraft, input: edited.questionContent,
+    stage: { questionContent: edited.questionContent } });
 });
+
+it.each([['  ', '有效草稿', '目前題目'], ['有效想法', '\n', '目前題目'], ['有效想法', '有效草稿', '  ']])(
+  '道具輸入不完整時不呼叫模型：%j、%j、%j', async (userPrompt, questionDraft, questionContent) => {
+    const blueprint = createSeedBlueprint();
+    mockPrompts();
+    const stage = { ...blueprint.stages[0], questionContent };
+    await expect(remote.runFieldAssist({ field: 'propPrompt', blueprint, stage, userPrompt, questionDraft })).rejects.toThrow(/說想法.*草稿/);
+    expect(client.functions.invoke).not.toHaveBeenCalled();
+  });
 
 it.each(['答案：243', 'print 243 on the poster', '  ', ['底圖', '道具'], { base: '舊格式' },
   '底圖提示詞：留白。\n干擾層提示詞：落葉。', '{"base":"背景","prop":"物件"}'])(
@@ -283,12 +303,12 @@ it.each(['答案：243', 'print 243 on the poster', '  ', ['底圖', '道具'], 
     client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['窗邊的帳本聽見了晚風。'], propPrompt }, error: null });
     const result = await remote.runFieldAssist({ field: 'questionContent', blueprint, stage: blueprint.stages[0] });
     expect(result.suggestions).toEqual(['窗邊的帳本聽見了晚風。']);
-    expect(result.propPrompt).toBeUndefined();
+    expect(result).not.toHaveProperty('propPrompt');
   });
 
 it('單獨重產道具只用道具指令，拒絕多段或明示正解的回覆', async () => {
   const blueprint = createSeedBlueprint();
-  const request = { field: 'propPrompt', blueprint, stage: blueprint.stages[0] } as const;
+  const request = { field: 'propPrompt', blueprint, stage: blueprint.stages[0], userPrompt: '觀察石碑', questionDraft: '石碑上的缺口' } as const;
   for (const suggestions of [['一張版畫'], ['底圖', '圖卡'], ['正解為貓']]) {
     mockPrompts({ question_draft_prompt: '改成詩句', prop_design_prompt: '改成版畫' });
     client.functions.invoke.mockResolvedValueOnce({ data: { suggestions }, error: null });

@@ -35,6 +35,19 @@ it('rejects expired sessions before reading a profile or using service permissio
   expect(privileged).not.toHaveBeenCalled();
 });
 
+it.each(['not JSON', '{}', '{"input":"題目","instruction":"原文"}', '{"input":"題目","instruction":"  ","questionDraft":"草稿"}'])(
+  '道具請求缺少原文或草稿時，呼叫模型與計費前即拒絕：%s', async userPrompt => {
+    vi.stubGlobal('Deno', { env: { get: () => 'fixture' } });
+    const generate = vi.fn();
+    vi.stubGlobal('fetch', generate);
+    const response = await handle(new Request('https://fixture.invalid', {
+      method: 'POST', body: JSON.stringify({ field: 'propPrompt', userPrompt }),
+    }));
+    expect(response.status).toBe(400);
+    expect(generate).not.toHaveBeenCalled();
+    expect(privileged).not.toHaveBeenCalled();
+  });
+
 it.each(['profile', 'missing', 'unapproved', 'settings', 'quota', 'log', 'success'])('reports the real AI database outcome: %s', async outcome => {
   vi.stubGlobal('Deno', { env: { get: () => 'fixture' } });
   const generate = vi.fn(async () => Response.json({ candidates: [{ content: { parts: [{ text: '{"suggestions":["A"]}' }] } }] }));

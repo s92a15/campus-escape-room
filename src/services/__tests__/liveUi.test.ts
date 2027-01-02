@@ -1737,6 +1737,67 @@ it('白話想法產生可編輯的題目，只在工坊複製一段完整提示�
   expect(saved?.stages[1].questionContent).toBe('自己寫的第二關');
 });
 
+it('舊題和手寫題不代替 AI 草稿，原文與新草稿齊備後才產生道具', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [blueprint] = await backend.listBlueprints();
+  await openEditor(blueprint.id);
+  await exactButton('題目');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  const propButton = () => container.find(element => element.tagName === 'BUTTON' && element.text === 'AI 產生道具提示詞');
+  const output = labelled('道具附件提示詞');
+  const idea = '  牆上有 6 隻藍色海星\n右邊留白。  ';
+  const questionDraft = '五臂的旅人留在暮色裡。';
+  const question = (element: TestElement) => element.id === 'question-content';
+  const source = (element: TestElement) => element.id === 'question-idea';
+  expect(propButton()?.attributes.has('disabled')).toBe(true);
+  expect(container.find(output)).toBeUndefined();
+  await fire('input', source, idea);
+  await fire('input', question, '手寫舊題');
+  expect(propButton()?.attributes.has('disabled')).toBe(true);
+  let finish!: () => void;
+  const assist = vi.spyOn(backend, 'runFieldAssist').mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { finish = resolve; });
+    return { suggestions: [questionDraft], propPrompt: '不應沿用的合併回覆', providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false };
+  });
+  await exactButton('AI 產生題目草稿');
+  expect(assist).toHaveBeenCalledOnce();
+  expect(assist.mock.calls[0][0].userPrompt).toBe(idea);
+  expect(container.find(output)).toBeUndefined();
+  await act(async () => finish());
+  expect(assist).toHaveBeenCalledTimes(2);
+  const prop = assist.mock.calls[1][0];
+  expect(prop).toMatchObject({ field: 'propPrompt', userPrompt: idea, questionDraft, stage: { questionContent: questionDraft } });
+  expect(container.find(output)?.value).toContain('6 隻藍色海星');
+  await fire('input', source, '新想法');
+  expect(container.find(output)).toBeUndefined();
+  expect(propButton()?.attributes.has('disabled')).toBe(true);
+  expect(assist).toHaveBeenCalledTimes(2);
+});
+
+it('缺少想法仍可改寫題目，但不產道具；空白草稿也不啟動第二次請求', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [blueprint] = await backend.listBlueprints();
+  await openEditor(blueprint.id);
+  await exactButton('題目');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  const assist = vi.spyOn(backend, 'runFieldAssist');
+  const question = (element: TestElement) => element.id === 'question-content';
+  await fire('input', element => element.id === 'question-idea', '  \n ');
+  await fire('input', question, '誰守著校園的鐘聲？');
+  await fire('click', labelled('AI 輔助：解謎題目內容'));
+  const rewritten = container.find(question)?.value;
+  expect(rewritten).toContain('校園的鐘聲');
+  expect(assist).toHaveBeenCalledOnce();
+  expect(container.find(labelled('道具附件提示詞'))).toBeUndefined();
+  await exactButton('帶入範例');
+  assist.mockResolvedValueOnce({ suggestions: ['  '], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false });
+  await exactButton('AI 產生題目草稿');
+  expect(container.text).toContain('沒有收到題目草稿');
+  expect(container.find(question)?.value).toBe(rewritten);
+  expect(container.find(labelled('道具附件提示詞'))).toBeUndefined();
+  expect(assist.mock.calls.map(([request]) => request.field)).toEqual(['questionContent', 'questionContent']);
+});
+
 it('原地改寫與手動改題共用唯一提示詞，規劃道具保留當時版本', async () => {
   const host = await backend.signInHostWithEmail('', '');
   const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
@@ -1744,10 +1805,15 @@ it('原地改寫與手動改題共用唯一提示詞，規劃道具保留當時�
   await exactButton('題目');
   await act(async () => { await vi.dynamicImportSettled(); });
   const question = (element: TestElement) => element.id === 'question-content';
+  const idea = '骰子的窗上畫金葉';
+  await fire('input', element => element.id === 'question-idea', idea);
   await fire('input', question, '骰子下面藏了什麼？');
   const propPrompt = '繪製一張 A4 金葉圖案的骰子展開圖，裁切線清晰。';
+  const questionDraft = '六面小屋的窗外，哪一片葉吻住桌面？';
   const assist = vi.spyOn(backend, 'runFieldAssist').mockResolvedValueOnce({
-    suggestions: ['六面小屋的窗外，哪一片葉吻住桌面？'], propPrompt, providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false,
+    suggestions: [questionDraft], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false,
+  }).mockResolvedValueOnce({
+    suggestions: [propPrompt], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false,
   });
   const output = labelled('道具附件提示詞');
   await fire('click', labelled('AI 輔助：解謎題目內容'));
@@ -1764,16 +1830,18 @@ it('原地改寫與手動改題共用唯一提示詞，規劃道具保留當時�
   expect(container.find(output)?.value).not.toContain('金葉');
   assist.mockResolvedValueOnce({ suggestions: ['繪製整張糖果牆。'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false });
   await exactButton('AI 產生道具提示詞');
-  expect(assist).toHaveBeenCalledTimes(2);
-  expect(assist.mock.calls[1][0].field).toBe('propPrompt');
+  expect(assist).toHaveBeenCalledTimes(3);
+  expect(assist.mock.calls[2][0]).toMatchObject({ field: 'propPrompt', userPrompt: idea, questionDraft, stage: { questionContent: edited } });
   expect(container.find(output)?.value).toBe('繪製整張糖果牆。');
   expect(container.find(question)?.value).toBe(edited);
-  assist.mockResolvedValueOnce({ suggestions: ['一面古鐘'], propPrompt: '繪製古鐘。', providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false });
+  assist.mockResolvedValueOnce({ suggestions: ['一面古鐘'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false })
+    .mockResolvedValueOnce({ suggestions: ['繪製古鐘。'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false });
   await fire('click', labelled('AI 輔助：解謎題目內容'));
   expect(container.find(output)?.value).toBe('繪製古鐘。');
   await exactButton('復原題目');
   expect(container.find(question)?.value).toBe(edited);
   expect(container.find(output)?.value).toBe('繪製整張糖果牆。');
+  expect(assist).toHaveBeenCalledTimes(5);
   await fire('click', labelled('儲存劇本'));
   const saved = await backend.getBlueprint(blueprint.id);
   expect(saved?.props).toHaveLength(1);
@@ -1787,8 +1855,11 @@ it('單獨重產失敗或改題期間收到舊回覆，不覆蓋當前題目和�
   await openEditor(blueprint.id);
   await exactButton('題目');
   await act(async () => { await vi.dynamicImportSettled(); });
+  await exactButton('帶入範例');
+  await exactButton('AI 產生題目草稿');
   const output = labelled('道具附件提示詞');
   const original = container.find(output)?.value;
+  expect(original).toContain('圖書館');
   const assist = vi.spyOn(backend, 'runFieldAssist').mockRejectedValueOnce(new Error('道具產生失敗'));
   await exactButton('AI 產生道具提示詞');
   expect(container.text).toContain('道具產生失敗');
@@ -1803,6 +1874,32 @@ it('單獨重產失敗或改題期間收到舊回覆，不覆蓋當前題目和�
   await act(async () => finish());
   expect(container.text).toContain('已保留你的編輯');
   expect(container.find(output)?.value).toContain('俯視地圖');
+});
+
+it('道具失敗仍能編輯草稿，重試只產生道具，改想法後不採用舊回覆', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [blueprint] = await backend.listBlueprints();
+  await openEditor(blueprint.id);
+  await exactButton('題目');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await exactButton('帶入範例');
+  const questionDraft = '書頁間的小旅人';
+  const assist = vi.spyOn(backend, 'runFieldAssist')
+    .mockResolvedValueOnce({ suggestions: [questionDraft], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false })
+    .mockRejectedValueOnce(new Error('道具暫時無法產生'));
+  await exactButton('AI 產生題目草稿');
+  expect(container.find(element => element.id === 'question-content')?.value).toBe(questionDraft);
+  expect(container.text).toContain('道具暫時無法產生');
+  let finish!: () => void;
+  assist.mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { finish = resolve; });
+    return { suggestions: ['舊道具'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false };
+  });
+  await exactButton('重試 AI 輔助');
+  expect(assist.mock.calls.map(([request]) => request.field)).toEqual(['questionContent', 'propPrompt', 'propPrompt']);
+  await fire('input', element => element.id === 'question-idea', '換成地圖');
+  await act(async () => finish());
+  expect(container.find(labelled('道具附件提示詞'))).toBeUndefined();
 });
 
 it('產生失敗或等待時已手動修改，不會覆蓋原題或其他關卡', async () => {
@@ -1831,6 +1928,7 @@ it('產生失敗或等待時已手動修改，不會覆蓋原題或其他關卡'
   }
   await press(first.title);
   expect(container.find(question)?.value).toBe('我的新題目');
+  expect(assist.mock.calls.map(([request]) => request.field)).toEqual(['questionContent', 'questionContent', 'questionContent']);
 });
 
 async function uploadQuestionFile(label: string, file: File) {
@@ -2773,9 +2871,15 @@ it('AI 設定能編輯、儲存、重新載入兩份指令，關閉不存，還�
   await fire('input', question, '不應儲存');
   await exactButton('關閉');
   const [blueprint] = await backend.listBlueprints();
-  const result = await backend.runFieldAssist({ field: 'questionContent', blueprint, stage: blueprint.stages[0] });
-  expect(result.fallbackPrompt).toMatch(/使用偵探口吻.*指定剪紙插畫/s);
-  expect(result.fallbackPrompt).not.toContain('不應儲存');
+  const userPrompt = '觀察窗上的動物';
+  const result = await backend.runFieldAssist({ field: 'questionContent', blueprint, stage: blueprint.stages[0], userPrompt });
+  expect(result.fallbackPrompt).toContain('使用偵探口吻');
+  expect(result.fallbackPrompt).not.toMatch(/指定剪紙插畫|不應儲存/);
+  const [questionDraft] = result.suggestions;
+  const design = await backend.runFieldAssist({ field: 'propPrompt', blueprint, userPrompt, questionDraft,
+    stage: { ...blueprint.stages[0], questionContent: questionDraft } });
+  expect(design.fallbackPrompt).toContain('指定剪紙插畫');
+  expect(design.fallbackPrompt).not.toMatch(/使用偵探口吻|不應儲存/);
   await press('AI 與');
   await fire('click', labelled('還原產生題目草稿的提示詞預設值'));
   expect(container.find(question)?.value).toBe(defaultAiPrompts.questionDraftPrompt);

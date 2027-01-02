@@ -380,13 +380,18 @@ export interface AiQaReport {
   issues: AiQaIssue[];
 }
 
+export interface PropPromptSource {
+  userPrompt: string;
+  questionDraft: string;
+}
+
 export type AiFieldAssistRequest = {
   blueprint: GameBlueprint;
   tone?: 'easy' | 'standard' | 'hard';
   userPrompt?: string;
 } & (
   | { field: 'hintContent'; stage: StageBlueprint; hintIndex: number }
-  | { field: 'propPrompt'; stage: StageBlueprint }
+  | ({ field: 'propPrompt'; stage: StageBlueprint } & PropPromptSource)
   | {
     field: 'scriptTitle' | 'scriptDescription' | 'stageTitle' | 'routeRiddle' | 'routeHint' | 'locationCode'
       | 'questionContent' | 'acceptedAnswers' | 'puzzleHints' | 'introOutro' | 'explanation' | 'storyFragment';
@@ -399,7 +404,6 @@ export interface AiFieldAssistResult {
   fallbackPrompt: string;
   isFallbackCopyOnly: boolean;
   suggestions: string[];
-  propPrompt?: string;
   hintsDraft?: { title: string; content: string; unlockDelaySec: number; penaltyPoints: number }[];
   answersDraft?: string[];
   note?: string;

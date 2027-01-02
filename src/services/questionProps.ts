@@ -1,7 +1,8 @@
 import { isReusableArt } from '../../supabase/functions/ai-copilot/art';
+import { incompleteProp, propInputs } from '../../supabase/functions/ai-copilot/contract';
 import { generateId } from '../lib/gameLogic';
 import { THEMES } from '../themes/themes';
-import type { GameBlueprint, PropAsset, StageBlueprint } from '../types/domain';
+import type { GameBlueprint, PropAsset, PropPromptSource, StageBlueprint } from '../types/domain';
 
 const fold = '沿裁切線剪下，依摺線摺合，黏貼翼朝內，試組核對接縫與面向。';
 const layouts = {
@@ -69,7 +70,8 @@ const places = ['圖書館', '公園', '花園', '校門', '走廊', '灰牆', '
 
 function subjects(source: string) {
   const found = traits.flatMap(trait => {
-    const index = source.includes(trait.clue) ? source.indexOf(trait.clue) : source.search(trait.pattern);
+    const literal = source.search(trait.pattern);
+    const index = literal < 0 ? source.indexOf(trait.clue) : literal;
     return index < 0 ? [] : [{ ...trait, index }];
   }).sort((first, second) => first.index - second.index);
   if (found.length) return found;
@@ -101,11 +103,18 @@ function countScene(source: string) {
     + (details ? '畫面配置：' + details.join('、') + '。' : '');
 }
 
-export function questionPropPrompt(blueprint: GameBlueprint, stage: StageBlueprint, idea = ''): string {
-  const source = withoutSolution(idea) || withoutSolution(stage.questionContent);
+export function propPromptInputs({ userPrompt, questionDraft }: PropPromptSource, input: string) {
+  const inputs = { instruction: userPrompt, questionDraft, input };
+  if (!propInputs.safeParse(inputs).success) throw new Error(incompleteProp);
+  return inputs;
+}
+
+export function questionPropPrompt(blueprint: GameBlueprint, stage: StageBlueprint, context: PropPromptSource): string {
+  const { instruction, questionDraft, input } = propPromptInputs(context, stage.questionContent);
+  const source = [...new Set([instruction, questionDraft, input].map(withoutSolution))].join('\n');
   const kind = propKind(source);
   const theme = THEMES[blueprint.themeId];
-  const place = places.find(name => source.includes(name) || stage.locationNote.includes(name));
+  const place = places.find(name => source.includes(name)) ?? places.find(name => stage.locationNote.includes(name));
   const style = isReusableArt(blueprint.styleAnchor) ? blueprint.styleAnchor : theme.description;
   return [
     '繪製一張可直接列印的 A4 闖關道具附件，直式 3:4、300 dpi，正視平面構圖，四周保留安全邊界。',
@@ -116,7 +125,7 @@ export function questionPropPrompt(blueprint: GameBlueprint, stage: StageBluepri
   ].join('');
 }
 
-export function printableProp(blueprint: GameBlueprint, stage: StageBlueprint, prompt = questionPropPrompt(blueprint, stage), title?: string): PropAsset {
+export function printableProp(blueprint: GameBlueprint, stage: StageBlueprint, prompt = '', title?: string): PropAsset {
   const layout = layouts[propKind(stage.questionContent)];
   return {
     id: generateId('prop'), blueprintId: blueprint.id, stageId: stage.id,

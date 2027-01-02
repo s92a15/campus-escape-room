@@ -9,7 +9,6 @@ import type {
   PropAsset,
   StageBlueprint,
 } from '../../types/domain';
-import { InlineAssist } from './InlineAssist';
 import { CopyPrompt } from './CopyPrompt';
 
 interface PropWorkshopProps {
@@ -35,11 +34,10 @@ export function PropWorkshop({ blueprint, stage, prompt, preview, onPrompt, onUp
 
   return (
     <div className="flex flex-col gap-3 copilot-body">
-      <InlineAssist field="propPrompt" label="道具工坊" blueprint={blueprint} stage={stage} onApply={onPrompt}/>
-      {prompt ? <>
+      {prompt && <>
         <p className="question-note">{preview && '目前顯示本機範本。'}複製整段提示詞貼給生圖 AI，產出一張完整附件。核對線索與數量後，在下方上傳成品。</p>
         <CopyPrompt label="道具附件提示詞" text={prompt}/>
-      </> : <p className="question-note">先寫下題目或產生草稿，就能在這裡取得道具附件提示詞。</p>}
+      </>}
       <div className="question-row">
         <strong>本關道具（{stageProps.length}）</strong>
         <button type="button" className="question-action" onClick={addPoster}>
