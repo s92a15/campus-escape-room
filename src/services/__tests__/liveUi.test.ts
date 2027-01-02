@@ -562,7 +562,18 @@ it.each([false, true])('offers the player manual without joining or signing in (
     createElement(Route, { path: '/manual', element: createElement(PlayerManualPage) })))));
   expect(container.text).not.toContain('看範例劇本');
   await press('玩家操作手冊');
-  expect(container.text).toContain('手冊內容準備中');
+  const figures: TestElement[] = [];
+  container.find(element => {
+    if (element.tagName === 'FIGURE') figures.push(element);
+    return false;
+  });
+  expect(figures).toHaveLength(17);
+  for (const figure of figures) {
+    expect(figure.find(element => element.attributes.get('role') === 'img')?.attributes.get('aria-label')).toBeTruthy();
+    expect(figure.find(element => element.tagName === 'FIGCAPTION')?.text).toBeTruthy();
+  }
+  for (const topic of ['掃描房間 QR Code', '進入大廳', '自由選關', '依序闖關', '地點暗號', '手動輸入驗證碼',
+    '解題提示', '提交答案', '冷卻', '徽章牆', '最終關', '離線', '用房碼找回進度']) expect(container.text).toContain(topic);
   await press('返回');
   expect(container.text).toContain(teacher ? '主持人後台' : '加入遊戲');
   expect(join).not.toHaveBeenCalled();
@@ -1283,7 +1294,7 @@ it.each(['SOLO', 'TEAM'] as const)('%s 中途加入並加時後，玩家、控�
       expect(row?.text.match(/已過關/g)).toHaveLength(index + 1);
       expect.soft(podium()?.text).toContain(`徽章 ${index + 1}/3`);
       const unit = playMode === 'TEAM' ? '隊' : '人';
-      const progress = container.find(labelled('玩家進度'));
+      const progress = container.find(labelled(playMode === 'TEAM' ? '隊伍進度' : '玩家進度'));
       expect(progress?.text).toContain(`徽章 ${index + 1}/6完賽 ${index === 2 ? 1 : 0}/2 ${unit}`);
       expect(progress?.text).toContain(`${stage.title}1/2 ${unit}`);
     }
@@ -2315,6 +2326,7 @@ it('replaces the join prompt and live board with frozen final standings on the p
   expect(container.text).not.toContain('掃描加入或接續遊戲');
   expect(container.find(labelled('全場廣播'))).toBeUndefined();
   expect(container.find(labelled('玩家進度'))).toBeUndefined();
+  expect(container.find(labelled('隊伍進度'))).toBeUndefined();
 });
 
 it('keeps one camera through ten timer renders, uses the newest callback and stops on close', async () => {
@@ -2522,8 +2534,8 @@ it('投影統計涵蓋第十一隊，逐關排除重複、未通關和已離場�
     createElement(Routes, null, createElement(Route, { path: '/:roomCode', element: createElement(ProjectorPage) })))));
   expect(container.text).toContain('參賽隊伍9');
   expect(container.text).not.toContain('參賽隊伍10');
-  const summary = container.find(labelled('玩家進度'));
-  expect(summary?.text).toContain('玩家進度32%徽章 14/44完賽 1/11 隊');
+  const summary = container.find(labelled('隊伍進度'));
+  expect(summary?.text).toContain('隊伍進度32%徽章 14/44完賽 1/11 隊');
   expect(summary?.text).toContain(`${stage.title}11/11 隊`);
   expect(summary?.text).toContain(`${state.room.blueprintSnapshot.stages[1].title}1/11 隊`);
 });
@@ -2533,7 +2545,7 @@ it('投影空班等候加入，沒有廣播時不留廣播列', async () => {
   vi.spyOn(backend, 'getProjectorState').mockResolvedValue({ ...state, players: [], leaderboard: [], broadcasts: [] });
   await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_CODE}`] },
     createElement(Routes, null, createElement(Route, { path: '/:roomCode', element: createElement(ProjectorPage) })))));
-  expect(container.find(labelled('玩家進度'))?.text).toBe('玩家進度0%等待隊伍加入');
+  expect(container.find(labelled('隊伍進度'))?.text).toBe('隊伍進度0%等待隊伍加入');
   expect(container.find(labelled('全場廣播'))).toBeUndefined();
   expect(container.text).not.toMatch(/全員完賽|NaN|Infinity/);
 });

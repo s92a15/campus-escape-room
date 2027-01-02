@@ -1,6 +1,8 @@
 import type { ThemeId } from '../../../types/domain';
 import { trail, type Marker } from './cartography';
 import { RegionMark } from './RegionMark';
+
+export const markerRadius = 34;
 import type { Region } from './regions';
 
 export function Island({ nodes, theme, region }: { nodes: Marker[]; theme: ThemeId; region: Region }) {
@@ -60,7 +62,7 @@ export function Island({ nodes, theme, region }: { nodes: Marker[]; theme: Theme
       <path d={route} fill="none" stroke={dossier || campus ? strata[2] : wood} strokeWidth="16"/>
       <path d={route} fill="none" stroke={theme === 'manor' ? glow : accent} strokeWidth="5" strokeDasharray={terminal ? '20 5 3 5' : '9 9'}/>
       <RegionMark theme={theme} region={region} pins={nodes.length}/>
-      {nodes.map(({ point, stage }) => <circle key={stage.id} cx={point[0]} cy={point[1]} r="34" fill="none" stroke={line} strokeDasharray="3 5" strokeWidth="3"/>)}
+      {nodes.map(({ point, stage }) => <circle key={stage.id} cx={point[0]} cy={point[1]} r={markerRadius} fill="none" stroke={line} strokeDasharray="3 5" strokeWidth="3"/>)}
     </g>
   </svg>;
 }

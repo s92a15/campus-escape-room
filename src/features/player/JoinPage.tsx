@@ -4,7 +4,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, ChevronDown, QrCode, Users, GraduationCap, UserRound, Ticket, WandSparkles } from 'lucide-react';
 import { SoundButton, WindRose } from '../../components/ui/Adventure';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
-import { PlayerManualButton } from './PlayerManual';
+import { PlayerManualButton } from './PlayerManualButton';
 import { applyTheme, themeArt, THEMES } from '../../themes/themes';
 import { isDemoMode } from '../../services/backendConfig';
 import {

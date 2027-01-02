@@ -183,6 +183,9 @@ try {
               Math.abs(panel.width - total * [.20, .48, .32][index]) > 1 || panel.top !== join.top)) errors.push('incorrect projector columns');
           } else if (join.right > progress.left || Math.max(join.bottom, progress.bottom) > ranking.top || ranking.width < join.width + progress.width) {
             errors.push('incorrect portrait projector layout');
+          } else {
+            const lastPlace = board.querySelector('.standings li:last-child') ?? board.querySelector('.plinth > div');
+            if (lastPlace && lastPlace.getBoundingClientRect().bottom < ranking.bottom - ranking.height * .1) errors.push('unused portrait ranking space');
           }
           const text = scope.querySelector('.broadcast-window p');
           const line = parseFloat(getComputedStyle(text).lineHeight);

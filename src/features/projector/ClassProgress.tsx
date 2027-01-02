@@ -4,6 +4,7 @@ import type { HostConsoleState } from '../../types/domain';
 export function ClassProgress({ state, finished }: { state: HostConsoleState; finished: number }) {
   const { room, leaderboard, progress } = state;
   const team = room.playMode === 'TEAM';
+  const heading = team ? '隊伍進度' : '玩家進度';
   const unit = team ? '隊' : '人';
   const total = leaderboard.length;
   const required = leaderboard.reduce((sum, entry) => sum + entry.totalRequired, 0);
@@ -16,8 +17,8 @@ export function ClassProgress({ state, finished }: { state: HostConsoleState; fi
     if (row.status === 'CLEARED' && playing.has(row.participantId)) passed.get(row.stageId)?.add(row.participantId);
   }
 
-  return <section className="class-progress surface-panel" aria-label="玩家進度">
-    <h2><Flag aria-hidden="true"/>玩家進度<strong>{percent}%</strong></h2>
+  return <section className="class-progress surface-panel" aria-label={heading}>
+    <h2><Flag aria-hidden="true"/>{heading}<strong>{percent}%</strong></h2>
     {total === 0 ? <p className="empty-note">等待{team ? '隊伍' : '玩家'}加入</p> : <>
       <div className="class-totals">
         <span>徽章 <b>{cleared}/{required}</b></span>

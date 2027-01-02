@@ -117,6 +117,21 @@
     grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
   }
   .qr-sign p:last-child { font-size: clamp(1.125rem, 5.5vw, 3.5rem); }
+  .projection .standings {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+    font-size: clamp(1rem, min(6.4cqw, 6cqh), 4rem);
+  }
+  .projection .standings:has(li) { font-size: clamp(.875rem, min(5.6cqw, 5.7cqh), 3.75rem); }
+  .projection .standings:has(li:nth-child(4)) { font-size: clamp(.875rem, min(5cqw, 4cqh), 3.5rem); }
+  .projection .standings h2 svg { width: 1em; height: 1em; }
+  .projection .standings .empty-note { margin-block: auto; text-align: center; }
+  .projection .podium { flex: 1 0 auto; align-items: stretch; margin-bottom: 0; padding-top: 0; }
+  .projection .plinth { display: flex; flex-direction: column; justify-content: end; }
+  .projection .plinth > div { flex: .65 0 auto; }
+  .projection .standings ol:not(:empty) { flex: 2 0 auto; display: grid; grid-auto-rows: 1fr; }
+  .projection .standings li { font-size: inherit; }
 }
 @media (max-width: 860px), (max-height: 560px) {
   .projection-art, .qr-sign svg, .class-progress h2 svg { display: none; }

@@ -1,10 +1,10 @@
 import { lazy, Suspense, type ReactNode } from 'react';
 import { createHashRouter, createRoutesFromElements, Navigate, Outlet, Route, RouterProvider } from 'react-router-dom';
 import { JoinPage } from './features/player/JoinPage';
-import { PlayerManualPage } from './features/player/PlayerManual';
 import { Reading, ReadingProvider } from './components/ui/Reading';
 import { HostLoading, type HostPage } from './components/ui/HostLoading';
 
+const PlayerManualPage = lazy(() => import('./features/player/PlayerManual').then(module => ({ default: module.PlayerManualPage })));
 const PlayPage = lazy(() => import('./features/player/PlayPage').then(module => ({ default: module.PlayPage })));
 const HostLoginPage = lazy(() => import('./features/auth/HostLoginPage').then(module => ({ default: module.HostLoginPage })));
 const HostDashboardPage = lazy(() => import('./features/studio/HostDashboardPage').then(module => ({ default: module.HostDashboardPage })));

@@ -1,5 +1,5 @@
 import Three from '../../../vendor/three.js';
-import { populate, worldX, worldZ } from './terrain.js';
+import { baseRadius, populate, worldX, worldZ } from './terrain.js';
 import { buildLandmark, miniatures } from './landmarks.js';
 import { landmarkSite } from './regions';
 import { runWorld } from './engine.js';
@@ -15,8 +15,10 @@ export function createIsland(options) {
     scene.fog = new Three.Fog(world.fog, 24.4, 32);
     const pins = frame.querySelectorAll('.map-pin');
     const position = new Three.Vector3();
+    const front = new Three.Vector3();
     const focus = new Three.Vector3();
     let view;
+    let markerScale = 1;
     let target = 0;
     let rotation = 0;
     let flight;
@@ -38,7 +40,8 @@ export function createIsland(options) {
       const distance = 24 - 3.4 * zoom;
       scene.fog.near = distance + .4;
       scene.fog.far = distance + 8;
-      camera.position.set(Math.sin(rotation) * distance * .66, distance * .751, Math.cos(rotation) * distance * .66).add(focus);
+      front.set(Math.sin(rotation), 0, Math.cos(rotation));
+      camera.position.copy(front).multiplyScalar(distance * .54).setY(distance * .842).add(focus);
       camera.fov = 22 - 1.65 * zoom;
       camera.lookAt(focus);
       camera.updateProjectionMatrix();
@@ -47,17 +50,16 @@ export function createIsland(options) {
         const arriving = unlocked.includes(id) && time < 1.06;
         const lift = arriving ? spring(Math.max(0, time - .22) * 1.2) : 1;
         root.rotation.z = arriving && time < .22 ? Math.sin(82 * time) * .095 : 0;
-        root.scale.setScalar(.75 + lift * .25);
+        root.scale.setScalar(markerScale * (.75 + lift * .25));
         root.position.y = .045 - .53 * (1 - lift);
         if (active) icon.position.y = .26 + .22 * Math.sin(time * 3.1 + index);
-        position.set(root.position.x, .045, root.position.z).project(camera);
+        position.set(root.position.x, .045, root.position.z).addScaledVector(front, baseRadius * markerScale).project(camera);
         const left = `${((position.x + 1) * 50).toFixed(2)}%`;
         const top = `${((1 - position.y) * 50).toFixed(2)}%`;
         const style = pins[index].style;
         if (style.getPropertyValue('--project-x') !== left) style.setProperty('--project-x', left);
         if (style.getPropertyValue('--project-y') !== top) style.setProperty('--project-y', top);
       });
-      view.clouds.position.x = Math.sin(time * .29) * .46;
       view.illuminated.color.set(world.glow).multiplyScalar(.85 + .31 * Math.sin(time * 3));
       if (flight && advance >= 1) finish();
     }
@@ -100,7 +102,8 @@ export function createIsland(options) {
           frame.addEventListener('pointermove', aim);
           frame.addEventListener('pointerleave', center);
         }
-        start({ camera, update, fps: 30, pause: finish, resize: (_width, _height, quality) => {
+        start({ camera, update, fps: 30, pause: finish, resize: (_width, height, quality) => {
+          markerScale = Math.min(.88, .5 + height / 1200);
           view.motes.count = Math.min(view.motes.instanceMatrix.count, [8, 18, 56][quality]);
         } });
       } catch { fallback(); }

@@ -5,7 +5,7 @@ import * as z from 'zod/v4/mini';
 import { WindRose } from '../../components/ui/Adventure';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import { HostLoading } from '../../components/ui/HostLoading';
-import { PlayerManualButton } from '../player/PlayerManual';
+import { PlayerManualButton } from '../player/PlayerManualButton';
 import { backend, isDemoMode } from '../../services/backend';
 import { applyTheme } from '../../themes/themes';
 import '../../styles/host.css';

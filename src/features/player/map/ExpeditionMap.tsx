@@ -6,7 +6,7 @@ import { effectsTier } from '../effects';
 import { stageHeading, stageName } from '../stageTitle';
 import { FittedStageTitle } from '../FittedStageTitle';
 import type { PlayerSafeStageView, PlayerSessionState, ThemeId } from '../../../types/domain';
-import { Island } from './Island';
+import { Island, markerRadius } from './Island';
 import { markers, pageStarts, type Marker } from './cartography';
 import { regionFor, type Region } from './regions';
 import type { IslandScene } from './scene';
@@ -123,11 +123,11 @@ function MapViewport({ name, nodes, scene, select, pending, paused, unlocked, th
         : status === 'AVAILABLE' ? { campus: Flag, manor: Flame, cyber: Radar, archive: ScrollText }[theme]
         : status === 'NAVIGATING' ? MapPin : Icon;
       return <button key={stage.id} type="button" data-stage={status} data-opened={unlocked.includes(stage.id)} className="map-pin"
-        style={{ left: `clamp(${point[0] / 6.4 - 2}%, var(--project-x, ${point[0] / 6.4}%), ${point[0] / 6.4 + 2}%)`,
-          top: `clamp(${point[1] / 4.4 - 3}%, var(--project-y, ${point[1] / 4.4}%), ${point[1] / 4.4 + 3}%)` }}
+        style={{ left: `clamp(20%, var(--project-x, ${point[0] / 6.4}%), 80%)`,
+          top: `min(var(--project-y, ${(point[1] + markerRadius) / 4.4}%), calc(100% - 40px))` }}
         disabled={pending || status === 'LOCKED'} onClick={() => select(node)} title={description} aria-label={description}>
+        <Landmark className="flat-landmark" size={stage.isFinalStage ? 43 : 34}/>
         <span>
-          <Landmark className="flat-landmark" size={stage.isFinalStage ? 43 : 34}/>
           <Icon size={status === 'CLEARED' ? 20 : 15} aria-hidden="true"/>
           <Reading>{stage.isFinalStage ? '終' : stage.orderIndex + 1}</Reading>
           {status === 'CLEARED' && <span className="cleared-label"><Reading>已過關</Reading></span>}

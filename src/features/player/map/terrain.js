@@ -3,6 +3,7 @@ import { fireflies, lake, pennant, wind } from './atmosphere.js';
 
 export const worldX = left => (left - 320) * .019;
 export const worldZ = top => (top - 220) * .024;
+export const baseRadius = .92;
 
 export function vignette() {
   const rgba = new Uint8Array(64 * 64 * 4);
@@ -193,7 +194,7 @@ export function populate(scene, map, layout, nodes, low, theme, world, clock, si
     scene.add(root);
     shadows.push([left + .12, .037, depth + .06, 2.9, 1, 2.5]);
     const sides = terminal ? 6 : theme === 'archive' ? 4 : 12;
-    mesh(root, new Three.CylinderGeometry(.78,.92,.2,sides), wood, 0,.115,0);
+    mesh(root, new Three.CylinderGeometry(.78,baseRadius,.2,sides), wood, 0,.115,0);
     mesh(root, new Three.CylinderGeometry(.73,.79,.12,sides), locked ? '#979896' : brass, 0,.26,0);
     const icon = new Three.Group();
     root.add(icon);
@@ -260,12 +261,7 @@ export function populate(scene, map, layout, nodes, low, theme, world, clock, si
     return { root, icon, active, id: stage.id };
   });
   batch(new Three.PlaneGeometry().rotateX(-Math.PI / 2), new Three.MeshBasicMaterial({ map: shade, color: '#371b10', transparent:true, depthWrite:false, opacity:.68 }), shadows);
-  const puff = new Three.IcosahedronGeometry(1,1);
-  if (fog.length) batch(puff, new Three.MeshStandardMaterial({color:'#aaa9a7', transparent:true, depthWrite:false, opacity:.55}), fog);
-  const clouds = batch(terminal ? cube : puff,new Three.MeshStandardMaterial({ color:campus ? '#fff3d6' : world.sky, flatShading:true, transparent:true, opacity:terminal ? .16 : .72, depthWrite:false }),
-    [[-5,1.4,-3.25],[4.95,1.3,4],[5.7,.9,-2.99],[-5.7,.8,3.52]].flatMap(([left,height,depth]) => [
-      [left,height,depth,.64,.4,.46],[left-.52,height-.11,depth,.58,.24,.33],[left+.5,height-.12,depth,.41,.21,.36],
-    ]));
+  if (fog.length) batch(new Three.IcosahedronGeometry(1,1), new Three.MeshStandardMaterial({color:'#aaa9a7', transparent:true, depthWrite:false, opacity:.55}), fog);
   const motes = fireflies(scene, clock, glow, low ? 18 : 56, 5, terminal);
-  return { objects, clouds, motes, illuminated };
+  return { objects, motes, illuminated };
 }

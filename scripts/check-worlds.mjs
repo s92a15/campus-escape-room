@@ -220,7 +220,8 @@ try {
       assert.equal(await page.locator('.map-pages button').last().isDisabled(), index === 4, label);
       const issues = await page.evaluate(() => {
         const failures = [];
-        const island = document.querySelector('.island').getBoundingClientRect();
+        const map = document.querySelector('.island');
+        const island = map.getBoundingClientRect();
         const parts = [];
         for (const part of document.querySelectorAll('.map-pin, .map-pin small, .map-pin > span, .flat-landmark, .map-pages > *')) {
           const rect = part.getBoundingClientRect();
@@ -230,6 +231,12 @@ try {
           if (part.matches('button')) {
             if (rect.width < 44 || rect.height < 44) failures.push('undersized target');
             if (!part.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))) failures.push('obscured target');
+            if (part.matches('.map-pin')) {
+              const base = island.top + map.clientTop + part.offsetTop;
+              for (const label of part.querySelectorAll(':scope > span, :scope > small')) {
+                if (label.getBoundingClientRect().top < base + 1) failures.push('label covers landmark base');
+              }
+            }
           } else if (part.closest('.island')) parts.push(rect);
         }
         if (parts.some((box, index) => parts.slice(index + 1).some(other =>
