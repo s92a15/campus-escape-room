@@ -16,6 +16,7 @@ import { PrintableKitPage } from '../../features/printable-kit/PrintableKitPage'
 import { blankBlueprint, blankStage, draftKey } from '../../lib/blueprint';
 import { PlayPage, PlayerGame } from '../../features/player/PlayPage';
 import { JoinPage } from '../../features/player/JoinPage';
+import { PlayerManualPage } from '../../features/player/PlayerManual';
 import { loadPlayerSession, savePlayerSession } from '../../features/player/playerSession';
 import { startOfflineGame } from '../offlineGame';
 import { ProjectorPage } from '../../features/projector/ProjectorPage';
@@ -553,15 +554,17 @@ it('offers resume without requiring a new nickname and distinguishes a finished 
   expect(join).not.toHaveBeenCalled();
 });
 
-it.each([false, true])('opens the same read-only sample without joining or signing in (teacher: %s)', async teacher => {
+it.each([false, true])('offers the player manual without joining or signing in (teacher: %s)', async teacher => {
   const join = vi.spyOn(backend, 'joinRoom');
   const signIn = vi.spyOn(backend, 'signInHostWithEmail');
-  await act(async () => root.render(createElement(MemoryRouter, null, createElement(teacher ? HostLoginPage : JoinPage))));
-  await press('看範例劇本');
-  await act(async () => { await vi.dynamicImportSettled(); });
-  expect(container.text).toContain('百年校史館之謎');
-  expect(container.text).toContain('校門石碑');
-  expect(container.text).toContain('抵達後的謎題');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(Routes, null,
+    createElement(Route, { path: '/', element: createElement(teacher ? HostLoginPage : JoinPage) }),
+    createElement(Route, { path: '/manual', element: createElement(PlayerManualPage) })))));
+  expect(container.text).not.toContain('看範例劇本');
+  await press('玩家操作手冊');
+  expect(container.text).toContain('手冊內容準備中');
+  await press('返回');
+  expect(container.text).toContain(teacher ? '主持人後台' : '加入遊戲');
   expect(join).not.toHaveBeenCalled();
   expect(signIn).not.toHaveBeenCalled();
 });
@@ -619,7 +622,7 @@ it('offers an application and shows pending approval only after the account chec
   login.mockRejectedValueOnce({ code: 'invalid_credentials', message: 'Invalid login credentials' });
   login.mockResolvedValueOnce({ id: 'pending', name: '老師', email: 'test@school.invalid', isApproved: false, isAdmin: false });
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostLoginPage))));
-  expect(container.text).toMatch(/申請主持人帳號.*看範例劇本/);
+  expect(container.text).toMatch(/申請主持人帳號.*玩家操作手冊/);
   expect(container.text).not.toContain('等待管理者核准');
   await fire('input', element => element.id === 'host-email', 'test@school.invalid');
   await fire('input', element => element.id === 'host-password', 'fixture');
@@ -712,9 +715,73 @@ it('reopens the exact puzzle screen from disk while disconnected and keeps the c
       createElement(Route, { path: '/', element: createElement(JoinPage) }),
       createElement(Route, { path: '/play', element: createElement(PlayPage) })))));
   await act(async () => { await vi.dynamicImportSettled(); });
+  expect(container.text).toContain('重新開始');
+  expect(container.text).not.toContain(stage.questionContent);
+  await press('繼續遊戲');
   expect(container.text).toContain(stage.questionContent);
   expect(peek).not.toHaveBeenCalled();
   expect(remote).not.toHaveBeenCalled();
+});
+
+it.each(['link', 'scanner'])('offers a clean nickname form for a saved room via %s and joins as a new player', async source => {
+  const [blueprint] = await backend.listBlueprints();
+  const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
+    allowLateJoin: true, allowSplitTeam: false, timeLimitSec: 600 });
+  const session = await backend.joinRoom({ roomCode: room.roomCode, displayName: '小溪' });
+  savePlayerSession(session);
+  sessionStorage.setItem('join:name', '未送出的名字');
+  const url = `/?room=${room.roomCode}`;
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [source === 'link' ? url : '/'] },
+    createElement(Routes, null,
+      createElement(Route, { path: '/', element: createElement(JoinPage) }),
+      createElement(Route, { path: '/play', element: '已進入遊戲' })))));
+  if (source === 'scanner') {
+    await press('掃描房間 QR Code');
+    await advance(200);
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await act(async () => { camera.start.mock.lastCall?.[2](`https://game.test/#${url}`); });
+  }
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(container.text).toMatch(/小溪.*繼續遊戲.*重新開始/);
+  expect(container.find(element => element.id === 'player-name')).toBeUndefined();
+  await press('重新開始');
+  expect(container.find(element => element.id === 'room-code-input')?.value).toBe(room.roomCode);
+  expect(container.find(element => element.id === 'player-name')?.value).toBe('');
+  await fire('input', element => element.id === 'player-name', '小雨');
+  await submit();
+  expect(container.text).toContain('已進入遊戲');
+  expect(loadPlayerSession(room.id)?.playerId).not.toBe(session.playerId);
+  expect((await backend.peekRoomInfo(room.roomCode))?.players.map(player => player.displayName)).toEqual(['小溪', '小雨']);
+});
+
+it('offers only the scanned room and leaves the latest player alone until continue is chosen', async () => {
+  const [blueprint] = await backend.listBlueprints();
+  const create = () => backend.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
+    allowLateJoin: true, allowSplitTeam: false, timeLimitSec: 600 });
+  const first = await create();
+  const saved = await backend.joinRoom({ roomCode: first.roomCode, displayName: '小溪' });
+  savePlayerSession(saved);
+  const second = await create();
+  const open = async (code: string) => {
+    await act(async () => root.render(createElement(MemoryRouter, { key: code, initialEntries: [`/?room=${code}`] },
+      createElement(Routes, null,
+        createElement(Route, { path: '/', element: createElement(JoinPage) }),
+        createElement(Route, { path: '/play', element: '已進入遊戲' })))));
+    await act(async () => { await vi.dynamicImportSettled(); });
+  };
+  await open(second.roomCode);
+  expect(container.text).not.toMatch(/小溪|繼續遊戲|重新開始/);
+  expect(container.find(element => element.id === 'player-name')).toBeDefined();
+  const latest = await backend.joinRoom({ roomCode: second.roomCode, displayName: '小雨' });
+  savePlayerSession(latest);
+  await open(first.roomCode);
+  expect(container.text).toContain('小溪');
+  expect(container.text).not.toContain('小雨');
+  expect(loadPlayerSession()?.playerId).toBe(latest.playerId);
+  await press('繼續遊戲');
+  expect(container.text).toContain('已進入遊戲');
+  expect(loadPlayerSession()?.playerId).toBe(saved.playerId);
+  expect(loadPlayerSession(second.id)?.playerId).toBe(latest.playerId);
 });
 
 it.each(['ENDED', 'ARCHIVED'] as const)('stops the %s clock across refreshes even without endedAt', async status => {
@@ -816,7 +883,8 @@ it('explains the rules and roster, confirms leaving and keeps same-device resume
   expect(confirm).toHaveBeenCalledWith(expect.stringContaining('進度會保留'));
   expect(container.text).toContain('等待主持人開始');
   await press('離開房間');
-  expect(container.text).toContain('回到遊戲');
+  expect(container.text).not.toMatch(/回到遊戲|用其他房碼/);
+  expect(container.text).toContain('掃描房間 QR Code');
   expect(loadPlayerSession(room.id)).toEqual(session);
 });
 
@@ -1123,12 +1191,21 @@ it('routes QR help to the right team, including in the join dialog, and can undo
   await press('加入 QR／接續');
   const dialog = container.find(element => element.tagName === 'DIALOG' && element.text.includes('掃描加入或接續遊戲'));
   expect(dialog?.text).toContain(`${state.player.teamName} · ${stage.title}`);
+  await press('取消請求');
+  expect(container.text).not.toContain('掃碼解鎖求助');
+  const cancelled = await read();
+  expect(cancelled?.stages.find(item => item.id === stage.id)).toMatchObject({ status: 'NAVIGATING', helpRequested: false });
+  expect(cancelled?.totalScore).toBe(state.totalScore);
+  await act(async () => backend.requestArrivalHelp(session, stage.id));
+  await advance(1000);
   await press('協助抵達');
   expect(hostConfirmation('確認核准解鎖')?.text).toContain(`「${state.player.teamName}」的「${stage.title}」`);
   expect((await read())?.stages.find(item => item.id === stage.id)?.status).toBe('NAVIGATING');
   await exactButton('確認核准解鎖');
   expect((await read())?.stages.find(item => item.id === stage.id)?.status).toBe('SOLVING');
   expect(container.text).not.toContain('掃碼解鎖求助');
+  await backend.cancelArrivalHelp(room.id, state.participantId, stage.id);
+  expect((await read())?.stages.find(item => item.id === stage.id)?.status).toBe('SOLVING');
   await press('復原上次操作');
   await exactButton('確認復原');
   expect((await read())?.stages.find(item => item.id === stage.id)?.status).toBe('NAVIGATING');
@@ -1205,6 +1282,10 @@ it.each(['SOLO', 'TEAM'] as const)('%s 中途加入並加時後，玩家、控�
       const row = container.find(element => element.tagName === 'TR' && element.text.includes('晚到'));
       expect(row?.text.match(/已過關/g)).toHaveLength(index + 1);
       expect.soft(podium()?.text).toContain(`徽章 ${index + 1}/3`);
+      const unit = playMode === 'TEAM' ? '隊' : '人';
+      const progress = container.find(labelled('玩家進度'));
+      expect(progress?.text).toContain(`徽章 ${index + 1}/6完賽 ${index === 2 ? 1 : 0}/2 ${unit}`);
+      expect(progress?.text).toContain(`${stage.title}1/2 ${unit}`);
     }
   } finally {
     game.stop();
@@ -2231,7 +2312,9 @@ it('replaces the join prompt and live board with frozen final standings on the p
   expect(container.text).toContain('最終排行榜');
   expect(container.text).toContain(leaderboard[0].name);
   expect(container.text).toContain('42:00');
-  expect(container.text).not.toContain('掃描加入遊戲');
+  expect(container.text).not.toContain('掃描加入或接續遊戲');
+  expect(container.find(labelled('全場廣播'))).toBeUndefined();
+  expect(container.find(labelled('玩家進度'))).toBeUndefined();
 });
 
 it('keeps one camera through ten timer renders, uses the newest callback and stops on close', async () => {
@@ -2420,4 +2503,77 @@ it('reports joined players, including idle players but excluding kicked players,
   expect(container.text).toContain('已加入 4 人');
   await advance(1000);
   expect(container.text).toContain('41:59');
+});
+
+it('投影統計涵蓋第十一隊，逐關排除重複、未通關和已離場的紀錄', async () => {
+  const state = await backend.getHostConsoleState(SEED_ROOM_ID);
+  const stage = state.room.blueprintSnapshot.stages[0];
+  const first = state.leaderboard[0];
+  state.leaderboard = Array.from({ length: 11 }, (_, index) => ({
+    ...first, participantId: `隊伍${index}`, name: `參賽隊伍${index}`,
+    clearedCount: index === 0 ? 4 : 1, isCompleted: index === 0,
+  }));
+  const row = { ...state.progress[0], stageId: stage.id };
+  state.progress = state.leaderboard.slice(1).map(entry => ({ ...row, participantId: entry.participantId, status: 'CLEARED' }));
+  state.progress.push(state.progress[0], { ...row, participantId: '已離場', status: 'CLEARED' },
+    { ...row, participantId: '隊伍1', stageId: state.room.blueprintSnapshot.stages[1].id, status: 'NAVIGATING' });
+  vi.spyOn(backend, 'getProjectorState').mockResolvedValue(state);
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_CODE}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomCode', element: createElement(ProjectorPage) })))));
+  expect(container.text).toContain('參賽隊伍9');
+  expect(container.text).not.toContain('參賽隊伍10');
+  const summary = container.find(labelled('玩家進度'));
+  expect(summary?.text).toContain('玩家進度32%徽章 14/44完賽 1/11 隊');
+  expect(summary?.text).toContain(`${stage.title}11/11 隊`);
+  expect(summary?.text).toContain(`${state.room.blueprintSnapshot.stages[1].title}1/11 隊`);
+});
+
+it('投影空班等候加入，沒有廣播時不留廣播列', async () => {
+  const state = await backend.getHostConsoleState(SEED_ROOM_ID);
+  vi.spyOn(backend, 'getProjectorState').mockResolvedValue({ ...state, players: [], leaderboard: [], broadcasts: [] });
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_CODE}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomCode', element: createElement(ProjectorPage) })))));
+  expect(container.find(labelled('玩家進度'))?.text).toBe('玩家進度0%等待隊伍加入');
+  expect(container.find(labelled('全場廣播'))).toBeUndefined();
+  expect(container.text).not.toMatch(/全員完賽|NaN|Infinity/);
+});
+
+it('投影廣播每兩行換頁，輪詢不打斷輪播，換新訊息與轉向時回到第一頁', async () => {
+  let measure!: (lines: number) => void;
+  vi.stubGlobal('getComputedStyle', () => ({ lineHeight: '28px' }));
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: (entries: { contentRect: { height: number } }[]) => void) {
+      measure = lines => callback([{ contentRect: { height: lines * 28 } }]);
+    }
+    observe() {}
+    disconnect() {}
+  });
+  const state = await backend.getHostConsoleState(SEED_ROOM_ID);
+  const content = '集合\n地點\n時間\n路線\n注意事項';
+  const message = { ...state.broadcasts[0], content };
+  const read = vi.spyOn(backend, 'getProjectorState').mockResolvedValue({ ...state, broadcasts: [message] });
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_CODE}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomCode', element: createElement(ProjectorPage) })))));
+  const broadcast = () => container.find(labelled('全場廣播'))?.text;
+  act(() => measure(5));
+  expect(broadcast()).toBe(`${content}1/3`);
+  await advance(6000);
+  expect(broadcast()).toBe(`${content}2/3`);
+  await advance(6000);
+  expect(broadcast()).toBe(`${content}3/3`);
+  await advance(6000);
+  expect(broadcast()).toBe(`${content}1/3`);
+  await advance(11000);
+  act(() => measure(6));
+  await advance(5000);
+  expect(broadcast()).toBe(`${content}1/3`);
+  act(() => measure(4));
+  expect(broadcast()).toBe(`${content}1/2`);
+  await advance(6000);
+  expect(broadcast()).toBe(`${content}2/2`);
+  read.mockResolvedValue({ ...state, broadcasts: [{ ...message, id: 'new', content: '集合' }] });
+  await advance(3000);
+  act(() => measure(2));
+  await advance(12000);
+  expect(broadcast()).toBe('集合');
 });

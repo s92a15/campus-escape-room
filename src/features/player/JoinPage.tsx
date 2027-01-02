@@ -1,10 +1,10 @@
 import { Reading, ReadingName, ReadingTitle, useReading, ZhuyinButton } from '../../components/ui/Reading';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, ChevronDown, QrCode, Users, GraduationCap, UserRound, Ticket, WandSparkles } from 'lucide-react';
 import { SoundButton, WindRose } from '../../components/ui/Adventure';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
-import { SampleScript } from '../../components/ui/SampleScript';
+import { PlayerManualButton } from './PlayerManual';
 import { applyTheme, themeArt, THEMES } from '../../themes/themes';
 import { isDemoMode } from '../../services/backendConfig';
 import {
@@ -40,10 +40,39 @@ function enterGame(session: PlayerSession) {
   draftField('name', '');
 }
 
-async function cachedPlayer(code: string) {
-  const roomId = localStorage.getItem(`expedition:room:${code}`);
-  const session = roomId && loadPlayerSession(roomId);
-  if (session && (await import('../../services/offlineGame')).restoreGame(session)?.state.room.roomCode === code) return session;
+type SavedEntry = { kind: 'saved'; session: PlayerSession; name: string };
+type Entry = SavedEntry | { kind: 'checking' | 'join' | 'restart' };
+
+function indexedSession(code: string) {
+  try {
+    const roomId = localStorage.getItem(`expedition:room:${code}`);
+    return roomId ? loadPlayerSession(roomId) : null;
+  } catch { return null; }
+}
+
+async function lookupRoom(code: string, signal: AbortSignal, restart = false): Promise<SavedEntry | { kind: 'room'; info: RoomInfo | null }> {
+  const local = !restart && indexedSession(code);
+  const cached = local && (await import('../../services/offlineGame')).restoreGame(local);
+  const fallback: SavedEntry | null = cached && !cached.closed && cached.state.room.roomCode === code && !['ENDED', 'ARCHIVED'].includes(cached.state.room.status)
+    ? { kind: 'saved', session: local, name: cached.state.player.displayName } : null;
+  if (fallback && navigator.onLine === false) return fallback;
+  try {
+    const { backend } = await import('../../services/backend');
+    const info = await backend.peekRoomInfo(code);
+    if (signal.aborted || !info || info.roomCode !== code) return { kind: 'room', info: null };
+    const session = !restart && loadPlayerSession(info.roomId);
+    if (session && !['ENDED', 'ARCHIVED'].includes(info.status)) {
+      const state = await backend.getPlayerState(info.roomId, session.sessionToken, signal);
+      if (!signal.aborted && state?.player.id === session.playerId && state.room.id === info.roomId && state.room.roomCode === code) {
+        return { kind: 'saved', session, name: state.player.displayName };
+      }
+      if (!signal.aborted) clearPlayerSession(session);
+    }
+    return { kind: 'room', info };
+  } catch (error) {
+    if (fallback) return fallback;
+    throw error;
+  }
 }
 
 function pendingResume(code: string, roomId = sessionStorage.getItem(`resume-room:${code}`)) {
@@ -55,10 +84,11 @@ function pendingResume(code: string, roomId = sessionStorage.getItem(`resume-roo
 export function JoinPage() {
   const [searchParams] = useSearchParams();
   const linkCode = searchParams.get('room')?.trim().toUpperCase();
-  return <JoinForm key={linkCode} linkCode={linkCode}/>;
+  const location = useLocation();
+  return <JoinForm key={`${location.key}:${linkCode}`} linkCode={linkCode} restartRoom={location.state?.restartRoom}/>;
 }
 
-function JoinForm({ linkCode }: { linkCode?: string }) {
+function JoinForm({ linkCode, restartRoom }: { linkCode?: string; restartRoom?: string }) {
   const reading = useReading();
   const navigate = useNavigate();
   const [roomCode, setRoomCode] = useState(() => linkCode === undefined ? cleanRoomCode(draftField('room')) : isRoomCode(linkCode) ? linkCode : '');
@@ -82,9 +112,13 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
   const [showPlayers, setShowPlayers] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
-  const [canReturn, setCanReturn] = useState(false);
   const [waiting, setWaiting] = useState(() => {
     try { return pendingResume(roomCode); } catch { return null; }
+  });
+  const [entry, setEntry] = useState<Entry>(() => {
+    if (!linkCode && roomCode && restartRoom === roomCode) return { kind: 'restart' };
+    if (!waiting && linkCode && roomCode && (loadPlayerSession() || indexedSession(roomCode))) return { kind: 'checking' };
+    return { kind: 'join' };
   });
   const [cancel, setCancel] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -102,45 +136,29 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
   }, [roomCode, displayName]);
 
   useEffect(() => {
-    const saved = loadPlayerSession();
-    if (!saved || linkCode || waiting || roomInfo) return;
-    const request = new AbortController();
-    async function checkSession(session: PlayerSession) {
-      const [{ backend }, { computeRemainingSeconds }] = await Promise.all([
-        import('../../services/backend'), import('../../lib/gameLogic'),
-      ]);
-      const state = await backend.getPlayerState(session.roomId, session.sessionToken, request.signal)
-        .catch(async () => {
-          if (request.signal.aborted) return null;
-          const cached = (await import('../../services/offlineGame')).restoreGame(session);
-          return cached && !cached.closed ? { ...cached.state, serverNowMs: Date.now() + cached.offset } : null;
-        });
-      if (!request.signal.aborted) setCanReturn(!!state && state.player.id === session.playerId && state.room.id === session.roomId
-        && !state.isCompleted && !['ENDED', 'ARCHIVED'].includes(state.room.status)
-        && computeRemainingSeconds(state.room, state.serverNowMs) > 0);
-    }
-    void checkSession(saved).catch(() => {});
-    return () => request.abort();
-  }, [linkCode, waiting, roomInfo]);
+    applyTheme('campus');
+    return () => controller.current?.abort();
+  }, []);
 
   useEffect(() => {
-    applyTheme('campus');
-    const current = new AbortController();
-    controller.current = current;
-    if (linkCode && isRoomCode(linkCode)) {
-      void cachedPlayer(linkCode).then(session => {
-        if (!session || current.signal.aborted) return;
-        enterGame(session);
-        navigate('/play', { replace: true });
-      }).catch(() => setError('無法讀取本機進度，請確認瀏覽器允許儲存資料。'));
-    }
-    return () => controller.current?.abort();
-  }, [linkCode, navigate]);
+    if (entry.kind !== 'checking') return;
+    const request = new AbortController();
+    controller.current = request;
+    void lookupRoom(roomCode, request.signal).then(result => {
+      if (!request.signal.aborted) setEntry(result.kind === 'saved' ? result : { kind: 'join' });
+    }).catch(() => {
+      if (request.signal.aborted) return;
+      setEntry({ kind: 'join' });
+      setError('無法確認進度，請檢查連線後再試。');
+    });
+    return () => request.abort();
+  }, [entry.kind, roomCode]);
 
   function changeRoom(code: string) {
     if (roomCode === code) return;
     controller.current?.abort();
     setRoomCode(code);
+    setEntry({ kind: 'join' });
     setRoomError(undefined);
     if (displayName.trim()) setNameError(undefined);
     setTeamError(undefined);
@@ -191,8 +209,11 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
 
   const handleScan = (text: string) => {
     const code = scannedRoomCode(text);
-    changeRoom(code ?? '');
-    if (!code) setRoomError(`這不是房間 QR Code。${roomCodeError}`);
+    if (code) navigate(`/?room=${code}`, { replace: true });
+    else {
+      changeRoom('');
+      setRoomError(`這不是房間 QR Code。${roomCodeError}`);
+    }
   };
 
   useEffect(() => {
@@ -214,31 +235,17 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
     controller.current?.abort();
     controller.current = new AbortController();
     const { signal } = controller.current;
-    const cached = await cachedPlayer(roomCode);
+    const result = await lookupRoom(roomCode, signal, entry.kind === 'restart');
     if (signal.aborted) return;
-    if (cached) {
-      enterGame(cached);
-      navigate('/play', { replace: true });
+    if (result.kind === 'saved') {
+      setEntry(result);
       return;
     }
-    const { backend } = await import('../../services/backend');
-    const info = await backend.peekRoomInfo(roomCode);
-    if (signal.aborted) return;
-    if (!info || info.roomCode !== roomCode) {
+    const { info } = result;
+    if (!info) {
       setRoomInfo(null);
       setRoomError('找不到房間，請和老師確認房碼。');
       return;
-    }
-    const session = loadPlayerSession(info.roomId);
-    if (session) {
-      const state = await backend.getPlayerState(info.roomId, session.sessionToken, signal);
-      if (signal.aborted) return;
-      if (state?.player.id === session.playerId && state.room.roomCode === roomCode) {
-        enterGame(session);
-        navigate('/play', { replace: true });
-        return;
-      }
-      clearPlayerSession(session);
     }
     setRoomInfo(info);
     applyTheme(info.themeId);
@@ -266,6 +273,7 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
       return;
     }
     const params = prepareJoin({ roomCode, displayName, teamId, newTeamName }, info);
+    const { backend } = await import('../../services/backend');
     const joined = await backend.joinRoom(params);
     enterGame(joined);
     if (!signal.aborted) navigate('/play');
@@ -284,6 +292,7 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
 
   const canJoin = !roomInfo || roomInfo.status === 'WAITING' || (roomInfo.allowLateJoin && !['ENDED', 'ARCHIVED'].includes(roomInfo.status));
   const joining = canJoin && !showPlayers;
+  const showForm = !waiting && (entry.kind === 'join' || entry.kind === 'restart');
   const teamRequired = joining && roomInfo?.playMode === 'TEAM' && roomInfo.teamRule !== 'HOST_RANDOM';
   useEffect(() => {
     if (teamRequired) teamPrompt.current?.focus({ preventScroll: true });
@@ -316,10 +325,22 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
         <div className="join-sheet">
           <WindRose wax />
           <header className="join-intro">
-            <h2 className="ornament-title"><Reading>{waiting || showPlayers ? '接續遊戲' : teamRequired ? '選擇小隊' : '加入遊戲'}</Reading></h2>
+            <h2 className="ornament-title"><Reading>{entry.kind === 'saved' ? '找到遊戲紀錄' : waiting || showPlayers ? '接續遊戲' : teamRequired ? '選擇小隊' : '加入遊戲'}</Reading></h2>
           </header>
 
-          {!waiting && <form noValidate onSubmit={event => { event.preventDefault(); if (joining) void handleJoin(); }}>
+          {entry.kind === 'checking' && <p role="status"><Reading>正在確認遊戲紀錄…</Reading></p>}
+          {entry.kind === 'saved' && <section className="grid gap-3 text-center">
+            <p className="wrap-anywhere"><Reading>房間 {roomCode} · </Reading><ReadingName>{entry.name}</ReadingName></p>
+            <button type="button" className="btn-primary" onClick={() => {
+              enterGame(entry.session);
+              navigate('/play', { replace: true });
+            }}><Reading>繼續遊戲</Reading><ArrowRight size={21}/></button>
+            <button type="button" className="btn-outline" onClick={() => {
+              draftField('name', '');
+              navigate('/', { replace: true, state: { restartRoom: roomCode } });
+            }}><Reading>重新開始</Reading></button>
+          </section>}
+          {showForm && <form noValidate onSubmit={event => { event.preventDefault(); if (joining) void handleJoin(); }}>
           <fieldset disabled={busy} className="join-form">
             {!roomInfo && <button type="button" className="btn-outline scan-button" onClick={() => setScannerOpen(true)}>
               <QrCode size={23} /><Reading>掃描房間 QR Code</Reading>
@@ -442,8 +463,7 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
               </button>
             )}
             {joining && <div className="join-resume">
-              {canReturn && !roomInfo && <button type="button" className="entry-link" onClick={() => navigate('/play')}><Reading>回到遊戲</Reading></button>}
-              <button type="button" className="entry-link" onClick={() => handleJoin(true)}><Reading>{canReturn && !roomInfo ? '用其他房碼' : '用房碼找回進度'}</Reading></button>
+              <button type="button" className="entry-link" onClick={() => handleJoin(true)}><Reading>用房碼找回進度</Reading></button>
             </div>}
           </fieldset>
           </form>}
@@ -456,7 +476,7 @@ function JoinForm({ linkCode }: { linkCode?: string }) {
               <Reading>{cancel ? '取消中…' : '選錯了，取消申請'}</Reading>
             </button>
           </section>}
-          {!waiting && !roomInfo && <div className="join-sample"><Reading>沒有代碼？</Reading><SampleScript /></div>}
+          {showForm && !roomInfo && <div className="join-manual"><PlayerManualButton /></div>}
         </div>
       </main>
 

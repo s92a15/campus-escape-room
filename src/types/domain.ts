@@ -491,6 +491,7 @@ export interface BackendAdapter {
   overrideForceClear(roomId: string, participantId: string, stageId: string): Promise<string | null>;
   undoOverride(roomId: string, rescueId: string): Promise<void>;
   requestArrivalHelp(session: PlayerSession, stageId: string): Promise<void>;
+  cancelArrivalHelp(roomId: string, participantId: string, stageId: string): Promise<void>;
   adjustParticipantScore(roomId: string, participantId: string, delta: number, note?: string): Promise<void>;
   kickPlayer(roomId: string, playerId: string): Promise<void>;
   listResumeRequests(roomId: string): Promise<ResumeEntry[]>;

@@ -81,3 +81,11 @@ export function regionFor(theme: ThemeId, page: number) {
 }
 
 export type Region = ReturnType<typeof regionFor>;
+
+export function landmarkSite(layout: Geography, pins: number) {
+  if (pins === 4) return { left: 320, top: 216, scale: 1 };
+  if (pins === 3) return layout.three[1][1] < 220
+    ? { left: 320, top: 288, scale: 1 } : { left: 320, top: 179, scale: .72 };
+  if (pins === 2) return { left: 331, top: 296, scale: 1 };
+  return { left: 457, top: 175, scale: 1 };
+}

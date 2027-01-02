@@ -120,14 +120,7 @@ button.fullscreen-button:not(:has(span)) { width: 44px; padding: 0; }
 .join-field :is(.field-input[aria-invalid='true'],.code-slots:has([aria-invalid='true'])) { outline: 2px solid var(--danger); outline-offset: 1px; }
 :is(.join-field,.app-dialog) .field-input::placeholder { color: color-mix(in srgb, var(--ink-muted) 85%, var(--surface-raised)); opacity: 1; font-weight: 400; }
 .join-field .field-input { font-size: 16px; font-weight: 550; }
-.join-sample { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; font-size: 15px; border-top: 1px dashed var(--border-strong); padding-top: 6px; }
-.sample-script h4 { font: 700 16px/1.5 var(--font-body); margin-block: 12px 4px; }
-.sample-script summary { min-height: 44px; padding-block: 9px; font-weight: 700; cursor: pointer; }
-.sample-script summary:focus-visible { outline: 2px solid var(--secondary); outline-offset: 2px; }
-.sample-script h3 { font-size: 23px; font-weight: 800; }
-.sample-script details { border-top: 1px dashed var(--border-strong); margin-top: 14px; }
-.sample-script summary { color: var(--secondary); font-size: 17px; }
-.sample-script ol { list-style: decimal inside; margin-top: 6px; }
+.join-manual { display: flex; justify-content: center; font-size: 15px; border-top: 1px dashed var(--border-strong); padding-top: 6px; }
 .join-form .scan-button, .join-form .enter-button { min-height: 53px; gap: 10px; }
 .join-form .scan-button { font-size: 17px; letter-spacing: .04em; color: var(--secondary); border-color: var(--secondary); }
 .join-form .enter-button {
@@ -210,7 +203,7 @@ details.returning-players { display: block; padding: 4px 10px; }
   .wax { width: 54px; top: -18px; }
   .join-form { gap: 11px; }
   .zhuyin-on .campus-art { height: clamp(132px, 17dvh, 180px); }
-  .zhuyin-on .join-sample { font-size: 14px; }
+  .zhuyin-on .join-manual { font-size: 14px; }
   .expedition-join[data-room='true'] .campus-art { display: none; }
   .expedition-join[data-room='true'] .join-world { margin-top: 14px; align-content: start; }
   .join-form .code-slots > div { min-height: 48px; }

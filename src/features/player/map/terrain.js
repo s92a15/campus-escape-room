@@ -1,8 +1,8 @@
 import Three from '../../../vendor/three.js';
 import { fireflies, lake, pennant, wind } from './atmosphere.js';
 
-const worldX = left => (left - 320) * .019;
-const worldZ = top => (top - 220) * .024;
+export const worldX = left => (left - 320) * .019;
+export const worldZ = top => (top - 220) * .024;
 
 export function vignette() {
   const rgba = new Uint8Array(64 * 64 * 4);
@@ -44,7 +44,7 @@ function beam(color, clock) {
   });
 }
 
-export function populate(scene, map, layout, nodes, low, theme, world, clock) {
+export function populate(scene, map, layout, nodes, low, theme, world, clock, site) {
   const { strata, brass, wood, accent: flagRed, glow } = world;
   const terminal = theme === 'cyber';
   const campus = theme === 'campus';
@@ -115,7 +115,7 @@ export function populate(scene, map, layout, nodes, low, theme, world, clock) {
   const tips = [];
   const pebbles = [];
   const grasses = [];
-  const clear = (left, top) => Math.hypot(left - 320, top - 220) > 78 && nodes.every(node => Math.hypot(left - node.point[0], top - node.point[1]) > 58);
+  const clear = (left, top) => Math.hypot(left - site.left, top - site.top) > 78 * site.scale && nodes.every(node => Math.hypot(left - node.point[0], top - node.point[1]) > 58);
   layout.groves.forEach(([left, top], index) => {
     for (let offset = 0; offset < (low ? 2 : 4); offset++) {
       const east = left + Math.cos(offset * 2.39) * 22;

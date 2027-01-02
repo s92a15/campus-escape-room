@@ -4,6 +4,7 @@ import { BadgeCheck, BookOpen, Castle, ChevronLeft, ChevronRight, Flag, Lock, Ma
 import { WindRose } from '../../../components/ui/Adventure';
 import { effectsTier } from '../effects';
 import { stageHeading, stageName } from '../stageTitle';
+import { FittedStageTitle } from '../FittedStageTitle';
 import type { PlayerSafeStageView, PlayerSessionState, ThemeId } from '../../../types/domain';
 import { Island } from './Island';
 import { markers, pageStarts, type Marker } from './cartography';
@@ -131,7 +132,7 @@ function MapViewport({ name, nodes, scene, select, pending, paused, unlocked, th
           <Reading>{stage.isFinalStage ? '終' : stage.orderIndex + 1}</Reading>
           {status === 'CLEARED' && <span className="cleared-label"><Reading>已過關</Reading></span>}
         </span>
-        <small><Reading>{caption}</Reading></small>
+        <small><FittedStageTitle>{caption}</FittedStageTitle></small>
       </button>;
     })}
   </div>;

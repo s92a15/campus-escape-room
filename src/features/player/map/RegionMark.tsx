@@ -1,5 +1,5 @@
 import type { ThemeId } from '../../../types/domain';
-import type { Region } from './regions';
+import { landmarkSite, type Region } from './regions';
 
 function CampusMark({ region }: { region: Region }) {
   const { wood, masonry, roof, brass, glow, foliage } = region.world;
@@ -128,10 +128,8 @@ const marks = { campus: CampusMark, manor: ManorMark, cyber: CyberMark, archive:
 export function RegionMark({ theme, region, pins }: { theme: ThemeId; region: Region; pins: number }) {
   const Mark = marks[theme];
   const ink = theme === 'manor' || theme === 'cyber' ? region.world.brass : region.world.wood;
-  const position = pins === 4 ? 'translate(320 216)' : pins === 3
-    ? (region.layout.three[1][1] < 220 ? 'translate(320 288)' : 'translate(320 179) scale(.72)')
-    : pins === 2 ? 'translate(331 296)' : 'translate(457 175)';
-  return <g transform={position} stroke={ink} strokeWidth="3.5" fill="none">
+  const { left, top, scale } = landmarkSite(region.layout, pins);
+  return <g data-flat="landmark" transform={`translate(${left} ${top}) scale(${scale})`} stroke={ink} strokeWidth="3.5" fill="none">
     <ellipse cy="34" rx="57" ry="10" fill={region.world.wood} opacity=".24" stroke="none"/>
     <Mark region={region}/>
   </g>;

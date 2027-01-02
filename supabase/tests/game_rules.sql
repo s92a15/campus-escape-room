@@ -175,6 +175,11 @@ begin
   v_state := public.rpc_get_player_state(v_team_room, v_token);
   if v_state#>>'{stages,1,helpRequested}' is distinct from 'true' or v_state#>>'{stages,1,locationNote}' is distinct from 'Library'
     or jsonb_array_length(v_state->'joinedNames') is distinct from 2 then raise exception 'missing arrival help or roster'; end if;
+  perform public.rpc_host_cancel_arrival_help(v_team_room, v_team, 'second');
+  perform public.rpc_host_cancel_arrival_help(v_team_room, v_team, 'second');
+  if not exists (select from public.stage_progress where room_id = v_team_room and participant_id = v_team
+    and stage_id = 'second' and status = 'NAVIGATING' and not help_requested) then raise exception 'cancel changed arrival'; end if;
+  perform public.rpc_request_arrival_help(v_team_room, v_token, 'second');
   v_rescue := public.rpc_host_rescue(v_team_room, v_team, 'second', 'arrive');
   if public.rpc_get_player_state(v_team_room, v_token)#>>'{stages,1,status}' is distinct from 'SOLVING'
     then raise exception 'arrival rescue failed'; end if;

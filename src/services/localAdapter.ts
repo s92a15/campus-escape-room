@@ -740,6 +740,18 @@ const local: BackendAdapter = {
     saveDb(db, roomId);
   },
 
+  async cancelArrivalHelp(roomId, participantId, stageId) {
+    const db = loadDb();
+    const room = db.rooms.find(item => item.id === roomId);
+    if (!room) throw new Error('找不到房間');
+    const blocked = hostRescueBlock(room.status);
+    if (blocked) throw new Error(blocked);
+    const progress = db.progress.find(row => row.roomId === roomId && row.participantId === participantId && row.stageId === stageId);
+    if (progress?.status !== 'NAVIGATING' || !progress.helpRequested) return;
+    progress.helpRequested = false;
+    saveDb(db, roomId);
+  },
+
   async overrideForceArrive(roomId, participantId, stageId) {
     return rescueStage(roomId, participantId, stageId, false);
   },
@@ -1393,6 +1405,7 @@ export const localAdapter: BackendAdapter = {
   overrideForceClear: serialized(local.overrideForceClear),
   undoOverride: serialized(local.undoOverride),
   requestArrivalHelp: serialized(local.requestArrivalHelp),
+  cancelArrivalHelp: serialized(local.cancelArrivalHelp),
   adjustParticipantScore: serialized(local.adjustParticipantScore),
   kickPlayer: serialized(local.kickPlayer),
   requestResume: serialized(local.requestResume),

@@ -58,15 +58,28 @@ try {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }, text);
+  async function keyboard(height, top) {
+    await page.evaluate(({ height, top }) => {
+      if (height) Object.defineProperties(visualViewport, {
+        height: { configurable: true, value: height }, offsetTop: { configurable: true, value: top },
+      });
+      else {
+        delete visualViewport.height;
+        delete visualViewport.offsetTop;
+      }
+      visualViewport.dispatchEvent(new Event('resize'));
+    }, { height, top });
+    await ready(height ? '.player-nav[hidden]' : '.player-nav:not([hidden])');
+  }
 
   async function check(name, selector, targets = []) {
     await ready(selector);
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
       await toggleFullscreen(page, name, true);
-      if (name.includes('map')) await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const errors = await page.evaluate(async ({ primary, screen }) => {
         await document.fonts.ready;
+        if (document.querySelector('.stage-title-text')) await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const failures = [];
         const scope = document.querySelector('dialog[open]') ?? document;
         const rect = element => element.getBoundingClientRect();
@@ -109,6 +122,10 @@ try {
         if (document.querySelector('.player-shell') && document.documentElement.scrollHeight > innerHeight + 1) failures.push('page scroll');
         for (const heading of visible('.lobby h1,.map-heading h1,.stage-page h1,.report-identity')) {
           if (heading.scrollWidth > heading.clientWidth + 1 || getComputedStyle(heading).textOverflow === 'ellipsis') failures.push('clipped player title');
+        }
+        for (const label of visible('.stage-page h1,.map-pin small')) {
+          const lines = parseFloat(getComputedStyle(label).lineHeight);
+          if (label.clientHeight > lines * 1.5 || label.scrollWidth > label.clientWidth + 1) failures.push('wrapped or clipped stage name');
         }
         if (screen === 'lobby' || screen === 'plain lobby') {
           const tools = visible('.lobby .sound-button,.lobby .zhuyin-button,.lobby .fullscreen-button');
@@ -236,6 +253,7 @@ try {
         current.blueprintSnapshot.introContent = '音樂快樂、銀行行走、重要重複、長大長短。';
         stages[0].choices.push('穿過長廊，繞過大操場後到音樂教室前面集合。');
         stages[1].arrivalCode = 'SCHOOL'.repeat(4);
+        stages[1].title = '穿過長廊尋找生態池旁消失的音樂教室';
         stages[1].acceptedAnswers = ['校園音樂教室'];
         stages[2].title = '圖書館長與消失的音樂教室之謎';
         stages[2].locationNote = '穿過圖書館二樓的長廊，在音樂教室旁尋找 QR Code。';
@@ -268,7 +286,7 @@ try {
   }
 
   await page.goto('https://game.test/');
-  const joinControls = ['.scan-button', '#player-name', '.enter-button', '.join-resume button', '.join-sample button'];
+  const joinControls = ['.scan-button', '#player-name', '.enter-button', '.join-resume button', '.join-manual button'];
   await check('default', '.zhuyin-button[role=switch][aria-checked=false]', joinControls);
   assert.deepEqual(downloads, []);
   rejectFont = true;
@@ -321,9 +339,9 @@ try {
   await check('missing fields', '#room-error', ['#room-error', '#name-error', '.enter-button']);
   await page.reload();
   await ready('.zhuyin-button[aria-checked=true] .reading');
-  await press('.join-sample button');
-  await check('sample', '.sample-script .reading');
-  await press('dialog[open] [aria-label="關閉視窗"]');
+  await press('.join-manual button');
+  await check('manual', '.player-manual .reading', ['.player-manual h1', '.atlas-page .btn-outline']);
+  await press('.atlas-page .btn-outline');
   await press('.code-heading button');
   await press('.join-form .entry-link');
   await check('resume', '#resume-list summary .reading', ['#resume-list summary', '#resume-list button:first-child', '.join-form .entry-link']);
@@ -376,8 +394,12 @@ try {
   const groups = await page.locator('.lobby-roster p').allInnerTexts();
   for (const [team, nickname] of expected) assert.ok(groups.some(row => row.startsWith(`${team}：`) && row.includes(nickname)));
   await page.goto('https://game.test/');
-  await check('return', '.join-resume button:nth-child(2) .reading', ['.join-resume button', '.enter-button']);
-  await press('.join-resume button:first-child');
+  await check('return', '.join-resume button .reading', ['.join-resume button', '.enter-button']);
+  assert.equal(await page.locator('.join-resume button').count(), 1);
+  const code = await page.evaluate(() => JSON.parse(localStorage.getItem('campus_escape_room_local_db_v1')).rooms[0].roomCode);
+  await page.goto(`https://game.test/#/?room=${code}`);
+  await check('saved game', '.join-sheet section .btn-primary .reading', ['.join-sheet section button']);
+  await press('.join-sheet section .btn-primary');
   await ready('.lobby .reading');
   await room('crowded');
   await check('crowded map', '.map-pin .reading', ['.map-pin', '.map-pages button']);
@@ -461,10 +483,27 @@ try {
   assert.match(await page.locator('.player-nav').textContent(), /徽章牆/);
   assert.equal(await page.locator('.map-pin[data-stage="NAVIGATING"], #arrival-code-input').count(), 0);
   await press('.map-pin[aria-label^="第 2 關"]');
-  await check('arrival code', '#arrival-code-input', ['.puzzle-note > p', '.hint-strip button', '.arrival-bar label']);
+  await check('arrival code', '#arrival-code-input', ['.stage-page h1', '.puzzle-note > p', '.hint-strip button', '.arrival-bar label']);
+  assert.equal(await page.locator('.answer-bar').count(), 0);
   await enter('#arrival-code-input', 'SCHOOL'.repeat(4));
   await check('long code', '#arrival-code-input', ['#arrival-code-input', '.arrival-bar .btn-primary']);
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.locator('#arrival-code-input').focus();
+  await keyboard(290, 36);
+  const exposed = element => {
+    const bounds = element.getBoundingClientRect();
+    return bounds.top >= visualViewport.offsetTop && bounds.bottom <= visualViewport.offsetTop + visualViewport.height
+      && [bounds.top + 2, bounds.bottom - 2].every(top => element.contains(document.elementFromPoint(bounds.left + bounds.width / 2, top)));
+  };
+  for (const selector of ['.stage-page h1', '#arrival-code-input', '.arrival-bar .btn-primary']) {
+    assert.ok(await page.locator(selector).evaluate(exposed), `${selector} covered during code entry`);
+  }
   await press('.arrival-bar .btn-primary');
+  await ready('#puzzle-answer-input');
+  assert.ok(await page.locator('.stage-page h1').evaluate(exposed), 'stage name covered after unlock');
+  await keyboard();
+  assert.equal(await panel.evaluate(element => element.scrollTop), 0);
+  assert.ok(await page.locator('.stage-page h1').evaluate(exposed), 'stage name covered after keyboard closes');
   await check('password', '#puzzle-answer-input', ['.puzzle-note > p', '.puzzle-hints > button', '.answer-bar label']);
   assert.equal(await page.locator('.answer-bar .code-slots > div').count(), 6);
   assert.equal(await page.locator('#puzzle-answer-input').inputValue(), '');
@@ -481,13 +520,7 @@ try {
     const slots = page.locator('.answer-bar .code-slots > div');
     const slotSizes = () => slots.evaluateAll(items => items.map(item => [item.offsetWidth, item.offsetHeight]));
     const before = await slotSizes();
-    await page.evaluate(({ height, top }) => {
-      Object.defineProperties(visualViewport, {
-        height: { configurable: true, value: height }, offsetTop: { configurable: true, value: top },
-      });
-      visualViewport.dispatchEvent(new Event('resize'));
-    }, { height, top });
-    await ready('.player-nav[hidden]');
+    await keyboard(height, top);
     assert.deepEqual(await slotSizes(), before);
     assert.ok(before.every(([width, height]) => width >= 44 && height >= 44));
     for (const selector of ['#puzzle-answer-input', '.answer-bar button']) {
@@ -497,12 +530,7 @@ try {
           && element.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
       }, { height, top }), `${width}px ${selector} obscured by keyboard`);
     }
-    await page.evaluate(() => {
-      delete visualViewport.height;
-      delete visualViewport.offsetTop;
-      visualViewport.dispatchEvent(new Event('resize'));
-    });
-    await ready('.player-nav:not([hidden])');
+    await keyboard();
   }
   const compose = (value, type, options) => page.locator('#puzzle-answer-input').evaluate((input, { value, type, options }) => {
     if (type === 'compositionstart') input.setSelectionRange(Math.max(0, input.value.length - 1), input.value.length);

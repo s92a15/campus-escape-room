@@ -8,7 +8,7 @@
 
 1. 前往 [Supabase](https://supabase.com/)，直接用 **GitHub 帳號登入**。
 2. 點擊 **New project**，選擇離台灣最近的區域（如 `Northeast Asia (Tokyo)` 或 `Southeast Asia (Singapore)`），設定資料庫密碼並建立專案。
-3. 進入 **SQL Editor**，依序執行尚未套用的 migration，直到 `000017`。若已套用到 `000016`，只需執行 `000017`，不要重跑舊檔：
+3. 進入 **SQL Editor**，依序執行尚未套用的 migration，直到 `000018`。若已套用到 `000017`，只需執行 `000018`，不要重跑舊檔：
    - [20261231000001_init_schema.sql](supabase/migrations/20261231000001_init_schema.sql)（建立資料表、Realtime、Storage Bucket `escape-media` 與 RLS 防作弊規則）
    - [20261231000002_game_rpcs.sql](supabase/migrations/20261231000002_game_rpcs.sql)（建立加入房間、安全讀取字數方格等 RPC）
    - [20261231000003_auth_host_trigger.sql](supabase/migrations/20261231000003_auth_host_trigger.sql)（主持人帳號建立流程）
@@ -26,6 +26,7 @@
    - [20270101000015_host_rescue_status.sql](supabase/migrations/20270101000015_host_rescue_status.sql)（依場次狀態限制主持人救援與調分。）
    - [20270101000016_player_sync.sql](supabase/migrations/20270101000016_player_sync.sql)（更新玩家狀態同步。）
    - [20270102000017_answer_cooldown.sql](supabase/migrations/20270102000017_answer_cooldown.sql)（先套用再部署前端。預設每連錯 3 次冷卻 20 秒，冷卻後重新計次，保留排行榜累計錯答。）
+   - [20270102000018_cancel_arrival_help.sql](supabase/migrations/20270102000018_cancel_arrival_help.sql)（先套用再部署前端。讓房間主持人取消掃碼解鎖請求，不改動關卡進度或分數。）
 
    選擇沒有進行中場次的時段升級。`000007` 會回填舊通關紀錄；舊資料只有累計暫停時間，無法精確還原完賽後才發生的暫停。舊關卡得分不會重算。部署後請主持人重新載入編輯器，避免舊頁面沿用分次儲存流程。
 
@@ -70,7 +71,14 @@ supabase functions deploy ai-copilot
 
 離線重整需要 HTTPS、正式建置的 `offline.js` 和同版 `assets/`，請一起部署完整的 `dist/`。第一次加入須先連網；玩家開啟遊戲後，裝置會保留身分、遊戲資料和待補送操作。不要清除網站資料或以無痕模式遊玩。圖片、音訊與 PDF 需允許跨來源下載才能預存；外部連結不保證離線可用。離線判題需要事先下載謎題、提示、解說與答案摘要，不適用於須保密試題的考試。
 
-驗收時請用同一個加入 QR Code 測試兩次：原裝置應直接回到遊戲；新裝置應先選名字，由主持人確認本人後核准。再於原遊戲裝置斷網、答題、重整、恢復連線，確認徽章保留，主持台分數只增加一次。換機前先連線送完舊裝置的進度，尚未上傳的操作不會自動移到另一台裝置。主持台超過 75 秒沒收到該隊任何玩家的更新便標示離線；關閉遊戲或把瀏覽器切到背景也可能觸發此提示。
+驗收時請使用同一個加入 QR Code：
+
+1. 在原裝置掃碼，確認畫面顯示該房間的暱稱。選 **重新開始**，確認回到首頁、房碼保留、暱稱已清空。先不要加入，再掃一次，選 **繼續遊戲**，確認原進度仍在。
+2. 在掃碼關卡請主持人協助解鎖。主持人選 **取消請求** 後，確認玩家仍在前往階段、分數不變，且可再次求助。
+3. 在原裝置斷網、答題、重整，再恢復連線。確認徽章保留，主持台分數只增加一次。
+4. 確認舊裝置已上傳所有進度，再用新裝置掃碼。選 **用房碼找回進度**，點自己的名字，由主持人確認本人後核准。尚未上傳的操作不會自動移到另一台裝置。
+
+主持台超過 75 秒沒收到該隊任何玩家的更新便標示離線；關閉遊戲或把瀏覽器切到背景也可能觸發此提示。
 
 1. 將本資料夾推送至 GitHub 新建立的 Repository（分支名稱 `main`）。
 2. 進入 GitHub Repository → **Settings → Pages**，在 **Source** 選擇 **GitHub Actions**。

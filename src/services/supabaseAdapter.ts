@@ -333,6 +333,12 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       checkError(await supabase.from('broadcasts').insert({ id: generateId('br'), room_id: roomId, content }));
     },
 
+    async cancelArrivalHelp(roomId, participantId, stageId) {
+      checkError(await supabase.rpc('rpc_host_cancel_arrival_help', {
+        p_room_id: roomId, p_participant_id: participantId, p_stage_id: stageId,
+      }));
+    },
+
     overrideForceArrive(roomId, participantId, stageId) {
       return rescue(roomId, participantId, stageId, 'arrive');
     },

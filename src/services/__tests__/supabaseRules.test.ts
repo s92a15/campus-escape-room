@@ -67,6 +67,7 @@ it.each([
   ['randomize', () => remote.randomizeTeams('room', 2)], ['broadcast', () => remote.sendBroadcast('room', 'hello')],
   ['arrive override', () => remote.overrideForceArrive('room', 'a', 'b')], ['clear override', () => remote.overrideForceClear('room', 'a', 'b')],
   ['undo rescue', () => remote.undoOverride('room', 'id')],
+  ['cancel arrival help', () => remote.cancelArrivalHelp('room', 'a', 'b')],
   ['request help', () => remote.requestArrivalHelp({ roomId: 'room', sessionToken: 'test', playerId: 'a' }, 'stage')],
   ['adjust', () => remote.adjustParticipantScore('room', 'a', 20)], ['kick', () => remote.kickPlayer('room', 'a')],
   ['projector', () => remote.getProjectorState('room')], ['peek', () => remote.peekRoomInfo('room')],

@@ -259,6 +259,11 @@ function RoomConsole({ roomId }: { roomId: string }) {
         <strong>{entry.name} · {stage.title}</strong>
         <button className="btn-outline" type="button" disabled={rescueDisabled} aria-describedby={rescueDisabled ? 'help-block' : undefined}
           onClick={() => rescue(entry, stage, false)}>協助抵達</button>
+        <button className="btn-outline" type="button" disabled={rescueDisabled} aria-describedby={rescueDisabled ? 'help-block' : undefined}
+          onClick={() => run(async () => {
+            await backend.cancelArrivalHelp(roomId, entry.participantId, stage.id);
+            await refresh();
+          })}>取消請求</button>
       </div>)}
     </section>}
   </>;

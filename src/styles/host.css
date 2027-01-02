@@ -221,7 +221,7 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 @media (min-width: 740px) {
   .rescue-label { display: none; }
 }
-.resume-queue > .help-request { grid-template-columns: minmax(0,1fr) auto; }
+.help-request strong { overflow-wrap: anywhere; }
 .app-dialog .resume-queue { margin-bottom: 14px; }
 .progress-matrix th button { text-align: left; white-space: normal; width: 100%; overflow-wrap: anywhere; }
 .progress-matrix .rank-medal { flex: none; }

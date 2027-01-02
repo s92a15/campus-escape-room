@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ReactNode } from 'react';
 import { createHashRouter, createRoutesFromElements, Navigate, Outlet, Route, RouterProvider } from 'react-router-dom';
 import { JoinPage } from './features/player/JoinPage';
+import { PlayerManualPage } from './features/player/PlayerManual';
 import { Reading, ReadingProvider } from './components/ui/Reading';
 import { HostLoading, type HostPage } from './components/ui/HostLoading';
 
@@ -24,6 +25,7 @@ const routes = createRoutesFromElements(
           </Suspense>
         </ReadingProvider>}>
           <Route path="/" element={<JoinPage />} />
+          <Route path="/manual" element={<PlayerManualPage />} />
           <Route path="/play" element={<PlayPage />} />
         </Route>
         <Route path="/host" element={hostPage('login', <HostLoginPage />)} />

@@ -1,5 +1,5 @@
 import { Reading, ReadingName, ReadingTitle, useReading, ZhuyinButton } from '../../components/ui/Reading';
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Award,
@@ -32,6 +32,7 @@ import { GameBackdrop } from './GameBackdrop';
 import { Report, StageReward, StarPool } from './Rewards';
 import { PlayerDisclosure } from './PlayerDisclosure';
 import { stageHeading } from './stageTitle';
+import { FittedStageTitle } from './FittedStageTitle';
 import { ExpeditionMap } from './map/ExpeditionMap';
 import './player.css';
 import { applyTheme } from '../../themes/themes';
@@ -209,14 +210,17 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
     ?? state.stages.find(stage => stage.status === 'SOLVING') ?? state.stages[0];
   const mapStages = sequential ? state.stages.filter(stage => stage.status === 'CLEARED' || stage === nextStage) : state.stages;
   const content = useRef<HTMLElement>(null);
-  useEffect(() => {
+  const codeKeyboardOpen = activeStage?.arrivalMode === 'LOCATION_CODE' && activeStage.status === 'NAVIGATING' && !!keyboardViewport;
+  useLayoutEffect(() => {
     content.current?.scrollTo?.(0, 0);
+  }, [activeTab, activeStage?.id, activeStage?.status, codeKeyboardOpen]);
+  useLayoutEffect(() => {
     setAnswerText('');
     setSelectedChoices([]);
     setArrivalCode('');
     setQrMode(null);
   }, [activeTab, activeStage?.id, activeStage?.status]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (activeStage?.status === 'AVAILABLE' || activeStage?.status === 'LOCKED') {
       setActiveTab(current => current === 'stage' ? 'map' : current);
     }
@@ -292,7 +296,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
       if (navigator.onLine === false) throw new Error('目前離線，無法送出通知。請直接向主持人出示此關畫面。');
       await refresh();
       await backend.requestArrivalHelp(session, activeStage.id);
-      setFeedback({ kind: 'ok', text: '已送出解鎖請求。' });
+      setFeedback(null);
       await refresh();
     })}><Reading>請主持人協助解鎖</Reading></button>
   );
@@ -497,7 +501,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
         {activeTab === 'stage' && activeStage && (
           <section className="stage-page flex flex-col gap-5">
             <h1 className="text-xl font-bold">
-              <ReadingTitle>{stageHeading(activeStage, activeStage.isFinalStage ? '最終關' : undefined)}</ReadingTitle>
+              <FittedStageTitle>{stageHeading(activeStage, activeStage.isFinalStage ? '最終關' : undefined)}</FittedStageTitle>
             </h1>
 
             {activeStage.status === 'CLEARED' ? (

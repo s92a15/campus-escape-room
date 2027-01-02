@@ -166,8 +166,30 @@ try {
           if (body.top - heading.bottom > 44 || footer.top - body.bottom > 44) errors.push('excess station whitespace');
           if (card.scrollWidth > card.clientWidth + 1) errors.push('wide station sheet');
         }
-        const qr = scope.querySelector('dialog[open] .desk-qr canvas,.qr-sign canvas');
+        const qr = scope.querySelector('dialog[open] .desk-qr canvas');
         if (qr && innerWidth >= 1024 && Math.min(qr.clientWidth, qr.clientHeight) <= 240) errors.push('small QR');
+        const board = scope.querySelector('.live-board');
+        if (board) {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const box = selector => scope.querySelector(selector).getBoundingClientRect();
+          const join = box('.qr-sign');
+          const ranking = box('.projection-ranking');
+          const progress = box('.class-progress');
+          const code = box('.qr-sign canvas');
+          if (Math.abs(code.width - code.height) > 1 || code.width < .75 * Math.min(join.width, join.height - 88)) errors.push('small or distorted projector QR');
+          if (innerWidth > innerHeight) {
+            const total = join.width + ranking.width + progress.width;
+            if (join.right > ranking.left || ranking.right > progress.left || [join, ranking, progress].some((panel, index) =>
+              Math.abs(panel.width - total * [.20, .48, .32][index]) > 1 || panel.top !== join.top)) errors.push('incorrect projector columns');
+          } else if (join.right > progress.left || Math.max(join.bottom, progress.bottom) > ranking.top || ranking.width < join.width + progress.width) {
+            errors.push('incorrect portrait projector layout');
+          }
+          const text = scope.querySelector('.broadcast-window p');
+          const line = parseFloat(getComputedStyle(text).lineHeight);
+          const pages = Math.ceil(Math.round(text.getBoundingClientRect().height / line) / 2);
+          if (box('.projection-broadcast').bottom > box('.projection header').top || Math.abs(box('.broadcast-window').height - 2 * line) > 1 ||
+              pages < 3 || !scope.querySelector('.projection-broadcast span')?.textContent.endsWith(`/${pages}`)) errors.push('incorrect broadcast paging');
+        }
         for (const code of scope.querySelectorAll('.desk-qr canvas, .desk-invite canvas')) {
           if (!code.clientWidth) continue;
           const image = code.getBoundingClientRect();
@@ -348,7 +370,9 @@ try {
   await click('關閉視窗');
   await click('發送廣播');
   await check('broadcast', ['textarea', '.btn-primary']);
-  await click('取消');
+  await enter('dialog[open] textarea', '請各隊留意集合時間。\n請慢走，勿奔跑。\n' + '圖書館前集合。'.repeat(30) + '\n記得帶上地圖。\n謝謝大家！');
+  await click('立即廣播');
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
   await check('more', [...clock, '.desk-more button:last-child'], async () => {
     if (await page.locator('.desk-more').count()) await click('更多');
     const before = await measure(['.desk-stats', '.progress-matrix', '.rescue']);
@@ -363,7 +387,14 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement.title || document.activeElement.className), '更多');
   await click('更多');
   await click('投影大螢幕看板');
-  await check('projector', ['.clock-plaque', '.qr-sign canvas', '.standings h2']);
+  await check('projector', ['.clock-plaque', '.projection-broadcast', '.qr-sign canvas', '.standings h2', '.class-progress h2']);
+  await page.waitForFunction(() => {
+    const windowBox = document.querySelector('.broadcast-window');
+    const text = windowBox.querySelector('p');
+    const offset = windowBox.getBoundingClientRect().top - text.getBoundingClientRect().top;
+    return document.querySelector('.projection-broadcast span')?.textContent.startsWith('2/') &&
+      Math.abs(offset - 2 * parseFloat(getComputedStyle(text).lineHeight)) < 1;
+  }, undefined, { timeout: 10000 });
   await page.goBack();
   await click('結束');
   await click('確認結束遊戲');

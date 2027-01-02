@@ -24,6 +24,11 @@ try {
     let draws = 0;
     let instances = 0;
     let previous;
+    const serialize = XMLSerializer.prototype.serializeToString;
+    XMLSerializer.prototype.serializeToString = function(element) {
+      if (element.matches?.('.island-art')) window.cleanTerrain = !element.querySelector('[data-flat], ellipse');
+      return serialize.call(this, element);
+    };
     const mode = localStorage.getItem('test-device');
     Object.defineProperty(navigator, 'hardwareConcurrency', { value: mode === 'full' ? 8 : mode === 'paper' ? 2 : 4 });
     Object.defineProperty(navigator, 'deviceMemory', { value: 8 });
@@ -160,6 +165,8 @@ try {
   const pinPositions = () => page.locator('.map-pin').evaluateAll(pins => pins.map(pin => [pin.offsetLeft, pin.offsetTop]));
   const flatPositions = await pinPositions();
   const island = await checkScene('map-light', '.island[data-ready=true]');
+  assert.ok(await page.evaluate(() => window.cleanTerrain), '2D landmark baked into the map');
+  assert.ok(await page.evaluate(() => !getComputedStyle(document.querySelector('.game-backdrop'), '::before').backgroundImage.includes('campus.svg')));
   assert.ok(island.width >= 720 && island.height >= 600 && island.width * island.height <= 750000);
   await page.evaluate(() => {
     for (let index = 0; index < 10; index++) window.stepWorld(180);

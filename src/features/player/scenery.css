@@ -19,7 +19,7 @@
   }
   .game-backdrop canvas { opacity: 0; transition: opacity .65s var(--expo); }
   .game-backdrop[data-live] canvas { opacity: 1; }
-  .expedition-join .game-backdrop::before { background-image: var(--night, var(--atlas)); background-size: cover; }
+  .expedition-join .game-backdrop::before, .player-shell:has(.map-section) .game-backdrop::before { background-image: var(--night, var(--atlas)); background-size: cover; }
   .expedition-join .game-backdrop::after {
     opacity: 1;
     background: radial-gradient(ellipse 36% 24% at 28% 29%, color-mix(in srgb,var(--bg) 85%,transparent), transparent),

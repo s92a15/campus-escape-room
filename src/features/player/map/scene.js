@@ -1,5 +1,7 @@
 import Three from '../../../vendor/three.js';
-import { populate } from './terrain.js';
+import { populate, worldX, worldZ } from './terrain.js';
+import { buildLandmark, miniatures } from './landmarks.js';
+import { landmarkSite } from './regions';
 import { runWorld } from './engine.js';
 export { createVista } from './vista.js';
 
@@ -83,7 +85,17 @@ export function createIsland(options) {
     image.onload = () => {
       try {
         map.needsUpdate = true;
-        view = populate(scene, map, layout, nodes, low, theme, world, clock);
+        const site = landmarkSite(layout, nodes.length);
+        view = populate(scene, map, layout, nodes, low, theme, world, clock, site);
+        const landmark = new Three.Group();
+        const scale = .36 * site.scale;
+        landmark.scale.setScalar(scale);
+        landmark.rotation.y = -.24;
+        landmark.position.set(worldX(site.left), .02 - .41 * scale, worldZ(site.top + 30 * site.scale));
+        const kit = miniatures(landmark, world, clock);
+        buildLandmark(landmark, kit, theme, world, clock);
+        kit.flush();
+        scene.add(landmark);
         if (!low) {
           frame.addEventListener('pointermove', aim);
           frame.addEventListener('pointerleave', center);

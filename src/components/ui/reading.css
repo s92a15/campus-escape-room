@@ -26,7 +26,7 @@
 .zhuyin-on .join-tools .btn-outline { min-height: 46px; white-space: nowrap; }
 .zhuyin-on .ornament-title { font-size: clamp(23px, 2vw, 27px); gap: 8px; }
 .zhuyin-on .ornament-title .reading { flex: none; white-space: nowrap; }
-.zhuyin-on .join-sample { font-size: 14px; }
+.zhuyin-on .join-manual { font-size: 14px; }
 .zhuyin-on .join-form .enter-button { min-height: 52px; }
 .zhuyin-on .game-logo h1 { font-size: clamp(32px, 9vw, 60px); }
 .zhuyin-on .ribbon { margin-top: .55em; }

@@ -5,7 +5,7 @@ import * as z from 'zod/v4/mini';
 import { WindRose } from '../../components/ui/Adventure';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import { HostLoading } from '../../components/ui/HostLoading';
-import { SampleScript } from '../../components/ui/SampleScript';
+import { PlayerManualButton } from '../player/PlayerManual';
 import { backend, isDemoMode } from '../../services/backend';
 import { applyTheme } from '../../themes/themes';
 import '../../styles/host.css';
@@ -233,7 +233,7 @@ export function HostLoginPage() {
             {isDemoMode ? '資料只存本機。共用裝置用完請登出。'
               : mode === 'signup' ? '信箱用於登入、驗證與重設密碼。勿填學生個資。' : '共用裝置用完請登出。'}
           </p>
-          {(mode === 'login' || mode === 'signup') && <SampleScript />}
+          {(mode === 'login' || mode === 'signup') && <PlayerManualButton />}
         </div>
       </main>
     </div>
