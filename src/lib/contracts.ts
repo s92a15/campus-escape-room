@@ -66,6 +66,7 @@ const playerStage = z.object({
   routeHints: z.array(z.object({ id: text, penaltyPoints: numeric, unlocked: flag, content: nullableText })),
   questionContent: nullableText,
   answerSlotCount: numeric,
+  numericAnswer: z.optional(flag),
   allowAnswerOverflow: flag,
   puzzleHints: z.array(z.object({
     ...hintFields, unlocked: flag, content: nullableText, imageUrl: z.optional(nullableText),
@@ -158,12 +159,14 @@ const blueprint = z.object({
     blueprintId: text, locationNote: text, routeRiddle: text, routeRiddleImageUrl: z.optional(text),
     routeHints: z.array(z.object({ id: text, content: text, penaltyPoints: numeric })),
     arrivalToken: text, arrivalCode: text, questionContent: text, acceptedAnswers: strings,
+    questionIdea: z.optional(text), questionDraft: z.optional(text),
     matchOptions: z.object({ ignoreCase: flag, ignoreWhitespace: flag, normalizeFullWidth: flag, ignorePunctuation: flag }),
     answerSlotCountOverride: z.nullable(numeric),
     puzzleHints: z.array(z.object({ ...hintFields, content: text, imageUrl: z.optional(text) })),
     explanation: text, storyFragment: text,
   })).check(z.minLength(1)),
   props: z.array(z.object({
+    isDesign: z.optional(flag),
     id: text, blueprintId: text, stageId: text, usageType: z.enum(['PRINTABLE_POSTER', 'DIGITAL_CLUE', 'BADGE']),
     title: text, clueSpec: strings, aspectRatio: z.enum(['3:4', '4:3', '1:1', '16:9']),
     textOverlayMode: z.enum(['NO_TEXT', 'BLANK_ZONE_OVERLAY']), overlayTitle: z.optional(text), overlayText: z.optional(text),

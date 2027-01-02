@@ -34,9 +34,9 @@ export function PropWorkshop({ blueprint, stage, prompt, preview, onPrompt, onUp
 
   return (
     <div className="flex flex-col gap-3 copilot-body">
-      {prompt && <>
+      {stageProps.some(prop => prop.isDesign) && <>
         <p className="question-note">{preview && '目前顯示本機範本。'}複製整段提示詞貼給生圖 AI，產出一張完整附件。核對線索與數量後，在下方上傳成品。</p>
-        <CopyPrompt label="道具附件提示詞" text={prompt}/>
+        <CopyPrompt label="道具附件提示詞" text={prompt} onChange={onPrompt}/>
       </>}
       <div className="question-row">
         <strong>本關道具（{stageProps.length}）</strong>
@@ -66,6 +66,13 @@ export function PropWorkshop({ blueprint, stage, prompt, preview, onPrompt, onUp
               </summary>
               <div className="flex flex-col gap-3 mt-3">
 
+              {!prop.isDesign && <label>道具提示詞 · {prop.title}
+                <textarea className="field-input" rows={4} value={prop.promptZh}
+                  onChange={event => updateOneProp(prop.id, { promptZh: event.target.value })}/>
+                {prop.promptEn && <textarea className="field-input" rows={3} aria-label={`英文提示詞 · ${prop.title}`} value={prop.promptEn}
+                  onChange={event => updateOneProp(prop.id, { promptEn: event.target.value })}/>}
+              </label>}
+
               <div className="flex flex-col gap-1">
                 <span className="text-xs text-[var(--ink-muted)]">文字顯示方式</span>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -78,7 +85,7 @@ export function PropWorkshop({ blueprint, stage, prompt, preview, onPrompt, onUp
                         : 'border-[var(--border-strong)]'
                     }`}
                   >
-                    純視覺線索無字
+                    依提示詞製圖
                   </button>
                   <button
                     type="button"

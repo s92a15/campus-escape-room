@@ -40,7 +40,7 @@ import type { PlayerSafeStageView, PlayerSessionState } from '../../types/domain
 import { clearPlayerSession, loadPlayerSession } from './playerSession';
 import { useKeyboardViewport } from './useKeyboardViewport';
 import { BadgeEmblem } from '../../components/ui/BadgeEmblem';
-import { CharacterSlotInput } from '../../components/ui/CharacterSlotInput';
+import { answerLabel, CharacterSlotInput } from '../../components/ui/CharacterSlotInput';
 import { QrScannerModal } from '../../components/ui/QrScannerModal';
 import { ImageLightbox } from '../../components/ui/ImageLightbox';
 import { AudioCluePlayer } from '../../components/ui/AudioCluePlayer';
@@ -803,7 +803,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
               key={activeStage.id}
               id="puzzle-answer-input"
               compact
-              label="輸入通關答案"
+              label={answerLabel(activeStage.answerSlotCount, activeStage.numericAnswer, activeStage.allowAnswerOverflow)}
               value={answerText}
               onChange={setAnswerText}
               slotCount={activeStage.answerSlotCount}

@@ -465,6 +465,8 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 .station-sheet footer span { display: flex; gap: 6px; min-width: 0; }
 .station-sheet footer svg { flex: none; margin-top: 3px; }
 .print-sheet { overflow-wrap: anywhere; }
+.prop-pages { display: contents; }
+.prop-instructions { line-height: 1.7; }
 .print-sheet > * { max-width: 100%; }
 @media screen {
   .kit-bar { display: grid; grid-template-columns: 150px minmax(0, 1fr) 170px; align-items: center; gap: 10px; }
@@ -491,6 +493,9 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
   .station-sheet .station-code { width: 100%; padding-block: 22mm; }
   .station-code p:last-child { font-size: 54pt; }
   .print-sheet.setup-checklist { display: block; break-inside: auto; }
+  .print-sheet.prop-instructions { break-inside: auto; }
+  .prop-pages .print-sheet:last-child { break-after: page; }
+  .prop-instructions h3 { break-after: avoid; }
   .setup-checklist .field-heading { font-size: 20pt; }
   .setup-checklist .checklist-items { margin-top: 6mm; }
   .setup-checklist[data-dense='false'] .checklist-items {

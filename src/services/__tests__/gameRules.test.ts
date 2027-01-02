@@ -24,7 +24,7 @@ async function fixture(params: Partial<CreateRoomParams> = {}, orderMode: GameBl
     routeHints: [{ id: 'route', content: 'here', penaltyPoints: 7 }],
     puzzleHints: [{ ...stage.puzzleHints[0], id: 'hint', penaltyPoints: 13, unlockDelaySec: 0 }],
   }));
-  await game.saveBlueprint({ ...seed, orderMode, stages, props: [], hasFinalStage: count === 3,
+  await game.saveBlueprint({ ...seed, orderMode, stages, props: seed.props.filter(prop => stages.some(stage => stage.id === prop.stageId)), hasFinalStage: count === 3,
     scoringConfig: { ...seed.scoringConfig, completionBonus: 50 } });
   const room = await game.createRoom({
     blueprintId: seed.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT', presetTeamNames: ['A', 'B'],

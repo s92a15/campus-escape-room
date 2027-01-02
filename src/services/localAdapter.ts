@@ -1021,6 +1021,7 @@ const local: BackendAdapter = {
         choices: canSeePuzzle ? s.choices : [],
         answerInputMode: s.answerInputMode,
         answerSlotCount: slotInfo.slotCount,
+        numericAnswer: /^\d+$/.test(s.acceptedAnswers[0]?.trim() ?? ''),
         allowAnswerOverflow: slotInfo.allowOverflow,
         puzzleHints: s.puzzleHints
           .slice()

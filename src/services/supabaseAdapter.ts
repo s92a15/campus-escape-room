@@ -224,6 +224,8 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         arrival_code: s.arrivalCode,
         arrival_input_mode: s.arrivalInputMode,
         question_content: s.questionContent,
+        question_idea: s.questionIdea ?? '',
+        question_draft: s.questionDraft ?? '',
         media_attachments: s.mediaAttachments,
         question_type: s.questionType,
         choices: s.choices,
@@ -250,6 +252,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
         overlay_text: p.overlayText ?? null,
         prompt_en: p.promptEn,
         prompt_zh: p.promptZh,
+        is_design: p.isDesign ?? false,
         negative_prompt: p.negativePrompt,
         status: p.status,
         file_url: p.fileUrl ?? null,
@@ -626,7 +629,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       if (error) throw new Error(`AI 服務請求失敗：${error.message || '請稍後再試。'}`);
       const failure = aiFailure.safeParse(data);
       if (failure.success) throw new Error(failure.data.message);
-      const result = parseSuggestions(data, req.field);
+      const result = parseSuggestions(data, req.field, systemPrompt, userPrompt);
       if (!result) throw new Error(invalidResponse);
       return {
         ...result, providerLabel: result.providerLabel ?? 'AI 助手',
@@ -720,6 +723,8 @@ function mapStageRow(row: Record<string, unknown>): StageBlueprint {
     arrivalCode: String(row.arrival_code ?? ''),
     arrivalInputMode: (row.arrival_input_mode as StageBlueprint['arrivalInputMode']) ?? 'BOXED',
     questionContent: String(row.question_content ?? ''),
+    questionIdea: String(row.question_idea ?? ''),
+    questionDraft: String(row.question_draft ?? ''),
     mediaAttachments: (row.media_attachments as StageBlueprint['mediaAttachments']) ?? [],
     questionType: (row.question_type as StageBlueprint['questionType']) ?? 'PASSWORD',
     choices: (row.choices as string[]) ?? [],
@@ -754,6 +759,7 @@ function mapPropRow(row: Record<string, unknown>): PropAsset {
     overlayText: row.overlay_text ? String(row.overlay_text) : undefined,
     promptEn: String(row.prompt_en ?? ''),
     promptZh: String(row.prompt_zh ?? ''),
+    isDesign: row.is_design === true,
     negativePrompt: String(row.negative_prompt ?? ''),
     status: (row.status as PropAsset['status']) ?? 'PROMPT_ONLY',
     fileUrl: row.file_url ? String(row.file_url) : undefined,

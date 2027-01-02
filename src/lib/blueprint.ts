@@ -1,4 +1,5 @@
 import { THEMES } from '../themes/themes';
+import { leaksAnswer, titleKey } from '../../supabase/functions/ai-copilot/puzzle';
 import type { GameBlueprint, PuzzleHint, StageBlueprint } from '../types/domain';
 import { generateArrivalToken, generateId, normalizeAnswer } from './gameLogic';
 
@@ -54,7 +55,7 @@ export function blueprintDescription(blueprint: GameBlueprint) {
 type StageSection = '關卡' | '抵達' | '題目' | '答案' | '提示';
 export type PublishIssue = { message: string } & (
   | { section: '劇本'; stage?: never; field: '標題' | '簡介' | '限時' | '新增關卡' }
-  | { section: StageSection; stage: StageBlueprint; field: '名稱' | '謎語' | '題目' | '暗號' | 'QR' | '答案' | '選項' | '提示' }
+  | { section: StageSection; stage: StageBlueprint; field: '名稱' | '謎語' | '題目' | '道具' | '暗號' | 'QR' | '答案' | '選項' | '提示' }
 );
 
 export function publishIssues(blueprint: GameBlueprint) {
@@ -62,6 +63,9 @@ export function publishIssues(blueprint: GameBlueprint) {
   const missing = (value: string, placeholder: string) => !value.trim() || value.trim() === placeholder;
   if (missing(blueprint.title, '全新校園密室劇本')) issues.push({ section: '劇本', field: '標題', message: '填寫劇本標題' });
   if (!blueprintDescription(blueprint)) issues.push({ section: '劇本', field: '簡介', message: '填寫劇本簡介' });
+  const spoilers = blueprint.stages.flatMap(stage => stage.acceptedAnswers).filter(answer => titleKey(answer).length >= 2);
+  if (leaksAnswer(blueprint.title, spoilers)) issues.push({ section: '劇本', field: '標題', message: '劇本標題洩漏正解' });
+  if (leaksAnswer(blueprint.description, spoilers)) issues.push({ section: '劇本', field: '簡介', message: '劇本簡介洩漏正解' });
   if (!Number.isInteger(blueprint.timeLimitSec / 60) || blueprint.timeLimitSec < 300 || blueprint.timeLimitSec > 14400) {
     issues.push({ section: '劇本', field: '限時', message: '設定限時（5–240 整數分鐘）' });
   }
@@ -71,18 +75,28 @@ export function publishIssues(blueprint: GameBlueprint) {
       issues.push({ stage, section, field, message: `第 ${stage.orderIndex + 1} 關 · ${task}` });
     };
     if (missing(stage.title, '第一關：起點線索') || /^新關卡 \d+$/.test(stage.title.trim())) add('關卡', '名稱', '填寫關卡名稱');
+    else if (blueprint.stages.some(other => other.id !== stage.id && titleKey(other.title) === titleKey(stage.title))) add('關卡', '名稱', '關卡名稱重複');
     if (missing(stage.routeRiddle, '請寫下引導玩家前往此關卡所在地的謎語。')) add('抵達', '謎語', '填寫目的地謎語');
     if (missing(stage.questionContent, '請輸入解謎題目內容。')) add('題目', '題目', '填寫題目');
+    if (!blueprint.props.some(prop => prop.stageId === stage.id && prop.usageType !== 'BADGE'
+      && (prop.promptZh.trim() || prop.promptEn.trim() || prop.fileUrl?.trim() || prop.overlayText?.trim()))) add('題目', '道具', '補上道具提示詞或成品');
     if (stage.arrivalMode === 'LOCATION_CODE' && missing(stage.arrivalCode.toUpperCase(), 'CODE')) add('抵達', '暗號', '設定地點暗號');
     if (stage.arrivalMode === 'QR_CODE' && !stage.arrivalToken.trim()) add('抵達', 'QR', '補上抵達 QR 或更換驗證方式');
     const answers = stage.acceptedAnswers;
+    const protectedAnswers = answers.filter(answer => titleKey(answer).length >= 2);
+    if (leaksAnswer(stage.title, protectedAnswers)) add('關卡', '名稱', '關名洩漏正解');
+    if (leaksAnswer(stage.routeRiddle, protectedAnswers)) add('抵達', '謎語', '抵達謎語洩漏正解');
+    if (stage.routeHints.some(hint => leaksAnswer(hint.content, protectedAnswers))) add('抵達', '謎語', '抵達提示洩漏正解');
+    if (leaksAnswer(stage.questionContent, protectedAnswers)) add('題目', '題目', '題目洩漏正解');
+    if (stage.puzzleHints.some(hint => leaksAnswer(hint.title + ' ' + hint.content, protectedAnswers))) add('提示', '提示', '提示洩漏正解');
     if (!answers.length || answers.some(answer => !normalizeAnswer(answer, stage.matchOptions))) add('答案', '答案', '設定正確答案');
     else if (answers.length === 1 && answers[0].trim() === '1234') add('答案', '答案', '更換預設答案 1234');
     if (stage.questionType !== 'PASSWORD' && (new Set(stage.choices).size < 2 || answers.some(answer => !stage.choices.includes(answer)))) {
       add('答案', '選項', '至少兩個選項，正解須在其中');
     }
     if (stage.questionType === 'SINGLE_CHOICE' && answers.length > 1) add('答案', '答案', '單選題只選一個正解');
-    if (stage.puzzleHints.some(hint => !hint.content.trim() && !hint.imageUrl)) add('提示', '提示', '補上或移除空白提示');
+    if (!stage.puzzleHints.length) add('提示', '提示', '新增解謎提示');
+    else if (stage.puzzleHints.some(hint => !hint.content.trim() && !hint.imageUrl?.trim())) add('提示', '提示', '補上或移除空白提示');
   }
   return issues;
 }

@@ -7,8 +7,14 @@ import { PlayerGame } from '../../features/player/PlayPage';
 import { reconcileSave } from '../../features/studio/BlueprintEditorPage';
 import { useAction } from '../../lib/useAction';
 import { localAdapter } from '../localAdapter';
+import { backend, isDemoMode } from '../backend';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('keeps the test UI on the local backend regardless of deployment settings', () => {
+  expect(isDemoMode).toBe(true);
+  expect(backend === localAdapter).toBe(true);
+});
 
 it('renders only the timeout ending at zero, returns to the map on extension and preserves a finished ending', async () => {
   const store = new Map<string, string>();

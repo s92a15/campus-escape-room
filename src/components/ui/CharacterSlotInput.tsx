@@ -3,6 +3,11 @@ import { useRef, useState } from 'react';
 import { useImeInput } from './useImeInput';
 import type { AnswerInputMode } from '../../types/domain';
 
+export function answerLabel(slots: number, numeric?: boolean, overflow?: boolean) {
+  if (!slots) return '輸入通關答案';
+  return `輸入通關答案 · ${slots} ${numeric ? '位數字' : '格文字'}${overflow ? '（可延伸）' : ''}`;
+}
+
 interface CharacterSlotInputProps {
   value: string;
   onChange: (next: string) => void;

@@ -1,4 +1,5 @@
 import { isReusableArt } from '../../supabase/functions/ai-copilot/art';
+import { mechanism, type PuzzleFacts } from '../../supabase/functions/ai-copilot/puzzle';
 import { incompleteProp, propInputs } from '../../supabase/functions/ai-copilot/contract';
 import { generateId } from '../lib/gameLogic';
 import { THEMES } from '../themes/themes';
@@ -97,7 +98,7 @@ function countScene(source: string) {
   const others = /海星|魚/.test(items.join('')) ? '貝殼、螃蟹、海草'
     : /花朵|葉片/.test(items.join('')) ? '蕨類、莓果、花苞'
     : /動物|兔|鳥|貓|狗|羽翼|長耳|尾巴/.test(source) ? '狐狸、松鼠、刺蝟、貓頭鷹' : '菱形、波紋、螺旋';
-  const details = source.match(/(?:[左中右]窗?\s*)?[\d一二兩三四五六七八九十]+\s*[隻頭尾匹顆朵棵個片]?\s*(?:[紅藍黃綠白黑]色)?(?:兔子?|鳥|貓|狗|海星|魚|蝴蝶|烏龜|星星|月亮|太陽|花|葉)/g);
+  const details = source.match(/(?:[左中右]窗?\s*)?[\d一二兩三四五六七八九十]+\s*[隻頭尾匹顆朵棵個片條]?\s*(?:[紅藍黃綠白黑]色)?(?:兔子?|小?鳥|貓|狗|海星|魚|蝴蝶|烏龜|星星|月亮|太陽|花|葉)/g);
   const windows = /三扇窗|三道光影|左.*中.*右/.test(source) ? '以三扇並排的窗戶為構圖。' : '';
   return windows + '畫出' + items.join('、') + '，混入' + others + '作為干擾。'
     + (details ? '畫面配置：' + details.join('、') + '。' : '');
@@ -109,6 +110,32 @@ export function propPromptInputs({ userPrompt, questionDraft }: PropPromptSource
   return inputs;
 }
 
+export function puzzleFacts(blueprint: GameBlueprint, stage: StageBlueprint): PuzzleFacts {
+  const assets = blueprint.props.filter(prop => prop.stageId === stage.id && prop.usageType !== 'BADGE');
+  return {
+    questionIdea: stage.questionIdea ?? '', questionContent: stage.questionContent, locationNote: stage.locationNote,
+    props: assets.flatMap(prop => [prop.promptZh || prop.promptEn, prop.overlayText ?? '', ...prop.clueSpec]).filter(Boolean),
+    acceptedAnswers: stage.acceptedAnswers,
+  };
+}
+
+export function designProps(blueprint: GameBlueprint, stage: StageBlueprint, prompt: string) {
+  const design = blueprint.props.find(prop => prop.stageId === stage.id && prop.isDesign);
+  if (design) return blueprint.props.map(prop => prop === design ? { ...prop, promptZh: prompt } : prop);
+  return [...blueprint.props, { ...printableProp(blueprint, stage, prompt), isDesign: true }];
+}
+
+export function textLayout(idea: string) {
+  const puzzle = mechanism(idea);
+  const { kind, labels } = puzzle;
+  if (kind === 'other' || kind === 'count') return '';
+  const subject = kind === 'books' ? '依原文順序並排書脊，書名首字清晰' : kind === 'order'
+    ? '每人一張同尺寸名牌，打散位置，不標正確順序' : '逐格繪製符號對照表，密文區使用完全相同的符號';
+  const lettering = puzzle.kind === 'table' && puzzle.pairs.length ? puzzle.pairs.map(([symbol, target]) => `「${symbol}」對應「${target}」`)
+    : labels.map(label => `「${label}」`);
+  return `${subject}。必要文字逐字保留：${lettering.join('、') || '依原文逐項標明'}。`;
+}
+
 export function questionPropPrompt(blueprint: GameBlueprint, stage: StageBlueprint, context: PropPromptSource): string {
   const { instruction, questionDraft, input } = propPromptInputs(context, stage.questionContent);
   const source = [...new Set([instruction, questionDraft, input].map(withoutSolution))].join('\n');
@@ -116,17 +143,18 @@ export function questionPropPrompt(blueprint: GameBlueprint, stage: StageBluepri
   const theme = THEMES[blueprint.themeId];
   const place = places.find(name => source.includes(name)) ?? places.find(name => stage.locationNote.includes(name));
   const style = isReusableArt(blueprint.styleAnchor) ? blueprint.styleAnchor : theme.description;
+  const lettering = textLayout(instruction);
   return [
     '繪製一張可直接列印的 A4 闖關道具附件，直式 3:4、300 dpi，正視平面構圖，四周保留安全邊界。',
     (place ? '場景：' + place + '。' : '') + theme.name + '風格，' + style.replace(/[。.]+$/, '') + '。',
-    kind === 'count' ? countScene(source) : '',
-    layouts[kind].scene,
-    '將背景、線索和干擾物整合在同一張成品中。不要文字、數字、浮水印、手、桌面或解答標記。',
+    !lettering && kind === 'count' ? countScene(source) : '',
+    lettering || layouts[kind].scene,
+    '將背景、線索和干擾物整合在同一張成品中。' + (lettering ? '不要多餘文字、' : '不要文字、數字、') + '浮水印、手、桌面或解答標記。',
   ].join('');
 }
 
 export function printableProp(blueprint: GameBlueprint, stage: StageBlueprint, prompt = '', title?: string): PropAsset {
-  const layout = layouts[propKind(stage.questionContent)];
+  const layout = textLayout(stage.questionIdea ?? '') ? { title: '文字線索卡', note: '逐字核對書名、人名或符號與位置。' } : layouts[propKind(stage.questionContent)];
   return {
     id: generateId('prop'), blueprintId: blueprint.id, stageId: stage.id,
     title: title || [stage.title, layout.title].filter(Boolean).join('｜'),

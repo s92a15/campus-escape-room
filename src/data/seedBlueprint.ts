@@ -85,7 +85,7 @@ export function createSeedBlueprint(ownerId = 'host_demo'): GameBlueprint {
       title: '生態池木棧道',
       locationNote: '生態池南側涼亭立柱下方',
       badgeConfig: { label: '水波密碼章', iconName: 'Waves', color: '#2E6F5E' },
-      routeRiddle: '沒有教室的屋頂，卻住著最安靜的居民；當微風吹過睡蓮與倒影，木頭鋪成的小路會帶你抵達。',
+      routeRiddle: '沒有教室的屋頂，卻住著最安靜的居民；當微風吹皺水面的倒影，木頭鋪成的小路會帶你抵達。',
       routeHints: [
         { id: 'rh_pond_1', content: '穿越穿堂往操場西側生態池的木頭平台走。', penaltyPoints: 5 },
       ],
@@ -168,7 +168,7 @@ export function createSeedBlueprint(ownerId = 'host_demo'): GameBlueprint {
       arrivalToken: 'qr_boss_demo_04',
       arrivalCode: 'BELL',
       arrivalInputMode: 'BOXED',
-      questionContent: '把你找到的線索連起來：館長留下的最後兩個字，代表這場百年慶典要守護的精神是什麼？（提示：兩個字，答案：傳承）',
+      questionContent: '館長留下的最後兩個字，代表這場百年慶典要守護的精神是什麼？',
       mediaAttachments: [],
       questionType: 'PASSWORD',
       choices: [],
@@ -230,6 +230,17 @@ export function createSeedBlueprint(ownerId = 'host_demo'): GameBlueprint {
       printNote: '上傳至本關題目附圖（手機放大檢視用）。',
     },
   ];
+
+  for (const [stage, promptZh] of [
+    [stages[0], '畫出校門的創校石碑與首屆畢業班的浮雕，保留右側校訓的拓印位置。'],
+    [stages[3], '畫出禮堂鐘樓與三枚相扣的徽章，讓手帳末頁留出兩個空格。'],
+  ] as const) {
+    props.push({
+      id: `prop_${stage.id}`, blueprintId: SEED_BLUEPRINT_ID, stageId: stage.id,
+      title: stage.title, usageType: 'PRINTABLE_POSTER', textOverlayMode: 'NO_TEXT', aspectRatio: '3:4',
+      clueSpec: [], promptZh, promptEn: '', negativePrompt: '', status: 'PROMPT_ONLY', printNote: stage.locationNote,
+    });
+  }
 
   return {
     id: SEED_BLUEPRINT_ID,

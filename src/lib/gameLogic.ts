@@ -297,8 +297,9 @@ export function buildPropImagePrompt(prop: Pick<PropAsset, 'promptZh' | 'aspectR
   const ratio = /(?:直式\s*|橫式\s*)?(?:3:4|4:3|1:1|16:9)/;
   const layout = aspectRatio === '3:4' ? promptZh : ratio.test(promptZh)
     ? promptZh.replace(ratio, aspectRatio) : `${promptZh}\n畫面比例為 ${aspectRatio}。`;
-  return textOverlayMode === 'BLANK_ZONE_OVERLAY'
-    ? `${layout}\n中央預留乾淨的空白區域以便疊字，圖中不要生成文字或數字。` : layout;
+  if (textOverlayMode !== 'BLANK_ZONE_OVERLAY') return layout;
+  const lettering = /書名|人名|名牌|對照表|必要文字|闖關題卡/.test(layout);
+  return `${layout}\n中央預留乾淨的空白區域以便疊字，${lettering ? '保留指定文字與符號，不加多餘文字' : '圖中不要生成文字或數字'}。`;
 }
 
 export function recordWrongAnswer(

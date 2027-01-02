@@ -1458,7 +1458,7 @@ it.each(['SOLO', 'TEAM'] as const)('%s 中途加入並加時後，玩家、控�
   const stages = blueprint.stages.slice(0, 3).map((stage, index) => ({
     ...stage, isFinalStage: index === 2, arrivalMode: 'SELF_CONFIRM' as const, baseScore: 100, firstBloodBonus: 20,
   }));
-  await backend.saveBlueprint({ ...blueprint, stages, props: [], hasFinalStage: true,
+  await backend.saveBlueprint({ ...blueprint, stages, props: blueprint.props.filter(prop => stages.some(stage => stage.id === prop.stageId)), hasFinalStage: true,
     scoringConfig: { ...blueprint.scoringConfig, completionBonus: 50 } });
   const room = await backend.createRoom({ blueprintId: blueprint.id, playMode, teamRule: 'PRESET_SELECT',
     presetTeamNames: ['先到', '晚到'], allowLateJoin: true, allowSplitTeam: false, timeLimitSec: 60 });
@@ -1512,7 +1512,7 @@ it.each(['SOLO', 'TEAM'] as const)('%s 中途加入並加時後，玩家、控�
 it('shows the actual finisher, separates bonuses and freezes the projector only when all entrants finish', async () => {
   const [blueprint] = await backend.listBlueprints();
   const [stage] = blueprint.stages;
-  await backend.saveBlueprint({ ...blueprint, stages: [stage], props: [], hasFinalStage: false,
+  await backend.saveBlueprint({ ...blueprint, stages: [stage], props: blueprint.props.filter(prop => prop.stageId === stage.id), hasFinalStage: false,
     scoringConfig: { ...blueprint.scoringConfig, completionBonus: 50 } });
   const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'TEAM', teamRule: 'PRESET_SELECT',
     presetTeamNames: ['空隊', '甲隊', '乙隊'], allowLateJoin: true, allowSplitTeam: false, timeLimitSec: 600 });
@@ -1653,14 +1653,14 @@ it('opens the missing field on its own stage from the publication checklist', as
   await fire('click', labelled('完整度檢查'));
   await act(async () => { await vi.dynamicImportSettled(); });
   expect(container.text).not.toContain('第 2 關 · 填寫題目');
-  expect(container.text).toContain('全劇本 · 必改 10 項 · 建議 2 項');
-  expect(container.text).toContain('第 2 關 · 必改 4 項 · 建議 1 項');
+  expect(container.text).toContain('全劇本 · 必改 14 項 · 建議 2 項');
+  expect(container.text).toContain('第 2 關 · 必改 6 項 · 建議 1 項');
   expect(container.text).not.toContain('待完成');
   await fire('click', labelled('第 2 關 · 填寫題目'));
   await fire('input', element => element.id === 'question-content', '第 2 關的問題');
   await exactButton('AI 助手');
   expect(container.find(labelled('第 2 關 · 填寫題目'))).toBeUndefined();
-  expect(container.text).toContain('第 2 關 · 必改 3 項');
+  expect(container.text).toContain('第 2 關 · 必改 5 項');
   expect(container.text).not.toContain('建議 2 項');
   await fire('click', labelled('第 1 關 · 設定正確答案'));
   expect(container.find(labelled('新增可接受答案'))).toBeDefined();
@@ -1733,8 +1733,54 @@ it('白話想法產生可編輯的題目，只在工坊複製一段完整提示�
   expect(container.find(question)?.value).toBe(first.questionContent);
   await fire('click', labelled('儲存劇本'));
   const saved = await backend.getBlueprint(blueprint.id);
-  expect(saved?.stages[0]).toEqual(first);
+  expect(saved?.stages[0]).toEqual({ ...first, questionIdea: instruction });
+  expect(saved?.props).toEqual(blueprint.props);
   expect(saved?.stages[1].questionContent).toBe('自己寫的第二關');
+});
+
+it('計數題自動建道具、推導正解；重進後原文與手修提示詞可編輯，試答不送到遊戲服務', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  const idea = '  從左到右計數，左窗3隻鳥、中窗4尾魚、右窗2隻貓，排成密碼。\n';
+  const input = (element: TestElement) => element.id === 'question-idea';
+  const prompt = labelled('道具附件提示詞');
+  const enter = async () => {
+    await openEditor(blueprint.id);
+    await exactButton('題目');
+    await act(async () => { await vi.dynamicImportSettled(); });
+  };
+  await enter();
+  await fire('input', input, idea);
+  await exactButton('AI 產生題目草稿');
+  expect(container.text).toContain('本關道具（1）');
+  expect(container.text).toContain('正解「342」');
+  const edited = `${container.find(prompt)?.value} 右下留白。`;
+  await fire('input', prompt, edited);
+  await fire('click', labelled('儲存劇本'));
+  const saved = await backend.getBlueprint(blueprint.id);
+  expect(saved?.stages[0]).toMatchObject({ questionIdea: idea, acceptedAnswers: ['342'], answerSlotCountOverride: 3 });
+  expect(saved?.props).toMatchObject([{ stageId: blueprint.stages[0].id, promptZh: edited }]);
+  await act(async () => root.render(null));
+  await enter();
+  expect(container.find(input)?.value).toBe(idea);
+  expect(container.find(prompt)?.value).toBe(edited);
+  const preview = () => container.find(labelled('玩家預覽'))?.text;
+  expect(preview()).toContain('3 位數字');
+  expect(preview()).not.toContain('342');
+  const submit = vi.spyOn(backend, 'submitAnswer');
+  for (const [answer, message] of [['123', '試答不符'], ['342', '試答正確']]) {
+    await fire('input', element => element.id === 'preview-answer', answer);
+    await exactButton('驗證試答');
+    expect(preview()).toContain(message);
+  }
+  expect(submit).not.toHaveBeenCalled();
+  await fire('input', prompt, '左窗5隻鳥、中窗4尾魚、右窗2隻貓');
+  expect(container.text).toContain('鳥數量應為 3');
+  await exactButton('重新生成道具');
+  expect(container.find(prompt)?.value).toContain('3隻鳥');
+  expect(container.text).not.toContain('鳥數量應為 3');
+  await fire('input', input, '修改想法');
+  expect(container.find(input)?.value).toBe('修改想法');
 });
 
 it('舊題和手寫題不代替 AI 草稿，原文與新草稿齊備後才產生道具', async () => {
@@ -1769,7 +1815,7 @@ it('舊題和手寫題不代替 AI 草稿，原文與新草稿齊備後才產生
   expect(prop).toMatchObject({ field: 'propPrompt', userPrompt: idea, questionDraft, stage: { questionContent: questionDraft } });
   expect(container.find(output)?.value).toContain('6 隻藍色海星');
   await fire('input', source, '新想法');
-  expect(container.find(output)).toBeUndefined();
+  expect(container.find(output)?.value).toContain('6 隻藍色海星');
   expect(propButton()?.attributes.has('disabled')).toBe(true);
   expect(assist).toHaveBeenCalledTimes(2);
 });
@@ -1827,11 +1873,11 @@ it('原地改寫與手動改題共用唯一提示詞，規劃道具保留當時�
   await exactButton('手動模式');
   const edited = '牆上的動物各藏了幾顆糖？';
   await fire('input', question, edited);
-  expect(container.find(output)?.value).not.toContain('金葉');
+  expect(container.find(output)?.value).toContain('金葉');
   assist.mockResolvedValueOnce({ suggestions: ['繪製整張糖果牆。'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false });
   await exactButton('AI 產生道具提示詞');
-  expect(assist).toHaveBeenCalledTimes(3);
-  expect(assist.mock.calls[2][0]).toMatchObject({ field: 'propPrompt', userPrompt: idea, questionDraft, stage: { questionContent: edited } });
+  expect(assist.mock.calls.map(([request]) => request.field)).toEqual(['questionContent', 'propPrompt', 'acceptedAnswers', 'propPrompt', 'acceptedAnswers']);
+  expect(assist.mock.calls[3][0]).toMatchObject({ field: 'propPrompt', userPrompt: idea, questionDraft, stage: { questionContent: edited } });
   expect(container.find(output)?.value).toBe('繪製整張糖果牆。');
   expect(container.find(question)?.value).toBe(edited);
   assist.mockResolvedValueOnce({ suggestions: ['一面古鐘'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false })
@@ -1841,11 +1887,12 @@ it('原地改寫與手動改題共用唯一提示詞，規劃道具保留當時�
   await exactButton('復原題目');
   expect(container.find(question)?.value).toBe(edited);
   expect(container.find(output)?.value).toBe('繪製整張糖果牆。');
-  expect(assist).toHaveBeenCalledTimes(5);
+  expect(assist).toHaveBeenCalledTimes(8);
   await fire('click', labelled('儲存劇本'));
   const saved = await backend.getBlueprint(blueprint.id);
-  expect(saved?.props).toHaveLength(1);
-  expect(saved?.props[0]).toMatchObject({ promptZh: propPrompt, textOverlayMode: 'NO_TEXT', aspectRatio: '16:9' });
+  expect(saved?.props).toHaveLength(2);
+  expect(saved?.props[0]).toMatchObject({ promptZh: '繪製整張糖果牆。', isDesign: true, textOverlayMode: 'NO_TEXT', aspectRatio: '16:9' });
+  expect(saved?.props[1].promptZh).toBe(propPrompt);
   expect(saved?.props[0].printNote).toMatch(/裁.*摺.*黏/);
 });
 
@@ -2219,6 +2266,7 @@ it('暗號與可接受答案仍由作者選擇，不自動覆寫遊戲規則', a
   draft.stages[0].arrivalMode = 'LOCATION_CODE';
   draft.stages[0].arrivalCode = 'CAMPUS';
   draft.stages[0].acceptedAnswers = ['1911'];
+  draft.stages[0].questionContent = '這是哪一年？';
   const blueprint = await backend.saveBlueprint(draft, 'insert');
   await openEditor(blueprint.id);
   await exactButton('抵達');

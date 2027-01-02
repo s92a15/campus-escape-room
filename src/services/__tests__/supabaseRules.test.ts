@@ -215,7 +215,7 @@ it.each(['scriptTitle', 'scriptDescription'] as const)('依已填關卡撰寫 %s
   const blueprint = createSeedBlueprint();
   const input = field === 'scriptTitle' ? blueprint.title : blueprint.description;
   blueprint.stages.push(blankBlueprint('owner').stages[0]);
-  client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['成稿'] }, error: null });
+  client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['石碑與生態池的百年來信'] }, error: null });
   await remote.runFieldAssist({ field, blueprint });
   const { userPrompt, systemPrompt } = client.functions.invoke.mock.calls[0][1].body;
   const payload = JSON.parse(userPrompt);
@@ -363,6 +363,28 @@ it.each([[' ', ''], ['A', ' A ']])('rejects invalid presets (%s, %s) before inse
   await expect(remote.createRoom({ playMode: 'TEAM', teamRule: 'PRESET_SELECT', presetTeamNames: [first, second],
     blueprintId: blueprint.id, allowLateJoin: true, allowSplitTeam: false })).rejects.toThrow(/隊伍/);
   expect(client.from).not.toHaveBeenCalledWith('room_sessions');
+});
+
+it('round-trips design inputs through the stage and asset rows, including legacy records', async () => {
+  const bp = createSeedBlueprint('owner');
+  const stage = bp.stages[2];
+  stage.questionIdea = '  原文\n保留空白  ';
+  stage.questionDraft = '最初草稿';
+  bp.props[0].isDesign = true;
+  bp.props[0].promptZh = '新道具提示詞';
+  client.rpc.mockResolvedValueOnce({ data: { ownerId: 'owner', createdAt: bp.createdAt, updatedAt: bp.updatedAt }, error: null });
+  await remote.saveBlueprint(bp);
+  const { p_blueprint, p_stages, p_props } = client.rpc.mock.calls[0][1];
+  expect(p_stages[2]).toMatchObject({ question_idea: stage.questionIdea, question_draft: stage.questionDraft });
+  expect(p_props[0]).toMatchObject({ is_design: true, prompt_zh: '新道具提示詞' });
+  delete p_stages[0].question_idea;
+  delete p_stages[0].question_draft;
+  client.from.mockReturnValueOnce({ select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
+    maybeSingle: () => ({ data: { ...p_blueprint, stages: p_stages, props: p_props }, error: null }) });
+  const saved = await remote.getBlueprint(bp.id);
+  expect(saved?.stages[0]).toMatchObject({ questionIdea: '', questionDraft: '' });
+  expect(saved?.stages[2]).toMatchObject({ questionIdea: stage.questionIdea, questionDraft: stage.questionDraft });
+  expect(saved?.props[0]).toMatchObject({ isDesign: true, promptZh: '新道具提示詞', stageId: stage.id });
 });
 
 it('passes the whole versioned graph to one atomic RPC and propagates rollback', async () => {

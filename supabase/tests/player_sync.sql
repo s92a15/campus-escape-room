@@ -21,7 +21,7 @@ begin
   values (room, room, fixture, 'SOLO', '{"orderMode":"SEQUENTIAL","stages":[
     {"id":"final","orderIndex":3,"isFinalStage":true},
     {"id":"gate","orderIndex":1,"questionContent":"Hidden","acceptedAnswers":["secret"]},
-    {"id":"tower","orderIndex":2}
+    {"id":"tower","orderIndex":2,"questionIdea":"Teacher only","questionDraft":"First draft","acceptedAnswers":["342"]}
   ]}');
   joined := public.rpc_join_room(' ' || upper(room) || ' ', 'Alpha');
   player := joined->>'playerId';
@@ -39,6 +39,8 @@ begin
   version_id := state->>'revision';
   if version_id is null or state#>>'{stages,0,status}' is distinct from 'AVAILABLE'
     or state#>>'{stages,1,status}' is distinct from 'LOCKED' or state#>>'{stages,2,status}' is distinct from 'LOCKED'
+    or state#>>'{stages,1,numericAnswer}' is distinct from 'true' or state#>>'{stages,1,answerSlotCount}' is distinct from '3'
+    or state#>'{stages,1}' ?| array['acceptedAnswers', 'questionIdea', 'questionDraft']
     or state#>>'{stages,0,questionContent}' is not null or state#>'{stages,0}' ? 'acceptedAnswers'
     or (select last_seen_at from public.players where id = player) is distinct from heartbeat
     then raise exception 'Initial projection or heartbeat throttle failed'; end if;

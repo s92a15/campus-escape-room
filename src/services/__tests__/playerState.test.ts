@@ -22,7 +22,9 @@ afterEach(() => {
 async function startGame() {
   const [blueprint] = await localAdapter.listBlueprints();
   const stage = blueprint.stages[0];
-  await localAdapter.saveBlueprint({ ...blueprint, stages: [stage], props: [], hasFinalStage: false });
+  stage.questionIdea = '教師筆記不可傳給玩家';
+  stage.questionDraft = '草稿不可傳給玩家';
+  await localAdapter.saveBlueprint({ ...blueprint, stages: [stage], props: blueprint.props.filter(prop => prop.stageId === stage.id), hasFinalStage: false });
   const room = await localAdapter.createRoom({
     blueprintId: blueprint.id, playMode: 'TEAM', teamRule: 'PRESET_SELECT', presetTeamNames: ['探險隊'],
     allowSplitTeam: false, allowLateJoin: false,
@@ -109,6 +111,10 @@ describe('player state RPC contract', () => {
     await localAdapter.verifyArrival(room.id, session.sessionToken, stage.id, { selfConfirm: true });
     const solving = await readBoth();
     expect(solving.stages[0].questionContent).toBe(stage.questionContent);
+    expect(solving.stages[0].numericAnswer).toBe(false);
+    expect(solving.stages[0]).not.toHaveProperty('questionIdea');
+    expect(solving.stages[0]).not.toHaveProperty('questionDraft');
+    expect(solving.stages[0]).not.toHaveProperty('acceptedAnswers');
     expect(solving.room.antiCheatConfig.cooldownThreshold).toBe(3);
     await localAdapter.submitAnswer(room.id, session.sessionToken, stage.id, stage.acceptedAnswers[0]);
     const finished = await readBoth();

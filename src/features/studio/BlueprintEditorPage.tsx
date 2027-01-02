@@ -13,6 +13,8 @@ import { readDraft } from './studioDraft';
 import { savedTime } from './studioTime';
 import { useStudioDraft } from './useStudioDraft';
 import { HintEditor } from './HintEditor';
+import { StageReview } from './StageReview';
+import { AnswerPreview } from './AnswerPreview';
 import { QuestionDesigner, type QuestionWork } from './QuestionDesigner';
 import type { LinkInputs } from './QuestionMedia';
 import { InlineAssist } from '../ai-assistant/InlineAssist';
@@ -39,6 +41,7 @@ type Section = typeof sections[number];
 type StageInputs = Partial<Record<'answer' | 'choice', string>> & LinkInputs;
 
 const targets = {
+  道具: '#stage-props',
   標題: '#script-title', 簡介: '#script-description', 限時: '#script-limit', 新增關卡: '.stage-index button',
   名稱: '#stage-title', 謎語: '#route-riddle', 題目: '#question-content', 暗號: '[aria-label="地點暗號"]',
   QR: '.editor-fields [aria-pressed="true"]', 選項: '[aria-label="新選項文字"]', 提示: '.hint-row:not([hidden]) textarea',
@@ -424,6 +427,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
             </>
           )}
           {activeStage && section === '抵達' && <>
+              {!activeStage.locationNote.trim() && <p className="question-note">尚無地點備註。請在「關卡」補上可見特徵，否則 AI 只能提供抽象引導。</p>}
               <div className="flex flex-col gap-2">
                 <InlineAssist blueprint={bp} stage={activeStage} field="routeRiddle" label="前往目的地謎語" htmlFor="route-riddle"
                   onApply={routeRiddle => updateStage({ routeRiddle })} />
@@ -491,13 +495,14 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
             onWork={patch => setQuestions(current => ({
               ...current, [activeStage.id]: { ...current[activeStage.id], ...patch },
             }))}
-            onQuestion={questionContent => updateStage({ questionContent })}
+            onStage={updateStage}
           />}
 
           {activeStage && section === '答案' && <div className="flex flex-col gap-3">
                 {activeStage.questionType === 'PASSWORD'
                   ? <InlineAssist blueprint={bp} stage={activeStage} field="acceptedAnswers" label="題型與正解"
-                    onApply={answers => updateStage({ acceptedAnswers: Array.from(new Set([...activeStage.acceptedAnswers, ...answers])) })} />
+                    onApply={answers => updateStage({ acceptedAnswers: Array.from(new Set([...activeStage.acceptedAnswers, ...answers])),
+                      ...(!activeStage.acceptedAnswers.length ? { answerSlotCountOverride: computeAnswerSlotCount(answers).slotCount } : {}) })} />
                   : <span className="text-sm font-semibold">題型與正解</span>}
                 <select
                   aria-label="題型"
@@ -727,6 +732,9 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                 qaReport={qaResult?.source === bp ? qaResult.report : null} qaLoading={qaLoading} onRunQa={handleRunQa} />
             </Suspense>
           )}
+          {(section === '劇本' || section === 'AI 助手') && <StageReview blueprint={bp} onChange={setBp}/>}
+          {section === 'AI 助手' ? bp.stages.map(stage => <StageReview key={stage.id} blueprint={bp} stage={stage} onChange={setBp}/>)
+            : section !== '劇本' && activeStage && <StageReview blueprint={bp} stage={activeStage} onChange={setBp}/>}
           </section>
         </main>
         <figure className="skin-proof surface-panel" aria-label="玩家預覽">
@@ -759,9 +767,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                   <p><Reading>{activeStage.questionContent.trim() || '尚未填寫題目'}</Reading></p>
                   {activeStage.mediaAttachments.map(item => item.type === 'image' &&
                     <img key={item.id} className="preview-clue" src={item.url} alt={item.title}/>)}
-                  {activeStage.questionType === 'PASSWORD'
-                    ? <p><Reading>{activeStage.answerInputMode === 'BOXED' && slotInfo?.slotCount ? `輸入答案 · ${slotInfo.slotCount} 格` : '輸入答案'}</Reading></p>
-                    : activeStage.choices.map(choice => <p className="preview-option" key={choice}><Reading>{choice}</Reading></p>)}
+                  <AnswerPreview stage={activeStage} key={JSON.stringify([activeStage.questionType, activeStage.choices, activeStage.acceptedAnswers, activeStage.matchOptions])}/>
                 </>}
               </>}
             </div>

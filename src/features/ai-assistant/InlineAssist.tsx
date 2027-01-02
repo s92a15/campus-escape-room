@@ -3,6 +3,8 @@ import { Sparkles } from 'lucide-react';
 import { errorMessage } from '../../lib/useAction';
 import { backend, isDemoMode } from '../../services/backend';
 import { fieldText } from '../../services/fieldAssist';
+import { answerPatch } from '../../services/stageReview';
+import { puzzleFacts } from '../../services/questionProps';
 import type { AiFieldAssistRequest, AiFieldAssistResult, GameBlueprint, StageBlueprint } from '../../types/domain';
 
 type AssistProps = {
@@ -68,6 +70,11 @@ export function InlineAssist(props: AssistProps) {
         return;
       }
       if (props.field === 'acceptedAnswers' || props.field === 'locationCode') {
+        if (props.field === 'acceptedAnswers' && !props.stage.acceptedAnswers.length) {
+          props.onApply(answerPatch(result, puzzleFacts(blueprint, props.stage)).acceptedAnswers);
+          setState({ kind: 'idle' });
+          return;
+        }
         const options = props.field === 'acceptedAnswers' ? result.answersDraft : result.suggestions;
         if (!options?.length) throw new Error('沒有可用的建議。');
         setState({ kind: 'choices', options });
@@ -87,7 +94,7 @@ export function InlineAssist(props: AssistProps) {
     }
   };
 
-  const action = field === 'acceptedAnswers' ? 'AI 補全答案' : field === 'locationCode' ? 'AI 建議'
+  const action = field === 'acceptedAnswers' ? (input.trim() ? 'AI 補全答案' : 'AI 推導正解') : field === 'locationCode' ? 'AI 建議'
     : field === 'puzzleHints' ? (input.trim() ? 'AI 改寫三段提示' : 'AI 生成三段提示')
     : input.trim() ? 'AI 改寫' : 'AI 生成';
   return <div className="field-assist">

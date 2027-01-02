@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, ClipboardCopy } from 'lucide-react';
 
-export function CopyPrompt({ label, text }: { label: string; text: string }) {
+export function CopyPrompt({ label, text, onChange }: { label: string; text: string; onChange?: (text: string) => void }) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   useEffect(() => { setStatus('idle'); }, [text]);
   useEffect(() => {
@@ -27,7 +27,8 @@ export function CopyPrompt({ label, text }: { label: string; text: string }) {
         <span aria-live="polite">{status === 'copied' ? '已複製' : '複製'}</span>
       </button>
     </div>
-    <textarea readOnly aria-label={label} className="field-input" rows={6} value={text} onFocus={event => event.currentTarget.select()}/>
+    <textarea readOnly={!onChange} aria-label={label} className="field-input" rows={6} value={text}
+      onChange={event => onChange?.(event.target.value)} onFocus={event => { if (!onChange) event.currentTarget.select(); }}/>
     {status === 'failed' && <p role="alert">無法自動複製，請選取提示詞後手動複製。</p>}
   </div>;
 }

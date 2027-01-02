@@ -678,6 +678,8 @@ function Dashboard() {
           </div>
 
           <SwitchControl checked={allowLateJoin} onChange={setAllowLateJoin} label="開賽後仍可加入" />
+          {createRoomBp?.props.some(prop => prop.usageType !== 'BADGE' && !prop.fileUrl) &&
+            <p role="status" className="question-note">部分道具尚未上傳成品。開房前請確認已按提示詞備妥實物或列印圖片。</p>}
           <p className="text-sm">發布後，修改劇本不影響本場。</p>
 
           {publishing && <div role="status">正在發布劇本並建立房間…<progress className="w-full" aria-label="建立房間中" /></div>}

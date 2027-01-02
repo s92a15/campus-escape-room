@@ -2,37 +2,36 @@ import { lazy, Suspense, useLayoutEffect, useRef, useState, type ComponentProps 
 import { PencilLine, Sparkles, Undo2 } from 'lucide-react';
 import { errorMessage, useAction } from '../../lib/useAction';
 import { backend, isDemoMode } from '../../services/backend';
-import { questionPropPrompt } from '../../services/questionProps';
-import type { PropPromptSource } from '../../types/domain';
+import { designProps, puzzleFacts, questionPropPrompt } from '../../services/questionProps';
+import { answerPatch } from '../../services/stageReview';
+import type { PropAsset, StageBlueprint } from '../../types/domain';
 import { AssistButton } from '../ai-assistant/InlineAssist';
 import { QuestionMedia } from './QuestionMedia';
 
 const PropWorkshop = lazy(() => import('../ai-assistant/AiCopilotPanel').then(module => ({ default: module.PropWorkshop })));
 const example = '我想讓學生找出圖書館窗戶上的三種動物，從左到右數一數，把數量排成三位數密碼。';
 
-type Action = 'draft' | 'rewrite' | 'prop';
+type Action = 'draft' | 'rewrite' | 'prop' | 'answer';
 
-interface QuestionDesign {
-  source?: PropPromptSource;
-  attachment?: { idea: string; question: string; prompt: string };
-}
-
-export interface QuestionWork extends QuestionDesign {
-  idea?: string;
+export interface QuestionWork {
   manual?: boolean;
-  draft?: QuestionDesign & { previous: string };
+  draft?: { previous: Pick<StageBlueprint, 'questionContent' | 'questionDraft' | 'acceptedAnswers' | 'answerSlotCountOverride'>; design?: PropAsset; generatedAnswer?: string };
 }
 
 interface QuestionDesignerProps extends Omit<ComponentProps<typeof QuestionMedia>, 'manual' | 'propPrompt'> {
   work: QuestionWork;
   onWork: (patch: QuestionWork) => void;
-  onQuestion: (value: string) => void;
+  onStage: (patch: Partial<StageBlueprint>) => void;
 }
 
-export function QuestionDesigner({ work, onWork, onQuestion, ...media }: QuestionDesignerProps) {
+export function QuestionDesigner({ work, onWork, onStage, ...media }: QuestionDesignerProps) {
   const { blueprint, stage, setBlueprint } = media;
-  const { idea = '', manual, draft, attachment } = work;
-  const source = work.source?.userPrompt === idea && stage.questionContent.trim() ? work.source : undefined;
+  const { manual, draft } = work;
+  const idea = stage.questionIdea ?? '';
+  const design = blueprint.props.find(prop => prop.stageId === stage.id && prop.isDesign);
+  const propPrompt = design?.promptZh ?? '';
+  const source = stage.questionDraft && idea.trim() && stage.questionContent.trim()
+    ? { userPrompt: idea, questionDraft: stage.questionDraft } : undefined;
   const [step, setStep] = useState<Action>('draft');
   const [error, setError] = useState('');
   const { pending, run } = useAction(failure => setError(errorMessage(failure)));
@@ -40,11 +39,30 @@ export function QuestionDesigner({ work, onWork, onQuestion, ...media }: Questio
   const question = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => () => { revision.current++; }, []);
 
-  function edit(patch: QuestionWork, text?: string) {
+  function edit(patch: Partial<StageBlueprint>) {
     revision.current++;
     setError('');
-    onWork(patch);
-    if (text !== undefined) onQuestion(text);
+    onStage(patch);
+  }
+
+  function editPrompt(prompt: string) {
+    revision.current++;
+    setError('');
+    setBlueprint(current => ({ ...current, props: designProps(current, stage, prompt) }));
+  }
+
+  function undo() {
+    if (!draft) return;
+    const { previous, design: saved } = draft;
+    edit({ questionContent: previous.questionContent, questionDraft: previous.questionDraft,
+      ...(!previous.acceptedAnswers.length && stage.acceptedAnswers.length === 1 && stage.acceptedAnswers[0] === draft.generatedAnswer
+        ? { acceptedAnswers: previous.acceptedAnswers, answerSlotCountOverride: previous.answerSlotCountOverride } : {}) });
+    setBlueprint(current => ({ ...current, props: current.props.flatMap(prop => {
+      if (prop.stageId !== stage.id || !prop.isDesign) return [prop];
+      if (saved) return [{ ...prop, promptZh: saved.promptZh }];
+      return prop.fileUrl ? [{ ...prop, isDesign: false }] : [];
+    }) }));
+    onWork({ draft: undefined });
   }
 
   function generate(action: Action) {
@@ -57,6 +75,8 @@ export function QuestionDesigner({ work, onWork, onQuestion, ...media }: Questio
       setStep(action);
       let context = source;
       let questionContent = stage.questionContent;
+      const previous = { questionContent, questionDraft: stage.questionDraft, acceptedAnswers: stage.acceptedAnswers,
+        answerSlotCountOverride: stage.answerSlotCountOverride };
       if (action !== 'prop') {
         const result = await backend.runFieldAssist({ field: 'questionContent', blueprint, stage,
           userPrompt: action === 'draft' ? idea : undefined });
@@ -64,25 +84,33 @@ export function QuestionDesigner({ work, onWork, onQuestion, ...media }: Questio
         questionContent = result.suggestions[0]?.trim();
         if (!questionContent) throw new Error('沒有收到題目草稿，請重試或改用手動模式。');
         context = idea.trim() ? { userPrompt: idea, questionDraft: questionContent } : undefined;
-        onWork({ draft: { previous: stage.questionContent, source: work.source, attachment }, source: context, attachment: undefined });
-        onQuestion(questionContent);
+        onWork({ draft: { previous, design } });
+        onStage({ questionContent, questionDraft: context?.questionDraft });
         question.current?.focus();
       }
       if (!context) return;
       setStep('prop');
-      const result = await backend.runFieldAssist({ field: 'propPrompt', blueprint, stage: { ...stage, questionContent }, ...context });
+      const updated = { ...stage, questionContent, questionDraft: context.questionDraft };
+      const result = await backend.runFieldAssist({ field: 'propPrompt', blueprint, stage: updated, ...context });
       checkRevision();
       const prompt = result.suggestions[0]?.trim();
       if (!prompt) throw new Error('沒有收到道具提示詞，請重試。');
-      onWork({ attachment: { idea, question: questionContent, prompt } });
+      const props = designProps(blueprint, updated, prompt);
+      setBlueprint(current => ({ ...current, props: designProps(current, updated, prompt) }));
+      if (updated.questionType !== 'PASSWORD' || updated.acceptedAnswers.length) return;
+      setStep('answer');
+      const next = { ...blueprint, props };
+      const answer = await backend.runFieldAssist({ field: 'acceptedAnswers', blueprint: next, stage: updated });
+      checkRevision();
+      const patch = answerPatch(answer, puzzleFacts(next, updated));
+      onStage(patch);
+      const undoDraft = action === 'prop' ? draft : { previous, design };
+      if (undoDraft) onWork({ draft: { ...undoDraft, generatedAnswer: patch.acceptedAnswers[0] } });
     });
   }
 
-  const current = attachment?.idea === idea && attachment.question === stage.questionContent ? attachment.prompt : undefined;
-  const propPrompt = current ?? (isDemoMode && source && source.questionDraft !== stage.questionContent
-    ? questionPropPrompt(blueprint, stage, source) : '');
   const toggle = <button type="button" className="question-action" aria-pressed={!!manual}
-    onClick={() => edit({ manual: !manual })}>
+    onClick={() => onWork({ manual: !manual })}>
     {manual ? <><Sparkles size={16}/>AI 引導模式</> : <><PencilLine size={16}/>手動模式</>}
   </button>;
 
@@ -94,14 +122,14 @@ export function QuestionDesigner({ work, onWork, onQuestion, ...media }: Questio
       </div>
       <p className="question-note" id="idea-help">用白話說說，玩家要在哪裡、觀察什麼、怎麼解題？</p>
       <textarea className="field-input" id="question-idea" aria-describedby="idea-help" rows={3} value={idea} placeholder={`例如：${example}`}
-        onChange={event => edit({ idea: event.target.value })}/>
+        onChange={event => edit({ questionIdea: event.target.value, questionDraft: undefined })}/>
       <div className="question-row">
-        <button type="button" className="question-action" onClick={() => edit({ idea: example })}>帶入範例</button>
+        <button type="button" className="question-action" onClick={() => edit({ questionIdea: example, questionDraft: undefined })}>帶入範例</button>
         <button type="button" className="btn-primary" disabled={!idea.trim() || pending} aria-busy={pending && step === 'draft'} onClick={() => generate('draft')}>
           <Sparkles size={16}/>{pending && step === 'draft' ? '正在產生草稿…' : 'AI 產生題目草稿'}
         </button>
       </div>
-      <p className="question-note">{isDemoMode ? '本機示範使用範本，不會呼叫 AI 模型。' : 'AI 先產生草稿，再依想法原文和草稿設計道具，分兩次呼叫 AI。'}</p>
+      <p className="question-note">{isDemoMode ? '本機示範使用範本，不會呼叫 AI 模型。' : 'AI 依序產生謎面、道具，並在正解空白時推導答案。每步驗證不符時最多重試一次，按實際呼叫計次。'}</p>
       {error && step === 'draft' && <p role="alert" className="text-[var(--danger)]">{error}</p>}
     </section>}
 
@@ -109,8 +137,7 @@ export function QuestionDesigner({ work, onWork, onQuestion, ...media }: Questio
       <div className="question-row">
         <h2 id="draft-heading">{manual ? '手動編輯題目' : <><span>2</span>編輯題目草稿</>}</h2>
         {manual && toggle}
-        {draft && <button type="button" className="question-action" onClick={() =>
-          edit({ draft: undefined, source: draft.source, attachment: draft.attachment }, draft.previous)}><Undo2 size={16}/>復原題目</button>}
+        {draft && <button type="button" className="question-action" onClick={undo}><Undo2 size={16}/>復原題目</button>}
       </div>
       <div className="field-assist">
         <label htmlFor="question-content">解謎題目內容</label>
@@ -118,8 +145,17 @@ export function QuestionDesigner({ work, onWork, onQuestion, ...media }: Questio
           pending={pending && step === 'rewrite'} error={step === 'rewrite' ? error : undefined} onClick={() => generate('rewrite')}/>
       </div>
       <textarea ref={question} className="field-input" id="question-content" rows={4} value={stage.questionContent}
-        placeholder="在這裡直接寫題目，或編輯 AI 草稿" onChange={event => edit({ attachment: undefined }, event.target.value)}/>
-      <p className="question-note">確認題目後，請到「答案」設定正解。</p>
+        placeholder="在這裡直接寫題目，或編輯 AI 草稿" onChange={event => {
+          const questionContent = event.target.value;
+          edit({ questionContent });
+          if (isDemoMode && source && questionContent.trim() && propPrompt === questionPropPrompt(blueprint, stage, source)) {
+            editPrompt(questionPropPrompt(blueprint, { ...stage, questionContent }, source));
+          }
+        }}/>
+      {stage.questionType === 'PASSWORD' && <p className="question-note" role="status">{pending && step === 'answer' ? '正在推導正解…'
+        : stage.acceptedAnswers.length ? `教師確認：正解「${stage.acceptedAnswers[0]}」。可到「答案」編輯或補充等價寫法。`
+        : '尚未確定正解，請教師確認題目與道具，再到「答案」推導或填寫。'}</p>}
+      {step === 'answer' && error && <p role="alert" className="entry-error">{error}</p>}
       <section id="stage-props" tabIndex={-1} aria-label="道具工坊">
         <div className="field-assist">
           <h3>道具工坊</h3>
@@ -127,10 +163,11 @@ export function QuestionDesigner({ work, onWork, onQuestion, ...media }: Questio
             error={step === 'prop' ? error : undefined} onClick={() => generate('prop')}/>
         </div>
         {!source && <p className="question-note">{manual && '請切換到「AI 引導模式」，'}先填寫「說想法」並產生題目草稿，才能設計道具提示詞。</p>}
+        {propPrompt && (!source || stage.questionContent !== source.questionDraft) && <p className="question-note">已保留現有道具，請核對是否符合最新想法與題目。</p>}
         {source && !propPrompt && !pending && !error && <p className="question-note">題目已修改，請按「AI 產生道具提示詞」更新道具。</p>}
         <Suspense fallback={<p role="status">正在載入道具工坊…</p>}>
-          <PropWorkshop blueprint={blueprint} stage={stage} prompt={propPrompt} preview={!current || isDemoMode}
-            onPrompt={prompt => edit({ attachment: { idea, question: stage.questionContent, prompt } })}
+          <PropWorkshop blueprint={blueprint} stage={stage} prompt={propPrompt} preview={isDemoMode}
+            onPrompt={editPrompt}
             onUpdateProps={update => setBlueprint(current => current.stages.some(item => item.id === stage.id)
               ? { ...current, props: update(current.props) } : current)}/>
         </Suspense>

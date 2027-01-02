@@ -84,6 +84,8 @@ export interface StageBlueprint {
   arrivalToken: string;
   arrivalCode: string;
   arrivalInputMode: AnswerInputMode;
+  questionIdea?: string;
+  questionDraft?: string;
   questionContent: string;
   mediaAttachments: MediaAttachment[];
   questionType: QuestionType;
@@ -100,6 +102,7 @@ export interface StageBlueprint {
 }
 
 export interface PropAsset {
+  isDesign?: boolean;
   id: string;
   blueprintId: string;
   stageId: string;
@@ -284,6 +287,7 @@ export interface PlayerSafeStageView {
   choices: string[];
   answerInputMode: AnswerInputMode;
   answerSlotCount: number;
+  numericAnswer?: boolean;
   allowAnswerOverflow: boolean;
   puzzleHints: PlayerSafeHint[];
   baseScore: number;
@@ -387,6 +391,7 @@ export interface PropPromptSource {
 
 export type AiFieldAssistRequest = {
   blueprint: GameBlueprint;
+  correction?: string;
   tone?: 'easy' | 'standard' | 'hard';
   userPrompt?: string;
 } & (
@@ -406,6 +411,7 @@ export interface AiFieldAssistResult {
   suggestions: string[];
   hintsDraft?: { title: string; content: string; unlockDelaySec: number; penaltyPoints: number }[];
   answersDraft?: string[];
+  derivation?: { certain: boolean; reasoning: string; evidence: string[] };
   note?: string;
 }
 

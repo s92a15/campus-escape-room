@@ -30,6 +30,14 @@ begin
     or (select jsonb_agg(stage) from public.stage_blueprints stage where blueprint_id = v_id) is distinct from v_stages
     or (select jsonb_agg(prop) from public.prop_assets prop where blueprint_id = v_id) is distinct from v_props
     then raise exception 'partial graph persisted'; end if;
+  v_stages := jsonb_set(jsonb_set(v_stages, '{0,question_idea}', '"  書名藏頭  "'), '{0,question_draft}', '"書脊的信"');
+  v_props := jsonb_set(jsonb_set(v_props, '{0,is_design}', 'true'), '{0,prompt_zh}', '"印上三個書名"');
+  v_saved := public.rpc_save_blueprint(v_header, v_stages, v_props, v_version);
+  v_version := (v_saved->>'updatedAt')::timestamptz;
+  if not exists (select from public.stage_blueprints where blueprint_id = v_id
+      and question_idea = '  書名藏頭  ' and question_draft = '書脊的信')
+    or not exists (select from public.prop_assets where stage_id = v_id and is_design and prompt_zh = '印上三個書名')
+    then raise exception 'question design did not survive save'; end if;
   v_saved := public.rpc_save_blueprint(v_header || '{"title":"Latest"}', v_stages, '[]', v_version);
   if (v_saved->>'updatedAt')::timestamptz <= v_version or exists (select from public.prop_assets where blueprint_id = v_id)
     then raise exception 'new revision or pruning failed'; end if;

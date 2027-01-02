@@ -22,6 +22,7 @@ function stageFields(stage: StageBlueprint, props: GameBlueprint['props']) {
     暗號: stage.arrivalMode === 'LOCATION_CODE' ? stage.arrivalCode : '',
     謎語: stage.routeRiddle,
     抵達提示: stage.routeHints.map(hint => hint.content).join('\n'),
+    說想法: stage.questionIdea ?? '',
     題目: stage.questionContent,
     附件: stage.mediaAttachments.map(item => item.title || item.type).join('、'),
     題型: { PASSWORD: '密碼題', SINGLE_CHOICE: '單選題', MULTI_CHOICE: '多選題' }[stage.questionType],
@@ -35,7 +36,7 @@ function stageFields(stage: StageBlueprint, props: GameBlueprint['props']) {
     徽章: stage.badgeConfig.label,
     解說: stage.explanation,
     故事片段: stage.storyFragment,
-    道具: props.filter(prop => prop.stageId === stage.id).map(prop => prop.title).join('、'),
+    道具: props.filter(prop => prop.stageId === stage.id).map(prop => `${prop.title}：${prop.promptZh || prop.promptEn}`).join('\n'),
   };
 }
 

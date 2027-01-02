@@ -27,7 +27,8 @@ afterEach(() => {
 async function createGame(mode: 'local' | 'supabase' = 'local') {
   const [blueprint] = await localAdapter.listBlueprints();
   const [first, second] = blueprint.stages;
-  await localAdapter.saveBlueprint({ ...blueprint, orderMode: 'SEQUENTIAL', stages: [first, second], props: [], hasFinalStage: false });
+  await localAdapter.saveBlueprint({ ...blueprint, orderMode: 'SEQUENTIAL', stages: [first, second],
+    props: blueprint.props.filter(prop => [first.id, second.id].includes(prop.stageId)), hasFinalStage: false });
   const room = await localAdapter.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
     allowSplitTeam: false, allowLateJoin: true });
   const session = await localAdapter.joinRoom({ roomCode: room.roomCode, displayName: '小樹' });

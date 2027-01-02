@@ -8,6 +8,7 @@ import { QrCodeCanvas } from '../../components/ui/QrCodeCanvas';
 import { WindRose } from '../../components/ui/Adventure';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import { HostLoading } from '../../components/ui/HostLoading';
+import { buildPropImagePrompt } from '../../lib/gameLogic';
 import '../../styles/host.css';
 
 export function PrintableKitPage() {
@@ -32,7 +33,6 @@ export function PrintableKitPage() {
   }
 
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
-  const printableProps = bp.props.filter((p) => p.usageType === 'PRINTABLE_POSTER');
 
   return (
     <div className="print-kit min-h-dvh">
@@ -84,36 +84,8 @@ export function PrintableKitPage() {
           </section>
         ))}
 
-        {/* 實體道具海報（含留白疊加繁體中文字） */}
-        {printableProps.map((prop) => (
-          <section
-            key={prop.id}
-            className={`print-sheet flex flex-col items-center justify-between gap-4 ${
-              prop.aspectRatio === '4:3' || prop.aspectRatio === '16:9' ? 'is-landscape' : ''
-            }`}
-          >
-            <div className="w-full flex items-center justify-between text-xs text-[var(--ink-muted)]">
-              <span>{bp.title} · 現場列印道具</span>
-              <span>{prop.aspectRatio}</span>
-            </div>
-            <div className="relative w-full flex-1 flex items-center justify-center border border-[var(--border)] bg-[var(--surface-muted)] overflow-hidden p-4">
-              {prop.fileUrl ? (
-                <img src={prop.fileUrl} alt={prop.title} className="max-w-full max-h-[650px] object-contain" />
-              ) : (
-                <p className="text-sm text-[var(--ink-muted)]">尚未上傳底圖</p>
-              )}
-              {prop.textOverlayMode === 'BLANK_ZONE_OVERLAY' && (prop.overlayTitle || prop.overlayText) && (
-                <div className="absolute inset-x-10 bottom-10 bg-white/95 text-[#172B2E] border-2 border-[#172B2E] p-5 text-left rounded-[4px]">
-                  {prop.overlayTitle && <h2 className="text-xl font-bold mb-2">{prop.overlayTitle}</h2>}
-                  {prop.overlayText && <p className="text-base leading-relaxed whitespace-pre-wrap">{prop.overlayText}</p>}
-                </div>
-              )}
-            </div>
-            <p className="text-xs text-[var(--ink-muted)] w-full text-left">佈置指引：{prop.printNote}</p>
-          </section>
-        ))}
+        <PropSheets blueprint={bp}/>
 
-        {/* 最後 1 頁：場地張貼檢核表 */}
         <section className="print-sheet setup-checklist flex flex-col gap-5" data-dense={bp.stages.length > 6}>
           <div>
             <h1 className="field-heading"><ClipboardCheck />場地張貼檢核表</h1>
@@ -138,4 +110,50 @@ export function PrintableKitPage() {
       </main>
     </div>
   );
+}
+
+export function PropSheets({ blueprint }: { blueprint: GameBlueprint }) {
+  return <>{blueprint.stages.map((stage, index) => {
+    const props = blueprint.props.filter(prop => prop.stageId === stage.id && prop.usageType !== 'BADGE');
+    if (!props.length) return null;
+    const heading = `第 ${index + 1} 關 · ${stage.title}`;
+    return <div className="prop-pages" key={stage.id}>
+      <section className="print-sheet prop-instructions">
+        <h2 className="field-heading">{heading} · 教師佈置用，請勿張貼</h2>
+        <p>地點：{stage.locationNote || '未填寫'}</p>
+        {props.map(prop => <div key={prop.id} className="mt-5 whitespace-pre-wrap">
+          <h3 className="font-bold">{prop.title} · {prop.fileUrl ? '已附成品' : '尚未上傳成品'}</h3>
+          <p>道具提示詞：{prop.promptZh ? buildPropImagePrompt(prop) : prop.promptEn || '未填寫'}</p>
+          {prop.printNote && <p>佈置指引：{prop.printNote}</p>}
+        </div>)}
+      </section>
+      {props.filter(prop => prop.fileUrl || prop.overlayText || prop.overlayTitle).map(prop => (
+          <section
+            key={prop.id}
+            className={`print-sheet flex flex-col items-center justify-between gap-4 ${
+              prop.aspectRatio === '4:3' || prop.aspectRatio === '16:9' ? 'is-landscape' : ''
+            }`}
+          >
+            <div className="w-full flex items-center justify-between text-xs text-[var(--ink-muted)]">
+              <span>{heading} · 現場列印道具</span>
+              <span>{prop.aspectRatio}</span>
+            </div>
+            <div className="relative w-full flex-1 flex items-center justify-center border border-[var(--border)] bg-[var(--surface-muted)] overflow-hidden p-4">
+              {prop.fileUrl ? (
+                <img src={prop.fileUrl} alt={prop.title} className="max-w-full max-h-[650px] object-contain" />
+              ) : (
+                <p className="text-sm text-[var(--ink-muted)]">尚未上傳底圖</p>
+              )}
+              {prop.textOverlayMode === 'BLANK_ZONE_OVERLAY' && (prop.overlayTitle || prop.overlayText) && (
+                <div className="absolute inset-x-10 bottom-10 bg-white/95 text-[#172B2E] border-2 border-[#172B2E] p-5 text-left rounded-[4px]">
+                  {prop.overlayTitle && <h2 className="text-xl font-bold mb-2">{prop.overlayTitle}</h2>}
+                  {prop.overlayText && <p className="text-base leading-relaxed whitespace-pre-wrap">{prop.overlayText}</p>}
+                </div>
+              )}
+            </div>
+          </section>
+        ))}
+
+    </div>;
+  })}</>;
 }

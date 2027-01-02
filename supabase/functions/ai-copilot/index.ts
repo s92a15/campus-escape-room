@@ -4,7 +4,7 @@
 
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
-import { hasPropInputs, incompleteProp, invalidResponse, parseSuggestions } from './contract.ts';
+import { hasPropInputs, incompleteProp, invalidResponse, reviewSuggestions } from './contract.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -118,6 +118,7 @@ serve(async (req) => {
     let apiBaseUrl = '';
     let model = '';
 
+    let canRetry = true;
     if (useByok) {
       provider = settings.provider === 'openai_compatible' ? 'openai_compatible' : 'gemini';
       apiKey = settings.api_key_encrypted;
@@ -134,6 +135,7 @@ serve(async (req) => {
         .gte('created_at', startOfDay.toISOString());
       if (quotaError || count === null) throw new Error('無法確認 AI 使用配額。');
 
+      canRetry = count + 1 < (profile.daily_ai_quota ?? 120);
       if (count >= (profile.daily_ai_quota ?? 120)) {
         return failure(429, 'QUOTA_EXCEEDED', '今日平台 AI 配額已達上限，請切換為 BYOK 或複製提示詞使用。');
       }
@@ -155,26 +157,25 @@ serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     );
     const adapter = provider === 'openai_compatible' ? openAiCompatibleAdapter : geminiAdapter;
-    const content = await adapter.generate({ systemPrompt, userPrompt, model, apiKey, apiBaseUrl });
-    const rawText = typeof content === 'string' ? content : '';
-
-    const { error: logError } = await admin.from('ai_usage_logs').insert({
-      host_id: userData.user.id,
-      source: useByok ? 'byok' : 'platform',
-      provider,
-      action_type: String(action || 'field_assist'),
-      token_estimate: Math.ceil((String(userPrompt).length + rawText.length) / 3),
-    });
-    if (logError) throw new Error('AI 已執行，但使用紀錄寫入失敗。');
-
-    let decoded: unknown;
-    try {
-      decoded = JSON.parse(rawText);
-    } catch {
-      return failure(502, 'INVALID_AI_RESPONSE', invalidResponse);
+    const attempt = async (instruction: string) => {
+      const content = await adapter.generate({ systemPrompt: instruction, userPrompt, model, apiKey, apiBaseUrl });
+      const rawText = typeof content === 'string' ? content : '';
+      const { error: logError } = await admin.from('ai_usage_logs').insert({
+        host_id: userData.user.id,
+        source: useByok ? 'byok' : 'platform',
+        provider,
+        action_type: String(action || 'field_assist'),
+        token_estimate: Math.ceil((String(userPrompt).length + rawText.length) / 3),
+      });
+      if (logError) throw new Error('AI 已執行，但使用紀錄寫入失敗。');
+      return reviewSuggestions(rawText, field, instruction, userPrompt);
+    };
+    let review = await attempt(systemPrompt);
+    if (review.error && canRetry) {
+      review = await attempt(`${systemPrompt}\n上次驗證未通過：${review.error} 請依原始資料重新生成正確 JSON，不解釋修復過程。`);
     }
-    const result = parseSuggestions(decoded, field);
-    if (!result) return failure(502, 'INVALID_AI_RESPONSE', invalidResponse);
+    const result = review.value;
+    if (!result) return failure(502, 'INVALID_AI_RESPONSE', `${invalidResponse}${canRetry ? '已重試一次。' : '額度不足，無法重試。'}${review.error}`);
     return Response.json({
       ...result, providerLabel: provider === 'openai_compatible' ? 'OpenAI 相容服務' : 'Gemini',
       fallbackPrompt: userPrompt, isFallbackCopyOnly: false,

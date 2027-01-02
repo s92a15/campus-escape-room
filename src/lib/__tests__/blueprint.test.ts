@@ -30,6 +30,31 @@ it('defaults only the third new stage to final without replacing a chosen final 
   expect(blankStage(draft).isFinalStage).toBe(false);
 });
 
+it('blocks zero or empty props, missing answers, questions and hints on the correct stages', () => {
+  const blueprint = createSeedBlueprint();
+  blueprint.props = blueprint.props.filter(prop => prop.stageId !== blueprint.stages[0].id);
+  blueprint.stages[1].puzzleHints = [];
+  blueprint.stages[2].acceptedAnswers = [];
+  blueprint.stages[3].questionContent = ' ';
+  expect(publishIssues(blueprint).map(issue => [issue.stage?.orderIndex, issue.field])).toEqual([
+    [0, '道具'], [1, '提示'], [2, '答案'], [3, '題目'],
+  ]);
+  expect(() => checkPublishable(blueprint)).toThrow(/第 1 關.*道具.*第 2 關.*提示.*第 3 關.*答案.*第 4 關.*題目/);
+  blueprint.props.push({ ...blueprint.props[0], stageId: blueprint.stages[0].id, promptZh: ' ', promptEn: '', overlayText: '', fileUrl: '' });
+  expect(publishIssues(blueprint)[0].field).toBe('道具');
+});
+
+it('catches spoilers introduced by changing the answer after writing player-facing fields', () => {
+  const blueprint = createSeedBlueprint();
+  const stage = blueprint.stages[1];
+  stage.questionContent = '眼前的「３４２」是什麼意思？';
+  stage.puzzleHints[0].title = '留下 342';
+  blueprint.title = '預告三四二';
+  expect(publishIssues(blueprint)).toEqual([]);
+  stage.acceptedAnswers = ['342'];
+  expect(publishIssues(blueprint).map(issue => issue.field)).toEqual(['標題', '題目', '提示']);
+});
+
 it('rejects remaining placeholders in old scripts without requiring an unused arrival code', () => {
   const seed = createSeedBlueprint();
   expect(publishIssues(seed)).toEqual([]);
