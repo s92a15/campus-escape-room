@@ -1689,6 +1689,195 @@ it('在題目之後顯示本關道具，完整度檢查可直接跳回工坊', a
   expect((await backend.getBlueprint(blueprint.id))?.props.map(prop => prop.stageId)).toEqual([blueprint.stages[0].id]);
 });
 
+it('由白話想法產生可編輯的題目，分開複製兩種提示詞，切關後仍可復原', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [blueprint] = await backend.listBlueprints();
+  const [first, second] = blueprint.stages;
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  await openEditor(blueprint.id);
+  await exactButton('題目');
+  const question = (element: TestElement) => element.id === 'question-content';
+  const idea = (element: TestElement) => element.id === 'question-idea';
+  expect(container.text).toMatch(/1說想法.*2編輯題目草稿.*3上傳圖片/s);
+  await exactButton('帶入範例');
+  expect(container.find(idea)?.value).toContain('圖書館');
+  expect(container.find(question)?.value).toBe(first.questionContent);
+  const instruction = '我想讓學生數一數牆上的海星';
+  await fire('input', idea, instruction);
+  await exactButton('AI 產生題目草稿');
+  expect(container.find(question)?.value).toContain('牆上的海星');
+  expect(container.find(question)?.value).not.toBe(instruction);
+  await fire('input', question, '灰牆上有幾顆藍色海星？');
+  expect(container.find(labelled('玩家預覽'))?.text).toContain('灰牆上有幾顆藍色海星？');
+  await fire('click', labelled('複製道具圖片提示詞'));
+  await fire('click', labelled('複製關卡圖片提示詞'));
+  expect(writeText).toHaveBeenNthCalledWith(1, expect.stringMatching(/A4.*藍色海星/));
+  expect(writeText).toHaveBeenNthCalledWith(2, expect.stringMatching(/4:3.*藍色海星/));
+  writeText.mockRejectedValueOnce(new Error());
+  await fire('click', labelled('複製道具圖片提示詞'));
+  expect(container.text).toContain('手動複製');
+  await press(second.title);
+  expect(container.find(idea)?.value).toBe('');
+  expect(container.text).not.toContain('復原題目');
+  await exactButton('手動模式');
+  expect(container.find(idea)).toBeUndefined();
+  await fire('input', question, '自己寫的第二關');
+  await press(first.title);
+  expect(container.find(idea)?.value).toBe(instruction);
+  await exactButton('復原題目');
+  expect(container.find(question)?.value).toBe(first.questionContent);
+  await fire('click', labelled('儲存劇本'));
+  const saved = await backend.getBlueprint(blueprint.id);
+  expect(saved?.stages[0]).toEqual(first);
+  expect(saved?.stages[1].questionContent).toBe('自己寫的第二關');
+});
+
+it('產生失敗或等待時已手動修改，不會覆蓋原題或其他關卡', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [blueprint] = await backend.listBlueprints();
+  const [first, second] = blueprint.stages;
+  await openEditor(blueprint.id);
+  await exactButton('題目');
+  const question = (element: TestElement) => element.id === 'question-content';
+  const assist = vi.spyOn(backend, 'runFieldAssist').mockRejectedValueOnce(new Error('暫時無法產生題目'));
+  await exactButton('帶入範例');
+  await exactButton('AI 產生題目草稿');
+  expect(container.text).toContain('暫時無法產生題目');
+  expect(container.find(question)?.value).toBe(first.questionContent);
+  for (const change of ['編輯', '切關']) {
+    let finish!: () => void;
+    assist.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { finish = resolve; });
+      return { suggestions: ['過時回覆'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false };
+    });
+    await exactButton('AI 產生題目草稿');
+    if (change === '編輯') await fire('input', question, '我的新題目');
+    else await press(second.title);
+    await act(async () => finish());
+    expect(container.find(question)?.value).toBe(change === '編輯' ? '我的新題目' : second.questionContent);
+  }
+  await press(first.title);
+  expect(container.find(question)?.value).toBe('我的新題目');
+});
+
+async function uploadQuestionFile(label: string, file: File) {
+  const input = container.find(labelled(label));
+  if (!input) throw new Error(`找不到${label}`);
+  Object.assign(input, { files: [file] });
+  await fire('change', labelled(label));
+}
+
+it('切關時仍把關卡圖與列印道具存回原劇本原關卡，重開可預覽及下載', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const original = blankBlueprint(host.id);
+  const blueprint = await backend.saveBlueprint({ ...original, stages: [...original.stages, blankStage(original)] }, 'insert');
+  const first = blueprint.stages[0];
+  await openEditor(blueprint.id);
+  await exactButton('題目');
+  const upload = vi.spyOn(backend, 'uploadMediaFile');
+  await uploadQuestionFile('上傳關卡圖片', new File(['x'], 'notes.txt', { type: 'text/plain' }));
+  expect(upload).not.toHaveBeenCalled();
+  expect(container.text).toContain('請選擇非空白的圖片檔');
+  const stageFile = new File(['scene'], '窗戶.png', { type: 'image/png' });
+  const propFile = new File(['poster'], '拓印卡.png', { type: 'image/png' });
+  const stageUrl = 'data:image/png;base64,c2NlbmU=';
+  const propUrl = 'data:image/png;base64,cG9zdGVy';
+  let finish!: () => void;
+  upload.mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { finish = resolve; });
+    return stageUrl;
+  }).mockResolvedValueOnce(propUrl);
+  await uploadQuestionFile('上傳關卡圖片', stageFile);
+  await press('未命名關卡 2');
+  await act(async () => finish());
+  expect(container.text).not.toContain(stageFile.name);
+  await press('未命名關卡 1');
+  await uploadQuestionFile('上傳道具圖片', propFile);
+  expect(upload).toHaveBeenNthCalledWith(1, stageFile, `clues/${blueprint.id}/${first.id}`);
+  expect(upload).toHaveBeenNthCalledWith(2, propFile, `props/${blueprint.id}/${first.id}`);
+  await fire('click', labelled('儲存劇本'));
+  const saved = await backend.getBlueprint(blueprint.id);
+  expect(saved?.stages[0].mediaAttachments).toMatchObject([{ title: stageFile.name, type: 'image', url: stageUrl }]);
+  expect(saved?.stages[1].mediaAttachments).toEqual([]);
+  expect(saved?.props).toMatchObject([{ blueprintId: blueprint.id, stageId: first.id, status: 'UPLOADED', fileUrl: propUrl }]);
+  await act(async () => root.render(null));
+  await openEditor(blueprint.id);
+  await exactButton('題目');
+  const preview = container.find(labelled('玩家預覽'));
+  expect(preview?.find(element => element.attributes.get('src') === stageUrl)).toBeDefined();
+  expect(preview?.find(element => element.attributes.get('src') === propUrl)).toBeUndefined();
+  expect(container.find(element => element.attributes.get('src') === propUrl)).toBeDefined();
+  await fire('click', labelled(`移除附件 ${stageFile.name}`));
+  expect(container.find(labelled(`下載圖片 ${stageFile.name}`))).toBeUndefined();
+  await exactButton('復原移除');
+  await fire('click', labelled(`移除道具 ${propFile.name}`));
+  expect(container.find(labelled(`下載圖片 ${propFile.name}`))).toBeUndefined();
+  await exactButton('復原移除');
+  const files: string[] = [];
+  Object.assign(document, { body: { appendChild(link: HTMLAnchorElement) {
+    link.click = () => files.push(link.download);
+  }, removeChild() {} } });
+  const createUrl = vi.spyOn(URL, 'createObjectURL');
+  const release = vi.spyOn(URL, 'revokeObjectURL');
+  await fire('click', labelled(`下載圖片 ${stageFile.name}`));
+  await fire('click', labelled(`下載圖片 ${propFile.name}`));
+  expect(files).toEqual([stageFile.name, propFile.name]);
+  const contents = await Promise.all(createUrl.mock.calls.map(([file]) => file instanceof Blob ? file.text() : null));
+  expect(contents).toEqual(['scene', 'poster']);
+  await advance(1000);
+  expect(release).toHaveBeenCalledTimes(2);
+});
+
+it('快速上傳沿用已規劃的海報，失敗時不替換原圖，音訊和連結仍可加入', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  await openEditor(blueprint.id);
+  await exactButton('題目');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await press('AI 規劃新道具');
+  const image = new File(['poster'], '海報.png', { type: 'image/png' });
+  const poster = 'data:image/png;base64,cG9zdGVy';
+  const audio = 'data:audio/mpeg;base64,YXVkaW8=';
+  vi.spyOn(backend, 'uploadMediaFile').mockResolvedValueOnce(poster)
+    .mockRejectedValueOnce(new Error('上傳中斷')).mockResolvedValueOnce(audio);
+  await uploadQuestionFile('上傳道具圖片', image);
+  await uploadQuestionFile('更換成品圖片', image);
+  expect(container.text).toContain('上傳中斷');
+  await uploadQuestionFile('上傳檔案', new File(['audio'], '錄音.mp3', { type: 'audio/mpeg' }));
+  await fire('input', labelled('連結名稱'), '導覽');
+  await fire('input', labelled('連結網址'), 'https://example.org/tour');
+  await exactButton('新增連結');
+  await fire('click', labelled('儲存劇本'));
+  const saved = await backend.getBlueprint(blueprint.id);
+  expect(saved?.props).toMatchObject([{ usageType: 'PRINTABLE_POSTER', fileUrl: poster, status: 'UPLOADED' }]);
+  expect(saved?.stages[0].mediaAttachments).toMatchObject([
+    { type: 'audio', url: audio }, { type: 'link', title: '導覽' },
+  ]);
+});
+
+it('已規劃的線上道具更換圖片只更新同一張玩家附圖', async () => {
+  await backend.signInHostWithEmail('', '');
+  const [blueprint] = await backend.listBlueprints();
+  const clue = blueprint.props.find(prop => prop.usageType === 'DIGITAL_CLUE');
+  const stage = blueprint.stages.find(item => item.id === clue?.stageId);
+  if (!stage || !clue) throw new Error('缺少示範線上道具');
+  await openEditor(blueprint.id);
+  await press(stage.title);
+  await exactButton('題目');
+  const file = new File(['pond'], '水池.png', { type: 'image/png' });
+  const url = 'data:image/png;base64,cG9uZA==';
+  vi.spyOn(backend, 'uploadMediaFile').mockResolvedValueOnce('data:image/png;base64,b2xk').mockResolvedValueOnce(url);
+  await uploadQuestionFile('上傳成品圖片', file);
+  await uploadQuestionFile('更換成品圖片', file);
+  await fire('click', labelled('移除附件 水池.png'));
+  await exactButton('復原移除');
+  await fire('click', labelled('儲存劇本'));
+  const saved = await backend.getBlueprint(blueprint.id);
+  expect(saved?.props.find(item => item.id === clue.id)).toMatchObject({ fileUrl: url, status: 'UPLOADED' });
+  expect(saved?.stages[stage.orderIndex].mediaAttachments).toMatchObject([{ url, title: file.name }]);
+});
+
 it('omits self-confirmation station sheets while retaining numbering and the setup checklist', async () => {
   const host = await backend.signInHostWithEmail('', '');
   const original = blankBlueprint(host.id);

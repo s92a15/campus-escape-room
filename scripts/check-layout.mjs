@@ -32,6 +32,10 @@ try {
   };
   const click = name => activate(page.getByRole('button', { name, exact: true }).first());
   const ready = selector => page.locator(selector).first().waitFor({ state: 'visible' });
+  const reveal = selector => async () => {
+    await ready(selector);
+    await page.locator(selector).first().evaluate(control => control.scrollIntoView({ block: 'center' }));
+  };
   const loadingBounds = new Map();
   const frames = {
     dashboard: ['.library-bar', '.library-modes', '.library-tools', '.library-filters', '.journal-shelf'],
@@ -280,9 +284,15 @@ try {
   const tools = ['[aria-label="儲存劇本"]', '.editor-tabs button:last-child', '.skin-proof', '.skin-proof .zhuyin-button', '.preview-content', '.stage-index button'];
   for (const [tab, field] of [['劇本', '.editor-fields input'], ['關卡', '#stage-title'], ['抵達', '#route-riddle'], ['題目', '#question-content'], ['答案', '[aria-label="題型"]'], ['提示', '[aria-label="提示 1 內容"]'], ['過關', '.editor-fields textarea'], ['AI 助手', '.copilot-body .btn-primary']]) {
     await activate(page.locator('.editor-tabs').getByRole('button', { name: tab, exact: true }));
-    if (tab === '題目') await ready('#stage-props .btn-primary');
+    if (tab === '題目') {
+      await check('question-idea', ['#question-idea', '.question-step .btn-primary', ...tools], reveal('#question-idea'));
+      await check(tab, [field, '.field-assist button', ...tools], reveal(field));
+      await check('image-prompts', ['.image-prompt .question-action', ...tools], reveal('.image-prompt .question-action'));
+      await check('prop-workshop', ['#stage-props .btn-primary', ...tools], reveal('#stage-props .btn-primary'));
+      await check('question-upload', ['.question-upload', ...tools], reveal('.question-upload'));
+      continue;
+    }
     await check(tab, [field, ...(['答案', 'AI 助手'].includes(tab) ? [] : ['.field-assist button']), ...tools]);
-    if (tab === '題目') await check('prop-workshop', ['#stage-props .btn-primary', ...tools]);
     if (tab === '劇本') {
       await activate(page.getByRole('switch', { name: '注音', checked: false }));
       await ready('.preview-content .reading');
@@ -321,7 +331,7 @@ try {
     return frame.scrollTop > 0;
   }));
   await check('editor-scrolled', tools);
-  await page.locator('.editor-fields').evaluate(frame => { frame.scrollTop = 0; });
+  await reveal('#question-content')();
   await enter('#question-content', '找出校園的鐘聲。');
   await click('AI 輔助：解謎題目內容');
   const rewritten = await page.inputValue('#question-content');

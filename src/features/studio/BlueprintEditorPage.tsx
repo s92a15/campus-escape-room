@@ -1,18 +1,20 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Check, Link2, Map, Plus, Printer, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, Check, Map, Plus, Printer, Save, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import { backend } from '../../services/backend';
-import { errorMessage, showError, useAction } from '../../lib/useAction';
+import { errorMessage, useAction } from '../../lib/useAction';
 import { applyTheme, themeArt, THEME_LIST, THEMES } from '../../themes/themes';
 import { BadgeEmblem } from '../../components/ui/BadgeEmblem';
 import { Reading, ReadingProvider, ReadingTitle, ZhuyinButton } from '../../components/ui/Reading';
-import { computeAnswerSlotCount, generateCode, generateId } from '../../lib/gameLogic';
+import { computeAnswerSlotCount, generateCode } from '../../lib/gameLogic';
 import { blankStage, draftKey, publishIssues, stageLabel, type PublishIssue } from '../../lib/blueprint';
 import { readDraft } from './studioDraft';
 import { savedTime } from './studioTime';
 import { useStudioDraft } from './useStudioDraft';
 import { HintEditor } from './HintEditor';
+import { QuestionDesigner, type QuestionWork } from './QuestionDesigner';
+import type { LinkInputs } from './QuestionMedia';
 import { InlineAssist } from '../ai-assistant/InlineAssist';
 import { HostSession } from '../auth/HostSession';
 import { HostLoading } from '../../components/ui/HostLoading';
@@ -22,7 +24,6 @@ import type {
   AiQaReport,
   ArrivalMode,
   GameBlueprint,
-  MediaAttachment,
   StageBlueprint,
   ThemeId,
 } from '../../types/domain';
@@ -30,13 +31,12 @@ import { SwitchControl } from '../../components/ui/SwitchControl';
 import '../../styles/host.css';
 
 const AiCopilotPanel = lazy(() => import('../ai-assistant/AiCopilotPanel').then(module => ({ default: module.AiCopilotPanel })));
-const PropWorkshop = lazy(() => import('../ai-assistant/AiCopilotPanel').then(module => ({ default: module.PropWorkshop })));
 const sections = ['劇本', '關卡', '抵達', '題目', '答案', '提示', '過關', 'AI 助手'] as const;
 const arrivalInstructions = {
   QR_CODE: '抵達後掃描 QR Code', LOCATION_CODE: '抵達後輸入地點暗號', SELF_CONFIRM: '抵達後自行確認',
 } satisfies Record<ArrivalMode, string>;
 type Section = typeof sections[number];
-type StageInputs = Partial<Record<'answer' | 'choice' | 'linkTitle' | 'linkUrl', string>>;
+type StageInputs = Partial<Record<'answer' | 'choice', string>> & LinkInputs;
 
 const targets = {
   標題: '#script-title', 簡介: '#script-description', 限時: '#script-limit', 新增關卡: '.stage-index button',
@@ -92,6 +92,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
   const returning = position && typeof position === 'object' && 'stageId' in position && 'section' in position
     && initial.stages.some(stage => stage.id === position.stageId) ? position : null;
   const [inputs, setInputs] = useState<Record<string, StageInputs>>({});
+  const [questions, setQuestions] = useState<Record<string, QuestionWork>>({});
   const unfinished = Object.keys(inputs).filter(id => Object.values(inputs[id]).some(value => value.trim()));
   const { bp, setBp, dirty, saving, save, error, dialogs, draftError, notice, unadded } = useStudioDraft(initial, missing, storageKey, unfinished);
   const [selectedStageId, setSelectedStageId] = useState(typeof returning?.stageId === 'string' ? returning.stageId : initial.stages[0]?.id);
@@ -106,7 +107,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
   const [hintIndex, setHintIndex] = useState<number>();
   const activeStage = bp.stages.find(stage => stage.id === selectedStageId) ?? bp.stages[0];
   const printPosition = { stageId: activeStage?.id, section };
-  const { answer: newAnswerText = '', choice: newChoiceText = '', linkTitle: newLinkTitle = '', linkUrl: newLinkUrl = '' } = inputs[activeStage?.id] ?? {};
+  const { answer: newAnswerText = '', choice: newChoiceText = '' } = inputs[activeStage?.id] ?? {};
   const updateInputs = (patch: StageInputs) => setInputs(current => ({
     ...current, [activeStage.id]: { ...current[activeStage.id], ...patch },
   }));
@@ -483,124 +484,15 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
               </div>
 
           </>}
-          {activeStage && section === '題目' && <div className="flex flex-col gap-2">
-                <InlineAssist blueprint={bp} stage={activeStage} field="questionContent" label="解謎題目內容" htmlFor="question-content"
-                  onApply={questionContent => updateStage({ questionContent })} />
-                <textarea
-                  rows={4}
-                  className="field-input"
-                  value={activeStage.questionContent}
-                  id="question-content"
-                  placeholder="玩家抵達後要解開的題目"
-                  onChange={(e) => updateStage({ questionContent: e.target.value })}
-                />
-                <section id="stage-props" tabIndex={-1} aria-label="道具工坊">
-                  <Suspense fallback={<p role="status">正在載入道具工坊…</p>}>
-                    <PropWorkshop blueprint={bp} stage={activeStage}
-                      onUpdateProps={update => setBp(current => current.stages.some(stage => stage.id === activeStage.id)
-                        ? { ...current, props: update(current.props) } : current)} />
-                  </Suspense>
-                </section>
-                <div className="surface-muted p-3 rounded-[var(--radius-sm)] border border-[var(--border)] flex flex-col gap-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[var(--ink-muted)]">
-                      線索附件（{activeStage.mediaAttachments.length}）
-                    </span>
-                    <label className="btn-outline text-xs min-h-[34px] px-2.5 cursor-pointer">
-                      <Upload size={14} />
-                      上傳檔案
-                      <input
-                        type="file"
-                        accept="image/*,audio/*,application/pdf"
-                        className="sr-only"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          e.target.value = '';
-                          const url = await backend.uploadMediaFile(file, 'clues').catch(showError);
-                          if (!url) return;
-                          const type: MediaAttachment['type'] = file.type.startsWith('audio/')
-                            ? 'audio'
-                            : file.type === 'application/pdf'
-                            ? 'pdf'
-                            : 'image';
-                          const attachment = { id: generateId('att'), type, title: file.name, url };
-                          setBp(current => ({
-                            ...current, stages: current.stages.map(stage => stage.id === activeStage.id
-                              ? { ...stage, mediaAttachments: [...stage.mediaAttachments, attachment] } : stage),
-                          }));
-                        }}
-                      />
-                    </label>
-                  </div>
-                  {activeStage.mediaAttachments.map((att) => (
-                    <div
-                      key={att.id}
-                      className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-sm)] bg-[var(--surface)] border border-[var(--border)] text-xs"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        {att.type === 'image' && (
-                          <img src={att.url} alt={att.title} className="w-9 h-9 object-cover rounded-[4px] border border-[var(--border)] shrink-0" />
-                        )}
-                        <span className="px-1.5 py-0.5 rounded bg-[var(--surface-muted)] text-[var(--ink-muted)] shrink-0">
-                          {att.type.toUpperCase()}
-                        </span>
-                        <span className="truncate font-medium">{att.title}</span>
-                      </div>
-                      <button
-                        type="button"
-                        aria-label={`移除附件 ${att.title}`}
-                        className="text-[var(--danger)] cursor-pointer shrink-0 p-1"
-                        onClick={() =>
-                          updateStage({
-                            mediaAttachments: activeStage.mediaAttachments.filter((item) => item.id !== att.id),
-                          })
-                        }
-                      >
-                        <Trash2 size={14} />移除
-                      </button>
-                    </div>
-                  ))}
-                  <div className="flex flex-wrap gap-2">
-                    <input
-                      type="text"
-                      className="field-input flex-1 min-w-[120px] min-h-[34px] text-xs"
-                      placeholder="連結名稱（例：校史館導覽影片）"
-                      value={newLinkTitle}
-                      onChange={event => updateInputs({ linkTitle: event.target.value })}
-                    />
-                    <input
-                      type="url"
-                      className="field-input flex-1 min-w-[160px] min-h-[34px] text-xs font-mono-code"
-                      placeholder="https://..."
-                      value={newLinkUrl}
-                      onChange={event => updateInputs({ linkUrl: event.target.value })}
-                    />
-                    <button
-                      type="button"
-                      className="btn-outline text-xs min-h-[34px] px-2.5 shrink-0"
-                      onClick={() => {
-                        if (!newLinkUrl.trim()) return;
-                        updateStage({
-                          mediaAttachments: [
-                            ...activeStage.mediaAttachments,
-                            {
-                              id: generateId('att'),
-                              type: 'link',
-                              title: newLinkTitle.trim() || newLinkUrl.trim(),
-                              url: newLinkUrl.trim(),
-                            },
-                          ],
-                        });
-                        updateInputs({ linkTitle: '', linkUrl: '' });
-                      }}
-                    >
-                      <Link2 size={13} />
-                      新增連結
-                    </button>
-                  </div>
-                </div>
-              </div>}
+          {activeStage && section === '題目' && <QuestionDesigner
+            blueprint={bp} stage={activeStage} setBlueprint={setBp}
+            inputs={inputs[activeStage.id] ?? {}} onInputs={updateInputs}
+            work={questions[activeStage.id] ?? {}}
+            onWork={patch => setQuestions(current => ({
+              ...current, [activeStage.id]: { ...current[activeStage.id], ...patch },
+            }))}
+            onQuestion={questionContent => updateStage({ questionContent })}
+          />}
 
           {activeStage && section === '答案' && <div className="flex flex-col gap-3">
                 {activeStage.questionType === 'PASSWORD'
@@ -865,6 +757,8 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                 {['關卡', '題目', '答案', 'AI 助手'].includes(section) && <>
                   <h3><Reading>解謎挑戰</Reading></h3>
                   <p><Reading>{activeStage.questionContent.trim() || '尚未填寫題目'}</Reading></p>
+                  {activeStage.mediaAttachments.map(item => item.type === 'image' &&
+                    <img key={item.id} className="preview-clue" src={item.url} alt={item.title}/>)}
                   {activeStage.questionType === 'PASSWORD'
                     ? <p><Reading>{activeStage.answerInputMode === 'BOXED' && slotInfo?.slotCount ? `輸入答案 · ${slotInfo.slotCount} 格` : '輸入答案'}</Reading></p>
                     : activeStage.choices.map(choice => <p className="preview-option" key={choice}><Reading>{choice}</Reading></p>)}

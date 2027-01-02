@@ -210,6 +210,20 @@ it.each(['scriptTitle', 'scriptDescription'] as const)('依已填關卡撰寫 %s
   expect(payload).not.toHaveProperty('blueprint');
 });
 
+it('以白話想法設計新題目，保留舊題作參考，分別接收道具和關卡圖片提示詞', async () => {
+  const blueprint = createSeedBlueprint();
+  const stage = blueprint.stages[0];
+  const idea = '我想讓學生依序找出石碑上的三種樹葉';
+  const imagePrompts = { prop: '三種樹葉的拓印卡', stage: '校門口的石碑和落葉' };
+  client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['石碑上有哪些葉形？'], imagePrompts }, error: null });
+  const result = await remote.runFieldAssist({ field: 'questionContent', blueprint, stage, userPrompt: idea });
+  const { userPrompt, systemPrompt } = client.functions.invoke.mock.calls[0][1].body;
+  expect(JSON.parse(userPrompt)).toMatchObject({ instruction: idea, input: stage.questionContent, style: blueprint.styleAnchor });
+  expect(systemPrompt).toContain('舊題僅供參考');
+  expect(systemPrompt).toContain('imagePrompts');
+  expect(result.imagePrompts).toEqual(imagePrompts);
+});
+
 it('只在指定段落空白時自行設計，並參考同關的其他提示', async () => {
   const blueprint = createSeedBlueprint();
   const stage = blueprint.stages[0];

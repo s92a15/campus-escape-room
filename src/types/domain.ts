@@ -393,6 +393,7 @@ export interface AiFieldAssistResult {
   fallbackPrompt: string;
   isFallbackCopyOnly: boolean;
   suggestions: string[];
+  imagePrompts?: { prop: string; stage: string };
   hintsDraft?: { title: string; content: string; unlockDelaySec: number; penaltyPoints: number }[];
   answersDraft?: string[];
   note?: string;

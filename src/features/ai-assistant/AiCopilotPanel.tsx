@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, CircleAlert, CircleCheck, ClipboardCopy, ShieldCheck, Sparkles, TriangleAlert, Upload } from 'lucide-react';
+import { CircleAlert, CircleCheck, ShieldCheck, Sparkles, TriangleAlert } from 'lucide-react';
 import type { PublishIssue } from '../../lib/blueprint';
 import { backend } from '../../services/backend';
 import { buildPropImagePrompt } from '../../lib/gameLogic';
@@ -12,6 +12,7 @@ import type {
   StageBlueprint,
 } from '../../types/domain';
 import { showError } from '../../lib/useAction';
+import { CopyPrompt } from './CopyPrompt';
 
 interface PropWorkshopProps {
   blueprint: GameBlueprint;
@@ -21,7 +22,6 @@ interface PropWorkshopProps {
 
 export function PropWorkshop({ blueprint, stage, onUpdateProps }: PropWorkshopProps) {
   const [promptFormat, setPromptFormat] = useState<'natural' | 'tagged'>('natural');
-  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const stageProps = blueprint.props.filter((p) => p.stageId === stage.id);
 
@@ -33,24 +33,12 @@ export function PropWorkshop({ blueprint, stage, onUpdateProps }: PropWorkshopPr
   const updateOneProp = (id: string, patch: Partial<PropAsset>) => {
     onUpdateProps(props =>
       props.map((p) => {
-        if (p.id !== id) return p;
+        if (p.id !== id || p.stageId !== stage.id) return p;
         const merged = { ...p, ...patch };
         const rebuilt = buildPropImagePrompt(merged, blueprint, promptFormat);
         return { ...merged, ...rebuilt };
       })
     );
-  };
-
-  const handleCopyPrompt = async (prop: PropAsset) => {
-    const { promptEn } = buildPropImagePrompt(prop, blueprint, promptFormat);
-    await navigator.clipboard.writeText(promptEn);
-    setCopiedId(prop.id);
-    setTimeout(() => setCopiedId(null), 2000);
-  };
-
-  const handleUploadPropImage = async (propId: string, file: File) => {
-    const url = await backend.uploadMediaFile(file, 'props');
-    updateOneProp(propId, { fileUrl: url, status: 'UPLOADED' });
   };
 
   return (
@@ -71,11 +59,10 @@ export function PropWorkshop({ blueprint, stage, onUpdateProps }: PropWorkshopPr
         stageProps.map((prop) => {
           const { promptEn } = buildPropImagePrompt(prop, blueprint, promptFormat);
           return (
-            <div key={prop.id} className="prop-sheet flex flex-col gap-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="font-bold text-sm">{prop.title}</p>
-                  <p className="text-xs text-[var(--ink-muted)]">
+            <details key={prop.id} className="prop-sheet">
+              <summary className="cursor-pointer font-bold text-sm">
+                  {prop.title}
+                  <span className="block text-xs text-[var(--ink-muted)]">
                     {prop.usageType === 'PRINTABLE_POSTER'
                       ? '現場 A4 列印張貼'
                       : prop.usageType === 'BADGE'
@@ -83,9 +70,9 @@ export function PropWorkshop({ blueprint, stage, onUpdateProps }: PropWorkshopPr
                       : '題目線上附圖'}
                     {' · '}
                     {prop.status === 'UPLOADED' ? '素材就緒' : '待上傳成品'}
-                  </p>
-                </div>
-              </div>
+                  </span>
+              </summary>
+              <div className="flex flex-col gap-3 mt-3">
 
               <div className="flex flex-col gap-1">
                 <span className="text-xs text-[var(--ink-muted)]">防中文亂碼生圖模式</span>
@@ -134,7 +121,7 @@ export function PropWorkshop({ blueprint, stage, onUpdateProps }: PropWorkshopPr
 
               <div className="flex flex-col gap-1.5">
                 <div className="prompt-format text-xs text-[var(--ink-muted)]">
-                  <span>英文生圖提示詞</span>
+                  <span>提示詞格式</span>
                   <div className="paired-actions">
                     <button
                       type="button"
@@ -152,13 +139,7 @@ export function PropWorkshop({ blueprint, stage, onUpdateProps }: PropWorkshopPr
                     </button>
                   </div>
                 </div>
-                <pre className="text-xs font-mono-code whitespace-pre-wrap break-words bg-[var(--surface-muted)] p-2.5 rounded-[var(--radius-sm)] border border-[var(--border)]">
-                  {promptEn}
-                </pre>
-                <button type="button" className="btn-primary text-sm min-h-[40px]" onClick={() => handleCopyPrompt(prop)}>
-                  {copiedId === prop.id ? <Check size={16} /> : <ClipboardCopy size={16} />}
-                  {copiedId === prop.id ? '已複製提示詞！' : '複製生圖提示詞'}
-                </button>
+                <CopyPrompt label="生圖提示詞" text={promptEn}/>
               </div>
 
               <div className="text-xs text-[var(--ink-muted)] bg-[var(--surface-muted)] p-2.5 rounded-[var(--radius-sm)]">
@@ -166,25 +147,8 @@ export function PropWorkshop({ blueprint, stage, onUpdateProps }: PropWorkshopPr
                 <p>{prop.promptZh}</p>
               </div>
 
-              <label className="flex flex-col items-center justify-center gap-1 border-2 border-dashed border-[var(--border-strong)] rounded-[var(--radius-sm)] p-3 text-center cursor-pointer hover:bg-[var(--surface-muted)]">
-                <Upload size={18} className="text-[var(--ink-muted)]" />
-                <span className="text-xs font-medium">
-                  {prop.fileUrl ? '更換成品圖片' : '上傳成品圖片'}
-                </span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="sr-only"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) handleUploadPropImage(prop.id, f).catch(showError);
-                  }}
-                />
-              </label>
-              {prop.fileUrl && (
-                <img src={prop.fileUrl} alt={prop.title} className="w-full max-h-[160px] object-contain rounded-[var(--radius-sm)] border border-[var(--border)]" />
-              )}
-            </div>
+              </div>
+            </details>
           );
         })
       )}

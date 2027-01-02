@@ -6,6 +6,7 @@ const count = z.int().check(z.nonnegative());
 const hint = z.object({ title: text, content: text, unlockDelaySec: count, penaltyPoints: count });
 const suggestions = z.object({
   suggestions: texts,
+  imagePrompts: z.optional(z.object({ prop: text, stage: text })),
   answersDraft: z.optional(texts),
   hintsDraft: z.optional(z.array(hint).check(z.length(3))),
   note: z.optional(text),
