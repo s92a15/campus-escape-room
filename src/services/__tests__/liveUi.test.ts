@@ -1,7 +1,7 @@
 import { act, createElement, useState } from 'react';
 import type { Root } from 'react-dom/client';
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useNavigate, type NavigateFunction } from 'react-router-dom';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CharacterSlotInput } from '../../components/ui/CharacterSlotInput';
 import { QrScannerModal } from '../../components/ui/QrScannerModal';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
@@ -626,6 +626,79 @@ it('validates teacher fields together in Chinese, toggles password visibility an
   await press('登入');
   await press('忘記密碼');
   expect(container.text).toContain('本機示範不會儲存密碼');
+});
+
+describe('教師註冊開關', () => {
+  const getStatus = vi.fn<() => Promise<{ open: boolean; canManage: boolean }>>();
+  const setOpen = vi.fn<(open: boolean) => Promise<boolean>>();
+
+  beforeEach(() => {
+    backend.hostRegistration = { getStatus, setOpen };
+  });
+
+  afterEach(() => {
+    delete backend.hostRegistration;
+    getStatus.mockReset();
+    setOpen.mockReset();
+  });
+
+  it('未開放時顯示提示，仍能登入及使用忘記密碼', async () => {
+    getStatus.mockResolvedValue({ open: false, canManage: false });
+    await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostLoginPage))));
+    expect(container.text).toContain('暫不開放註冊');
+    expect(container.text).not.toMatch(/申請主持人帳號|送出申請/);
+    expect(container.text).toContain('登入主持人後台');
+    await press('忘記密碼');
+    expect(container.text).toContain('本機示範不會儲存密碼');
+  });
+
+  it('查詢失敗時不開放，重試後可申請，送出時若已關閉則返回登入', async () => {
+    getStatus.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ open: true, canManage: false })
+      .mockResolvedValue({ open: false, canManage: false });
+    vi.spyOn(backend, 'signUpHostWithEmail').mockRejectedValueOnce({ code: 'signup_disabled' });
+    await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostLoginPage))));
+    expect(container.text).not.toContain('申請主持人帳號');
+    await press('重查註冊狀態');
+    await press('申請主持人帳號');
+    expect(container.text).toContain('送出申請');
+    await fire('input', element => element.id === 'host-email', 'test@example.invalid');
+    await fire('input', element => element.type === 'password', '123456');
+    await submit();
+    expect(container.text).toContain('暫不開放註冊');
+    expect(container.text).not.toContain('送出申請');
+  });
+
+  it('即使是管理員，伺服器未授權也不顯示開關', async () => {
+    await backend.signInHostWithEmail('', '');
+    getStatus.mockResolvedValue({ open: true, canManage: false });
+    await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+    expect(container.text).toContain('劇本庫');
+    expect(container.text).not.toContain('開放教師註冊');
+  });
+
+  it('指定管理員可切換，儲存失敗後能重新讀取實際狀態', async () => {
+    await backend.signInHostWithEmail('', '');
+    getStatus.mockResolvedValueOnce({ open: false, canManage: true }).mockResolvedValue({ open: true, canManage: true });
+    setOpen.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('offline'));
+    await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostDashboardPage))));
+    const control = () => container.find(element => element.tagName === 'LABEL' && element.text === '開放教師註冊')
+      ?.find(element => element.attributes.get('role') === 'switch');
+    const change = async (checked: boolean) => {
+      const input = control();
+      if (!input) throw new Error('找不到註冊開關');
+      input.checked = checked;
+      await fire('click', element => element === input);
+    };
+    expect(control()?.checked).toBe(false);
+    await change(true);
+    expect(setOpen).toHaveBeenCalledWith(true);
+    expect(control()?.checked).toBe(true);
+    await change(false);
+    expect(setOpen).toHaveBeenLastCalledWith(false);
+    expect(container.text).toContain('無法更新教師註冊設定');
+    await press('重新查詢');
+    expect(control()?.checked).toBe(true);
+  });
 });
 
 it('offers an application and shows pending approval only after the account check', async () => {

@@ -30,6 +30,7 @@ import type { GameBlueprint, HostAccount, HostAiSettings, PlayMode, RoomSession,
 import { HostSession } from '../auth/HostSession';
 import { HostLoading } from '../../components/ui/HostLoading';
 import { ModelSettings } from './ModelSettings';
+import { HostRegistrationSwitch } from './HostRegistrationSwitch';
 import { extraDrafts, readDraft, sameContent } from './studioDraft';
 import { displayTime } from './studioTime';
 import { ModalDialog } from '../../components/ui/ModalDialog';
@@ -367,10 +368,13 @@ function Dashboard() {
 
       {notice && <div className="px-4 pt-4 text-center text-sm">{notice}</div>}
       <main className="library-main">
-        <nav aria-label="主持人工作區" className="auth-modes library-modes">
-          <button type="button" aria-pressed={!showRooms} onClick={() => setParams({}, { replace: true })}><BookOpen size={18}/>劇本庫</button>
-          <button type="button" aria-pressed={showRooms} onClick={() => setParams({ view: 'rooms' }, { replace: true })}><CalendarDays size={18}/>活動場次（{rooms.length}）</button>
-        </nav>
+        <div className="flex flex-wrap items-center justify-between gap-x-6">
+          <nav aria-label="主持人工作區" className="auth-modes library-modes">
+            <button type="button" aria-pressed={!showRooms} onClick={() => setParams({}, { replace: true })}><BookOpen size={18}/>劇本庫</button>
+            <button type="button" aria-pressed={showRooms} onClick={() => setParams({ view: 'rooms' }, { replace: true })}><CalendarDays size={18}/>活動場次（{rooms.length}）</button>
+          </nav>
+          {library.owner.isAdmin && backend.hostRegistration && <HostRegistrationSwitch service={backend.hostRegistration} />}
+        </div>
         {!showRooms ? <section className="flex flex-col gap-4">
           <div className="library-intro">
             <div>

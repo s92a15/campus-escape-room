@@ -1,5 +1,7 @@
 begin;
 
+update public.host_registration set is_open = true;
+
 do $$
 declare
   v_host uuid := gen_random_uuid();

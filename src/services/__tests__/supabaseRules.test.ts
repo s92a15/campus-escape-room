@@ -8,6 +8,7 @@ import { localAdapter } from '../localAdapter';
 const client = vi.hoisted(() => ({
   rpc: vi.fn(), from: vi.fn(), functions: { invoke: vi.fn() },
   auth: {
+    signUp: vi.fn(),
     signOut: vi.fn(), getUser: vi.fn(), initialize: vi.fn(), getSession: vi.fn(),
     resetPasswordForEmail: vi.fn(), updateUser: vi.fn(),
   },
@@ -34,6 +35,40 @@ beforeEach(() => {
     limit: vi.fn().mockReturnThis(), gte: vi.fn().mockReturnThis(),
   };
   client.from.mockReturnValue(chain);
+});
+
+it('註冊未開放、讀取失敗或回應格式不符時，不送出教師申請', async () => {
+  client.rpc.mockResolvedValueOnce({ data: { open: false, canManage: false }, error: null })
+    .mockResolvedValueOnce(failure)
+    .mockResolvedValueOnce({ data: { open: 'false', canManage: false }, error: null });
+  const apply = () => remote.signUpHostWithEmail('', '', '');
+  await expect(apply()).rejects.toMatchObject({ code: 'signup_disabled' });
+  await expect(apply()).rejects.toThrow('unavailable');
+  await expect(apply()).rejects.toThrow();
+  expect(client.auth.signUp).not.toHaveBeenCalled();
+});
+
+it('開放時保留驗證流程，若建立帳號前關閉則顯示註冊已停用', async () => {
+  vi.stubGlobal('window', { location: { origin: 'https://school.invalid', pathname: '/' } });
+  const opened = { data: { open: true, canManage: false }, error: null };
+  client.rpc.mockResolvedValueOnce(opened).mockResolvedValueOnce(opened)
+    .mockResolvedValueOnce({ data: { open: false, canManage: false }, error: null });
+  client.auth.signUp.mockResolvedValueOnce({ data: { session: null }, error: null })
+    .mockResolvedValueOnce({ data: null, error: { status: 500 } });
+  await expect(remote.signUpHostWithEmail('', '', '')).resolves.toEqual({ account: null, needsEmailConfirm: true });
+  await expect(remote.signUpHostWithEmail('', '', '')).rejects.toMatchObject({ code: 'signup_disabled' });
+});
+
+it('教師註冊開關只向伺服器傳送新狀態，寫入失敗不回報成功', async () => {
+  const registration = remote.hostRegistration;
+  if (!registration) throw new Error('缺少教師註冊設定');
+  client.rpc.mockResolvedValueOnce({ data: { open: false, canManage: true }, error: null })
+    .mockResolvedValueOnce({ data: true, error: null });
+  await expect(registration.getStatus()).resolves.toEqual({ open: false, canManage: true });
+  expect(client.rpc).toHaveBeenLastCalledWith('rpc_get_host_registration');
+  await expect(registration.setOpen(true)).resolves.toBe(true);
+  expect(client.rpc).toHaveBeenLastCalledWith('rpc_set_host_registration', { p_open: true });
+  await expect(registration.setOpen(false)).rejects.toThrow('unavailable');
 });
 
 it('sends reset links to the deployed base path and only updates the account that followed the link', async () => {

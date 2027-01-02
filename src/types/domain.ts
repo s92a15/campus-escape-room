@@ -447,6 +447,11 @@ export interface HostAccount {
   isAdmin: boolean;
 }
 
+export interface HostRegistration {
+  getStatus(): Promise<{ open: boolean; canManage: boolean }>;
+  setOpen(open: boolean): Promise<boolean>;
+}
+
 export interface PlayerSession {
   roomId: string;
   playerId: string;
@@ -460,6 +465,7 @@ export interface BackendAdapter {
   mode: 'local' | 'supabase';
   // Auth
   getHostAccount(): Promise<HostAccount | null>;
+  hostRegistration?: HostRegistration;
   subscribeHostSession(onChange: (identity: string | null) => void): () => void;
   signInHostWithEmail(email: string, password: string): Promise<HostAccount>;
   signUpHostWithEmail(

@@ -1,5 +1,7 @@
 begin;
 
+update public.host_registration set is_open = true;
+
 do $$
 declare
   fixture uuid := gen_random_uuid();

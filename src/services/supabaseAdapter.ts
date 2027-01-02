@@ -11,6 +11,7 @@ import type {
   HostAccount,
   HostAiSettings,
   HostConsoleState,
+  HostRegistration,
   JoinRoomParams,
   Player,
   PlayerSessionState,
@@ -38,6 +39,7 @@ const resumeResult = z.union([
 ]);
 const stateMetadata = z.object({ revision: z.optional(z.string().check(z.minLength(1))), unchanged: z.optional(z.literal(true)) });
 const stateClock = z.object({ serverNowMs: z.number(), effectiveElapsedMs: z.number() });
+const registrationStatus = z.object({ open: z.boolean(), canManage: z.boolean() });
 
 function checkError({ error }: { error: unknown }) {
   if (error) throw error;
@@ -47,6 +49,25 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
   const supabase: SupabaseClient = createClient(url, anonKey);
   const emailReturnUrl = () => window.location.origin + window.location.pathname;
   let recoveryUserId: string | undefined;
+
+  const hostRegistration: HostRegistration = {
+    async getStatus() {
+      const { data, error } = await supabase.rpc('rpc_get_host_registration');
+      if (error) throw error;
+      return registrationStatus.parse(data);
+    },
+    async setOpen(open) {
+      const { data, error } = await supabase.rpc('rpc_set_host_registration', { p_open: open });
+      if (error) throw error;
+      return z.boolean().parse(data);
+    },
+  };
+
+  async function requireRegistrationOpen() {
+    if (!(await hostRegistration.getStatus()).open) {
+      throw Object.assign(new Error('暫不開放註冊'), { code: 'signup_disabled' });
+    }
+  }
   let snapshot: { roomId: string; sessionToken: string; revision: string; payload: unknown } | undefined;
 
   async function rescue(roomId: string, participantId: string, stageId: string, action: 'arrive' | 'clear') {
@@ -59,6 +80,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
 
   return {
     mode: 'supabase',
+    hostRegistration,
 
     subscribeHostSession(onChange) {
       const { data } = supabase.auth.onAuthStateChange((_event, session) => onChange(session?.user.id ?? null));
@@ -95,6 +117,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
     },
 
     async signUpHostWithEmail(email: string, password: string, displayName: string) {
+      await requireRegistrationOpen();
       const { data, error } = await supabase.auth.signUp({
         email: email.trim(),
         password,
@@ -103,7 +126,10 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
           emailRedirectTo: emailReturnUrl(),
         },
       });
-      if (error) throw error;
+      if (error) {
+        if (error.status && error.status >= 500) await requireRegistrationOpen();
+        throw error;
+      }
       if (!data.session) {
         return { account: null, needsEmailConfirm: true };
       }

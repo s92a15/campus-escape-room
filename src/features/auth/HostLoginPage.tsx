@@ -14,11 +14,15 @@ const actions = {
   login: '登入主持人後台', signup: '申請主持人帳號', forgot: '寄送重設密碼信', reset: '設定新密碼',
 };
 type Mode = keyof typeof actions;
+type RegistrationState = 'checking' | 'open' | 'closed' | 'failed';
 const pendingMessage = '等待管理者核准';
 
+function authErrorCode(error: unknown) {
+  return error && typeof error === 'object' && 'code' in error ? error.code : null;
+}
+
 function authError(error: unknown, mode: Mode) {
-  const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
-  switch (code) {
+  switch (authErrorCode(error)) {
     case 'invalid_credentials': return '電子信箱或密碼不正確。';
     case 'email_not_confirmed': return '請先開啟驗證信，確認信箱。';
     case 'email_exists':
@@ -46,6 +50,26 @@ export function HostLoginPage() {
   const [error, setError] = useState<string | null>(link === 'expired' ? '信件連結已失效，請重新申請或聯絡學校的網站管理員。' : null);
   const [info, setInfo] = useState<string | null>(link === 'confirmed' ? '信箱已驗證，請登入查看核准狀態。' : null);
   const [busy, setBusy] = useState(false);
+  const [registration, setRegistration] = useState<RegistrationState>(backend.hostRegistration ? 'checking' : 'open');
+
+  useEffect(() => {
+    const service = backend.hostRegistration;
+    if (!service || mode !== 'login') return;
+    let active = true;
+    if (registration === 'checking') {
+      service.getStatus().then(status => {
+        if (active) setRegistration(status.open ? 'open' : 'closed');
+      }).catch(() => {
+        if (active) setRegistration('failed');
+      });
+    }
+    const refresh = () => setRegistration('checking');
+    window.addEventListener('focus', refresh);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+    };
+  }, [mode, registration]);
 
   useEffect(() => {
     applyTheme('campus');
@@ -77,7 +101,7 @@ export function HostLoginPage() {
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || (mode === 'signup' && registration !== 'open')) return;
     setError(null);
     setInfo(null);
     const address = email.trim();
@@ -120,7 +144,12 @@ export function HostLoginPage() {
         }
       }
     } catch (failure) {
-      setError(authError(failure, mode));
+      if (mode === 'signup' && authErrorCode(failure) === 'signup_disabled') {
+        switchMode('login');
+        setRegistration('closed');
+      } else {
+        setError(authError(failure, mode));
+      }
     } finally {
       setBusy(false);
     }
@@ -176,13 +205,17 @@ export function HostLoginPage() {
               一鍵體驗老師後台
             </button>}
             <div className="auth-modes">
-              {(['login', 'signup'] as const).map(tab => (
-                <button type="button" key={tab} aria-pressed={mode === tab} disabled={busy}
-                  onClick={() => { if (mode !== tab) switchMode(tab); }}>
-                  {tab === 'login' ? '登入' : actions.signup}
-                </button>
-              ))}
+              <button type="button" aria-pressed={mode === 'login'} disabled={busy}
+                onClick={() => { if (mode !== 'login') switchMode('login'); }}>登入</button>
+              {registration === 'open' ? <button type="button" aria-pressed={mode === 'signup'} disabled={busy}
+                onClick={() => { if (mode !== 'signup') switchMode('signup'); }}>{actions.signup}</button>
+                : registration === 'failed' ? <button type="button" disabled={busy}
+                  onClick={() => setRegistration('checking')}>重查註冊狀態</button>
+                : <span role="status" className="flex items-center justify-center text-sm font-medium">
+                  {registration === 'closed' ? '暫不開放註冊' : '確認註冊狀態…'}
+                </span>}
             </div>
+            {registration === 'failed' && <p className="entry-error" role="alert">目前無法確認註冊狀態，仍可登入。</p>}
           </> : <h2 className="text-xl font-bold">{mode === 'reset' ? '設定新密碼' : '忘記密碼'}</h2>}
 
           <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-3.5">
