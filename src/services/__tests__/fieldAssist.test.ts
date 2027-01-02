@@ -24,7 +24,7 @@ function demoPair({ blueprint, stage }: ReturnType<typeof setup>, idea: string, 
 describe('各欄位共用創作規則，依揭露時機交稿', () => {
   const fields = {
     scriptTitle: '劇名', scriptDescription: '邀請玩家', stageTitle: '關名', routeRiddle: '不說地名',
-    routeHint: '縮小範圍', locationCode: '4 至 6', questionContent: '謎語意象', acceptedAnswers: 'answersDraft',
+    routeHint: '縮小範圍', locationCode: '4 至 6', questionContent: '謎題撰寫師', acceptedAnswers: 'answersDraft',
     propPrompt: '不分層',
     puzzleHints: 'hintsDraft', hintContent: 'hintNumber', introOutro: '開場', explanation: '過關後的解答解析', storyFragment: '過關後才發生',
   } satisfies Record<AiFieldAssistRequest['field'], string>;
@@ -54,7 +54,7 @@ describe('各欄位共用創作規則，依揭露時機交稿', () => {
     const { systemPrompt } = fieldAssistPrompt({ field: 'questionContent', blueprint, stage });
     expect(systemPrompt).toContain(rule);
     expect(systemPrompt).toMatch(/行為、姿態、習性.*隱喻/);
-    expect(systemPrompt).toMatch(/不可.*數一數.*排成三位數.*輸入密碼.*依序填入/);
+    expect(systemPrompt).toMatch(/嚴禁出現任何操作步驟.*數一數.*排成三位數.*依序填入.*輸入密碼/);
     expect(systemPrompt).not.toContain(defaultAiPrompts.propDesignPrompt);
     expect(systemPrompt).not.toMatch(/imagePrompts|base、prop、distractors|素材庫/);
     expect(systemPrompt).not.toContain('以一個明確問題收尾');
@@ -66,7 +66,7 @@ describe('謎面、提示與解析', () => {
     const { blueprint, stage } = setup('窗邊的借書客留下什麼密碼？');
     const prompt = fieldAssistPrompt({ field: 'questionContent', blueprint, stage, userPrompt });
     expect(prompt.systemPrompt).toContain('推理');
-    expect(prompt.systemPrompt).toMatch(/不可.*步驟/);
+    expect(prompt.systemPrompt).toMatch(/嚴禁出現任何操作步驟/);
     expect(prompt.systemPrompt).not.toContain('將觀察對象、解謎動作和作答方式寫給玩家');
     expect(prompt.systemPrompt).not.toMatch(/propPrompt|骰子.*展開圖/s);
     expect(demoFieldDraft({ field: 'questionContent', blueprint, stage, userPrompt })).not.toHaveProperty('propPrompt');
@@ -165,10 +165,10 @@ describe('完整闖關道具附件', () => {
     const { blueprint, stage } = setup('暮色染上玻璃');
     const { systemPrompt } = fieldAssistPrompt({ field: 'propPrompt', blueprint, stage, userPrompt: animalIdea, questionDraft: stage.questionContent });
     expect(systemPrompt).toMatch(/instruction.*說想法.*questionDraft.*題目草稿/);
-    expect(systemPrompt).toMatch(/動物.*數量.*順序/s);
-    expect(systemPrompt).toMatch(/骰子.*展開圖/s);
-    expect(systemPrompt).toMatch(/不重疊且可數/);
-    expect(systemPrompt).toMatch(/一張可直接列印.*A4/);
+    expect(systemPrompt).toMatch(/計數／觀察題.*精確數量.*排列順序/s);
+    expect(systemPrompt).toMatch(/骰子／紙模型.*展開結構/s);
+    expect(systemPrompt).toMatch(/輪廓獨立不重疊/);
+    expect(systemPrompt).toMatch(/A4 列印規格/);
     expect(systemPrompt).toMatch(/不得印出正解/);
   });
 
@@ -220,6 +220,17 @@ describe('主持人自訂提示詞', () => {
     expect(JSON.parse(prop.userPrompt).input).toBe('月光的形狀');
     const title = fieldAssistPrompt({ field: 'stageTitle', blueprint, stage }, prompts);
     expect(title.systemPrompt).not.toMatch(/探險隊長|復古版畫/);
+  });
+
+  it('預設提示詞保留 Chang 逐字完整版的關鍵段落，不被縮寫', () => {
+    expect(defaultAiPrompts.questionDraftPrompt).toContain('你是實境密室逃脫的謎題撰寫師');
+    expect(defaultAiPrompts.questionDraftPrompt).toContain('嚴格錨定（防腦補與幽靈道具）');
+    expect(defaultAiPrompts.questionDraftPrompt).toContain('【轉譯對照參考（僅學習轉化邏輯，禁止沿用句型與氛圍）】');
+    expect(defaultAiPrompts.propDesignPrompt).toContain('你是實境解謎的平面道具設計師');
+    expect(defaultAiPrompts.propDesignPrompt).toContain('沉浸純道具模式（預設）');
+    expect(defaultAiPrompts.propDesignPrompt).toContain('雙區強制複用');
+    expect(defaultAiPrompts.questionDraftPrompt.length).toBeGreaterThan(600);
+    expect(defaultAiPrompts.propDesignPrompt.length).toBeGreaterThan(1000);
   });
 
   it('舊設定、空白或格式錯誤的欄位各自回到預設', () => {
