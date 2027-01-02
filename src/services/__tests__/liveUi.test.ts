@@ -1174,7 +1174,7 @@ it.each(['春夏秋冬', '一二三四五六', '一二三四五六七八九十']
   expect(nav?.attributes.has('hidden')).toBe(false);
 });
 
-it('routes QR help to the right team, including in the join dialog, and can undo arrival and score', async () => {
+async function prepareQrHelp() {
   await backend.signInHostWithEmail('', '');
   const { players, room } = await backend.getHostConsoleState(SEED_ROOM_ID);
   const player = players.find(item => item.teamId === 'tm_star');
@@ -1182,12 +1182,60 @@ it('routes QR help to the right team, including in the join dialog, and can undo
   const session = { roomId: room.id, sessionToken: player.sessionToken, playerId: player.id };
   const read = () => backend.getPlayerState(room.id, session.sessionToken);
   const state = await read();
-  if (!state?.player.teamName) throw new Error('missing QR team');
+  if (!state) throw new Error('missing QR game');
   const stage = state.stages.find(item => item.status === 'NAVIGATING');
   if (!stage) throw new Error('missing QR stage');
   const key = `expedition:view:${room.id}:${session.playerId}`;
   localStorage.setItem(key, 'stage');
   localStorage.setItem(`${key}:stage`, stage.id);
+  return { room, session, read, state, stage };
+}
+
+it('主持人取消掃碼求助後短暫提醒玩家可重新申請，核准時不誤報', async () => {
+  const { room, session, state, stage } = await prepareQrHelp();
+  savePlayerSession(session);
+  const sync = startOfflineGame(backend, session, vi.fn(), vi.fn());
+  await sync.refresh();
+  sync.stop();
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayPage))));
+  const notice = '主持人已取消協助請求，可重新申請';
+  const cancel = () => act(async () => backend.cancelArrivalHelp(room.id, state.participantId, stage.id));
+  expect(container.text).not.toContain(notice);
+  await press('請主持人協助解鎖');
+  expect(container.text).toContain('已通知主持人，請在原地等候');
+  await cancel();
+  expect(container.text).toContain(notice);
+  expect(container.text).toContain('請主持人協助解鎖');
+  await advance(3000);
+  expect(container.text).toContain(notice);
+  await advance(1000);
+  expect(container.text).not.toContain(notice);
+
+  await press('請主持人協助解鎖');
+  await press('手動輸入驗證碼');
+  await cancel();
+  const dialog = container.find(element => element.tagName === 'DIALOG' && element.text.includes('手動輸入驗證碼'));
+  expect(dialog?.text).toContain(notice);
+  const retry = dialog?.find(element => element.tagName === 'BUTTON' && element.text.includes('請主持人協助解鎖'));
+  await fire('click', element => element === retry);
+  expect(container.text).not.toContain(notice);
+  expect(container.text).toContain('已通知主持人，請在原地等候');
+
+  await act(async () => backend.updateRoomStatus(room.id, 'PAUSED'));
+  await cancel();
+  expect(container.text).toContain('主持人已取消協助請求，遊戲繼續後可重新申請');
+  await advance(4000);
+  expect(container.text).not.toContain('主持人已取消協助請求');
+  await act(async () => backend.updateRoomStatus(room.id, 'PLAYING'));
+  await press('請主持人協助解鎖');
+  await act(async () => backend.overrideForceArrive(room.id, state.participantId, stage.id));
+  expect(container.text).toContain('提交答案');
+  expect(container.text).not.toContain(notice);
+});
+
+it('routes QR help to the right team, including in the join dialog, and can undo arrival and score', async () => {
+  const { room, session, read, state, stage } = await prepareQrHelp();
+  if (!state.player.teamName) throw new Error('missing QR team');
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(PlayerGame, {
     state, session, nowMs: Date.now(), refresh: vi.fn(), syncWarning: null,
   }))));

@@ -49,6 +49,22 @@ import { ModalDialog } from '../../components/ui/ModalDialog';
 type PlayerTab = 'map' | 'stage' | 'badges';
 const broadcastDurationMs = 30_000;
 
+function useHelpCancellation(stage: PlayerSafeStageView | undefined) {
+  const stageId = stage?.status === 'NAVIGATING' && stage.arrivalMode === 'QR_CODE' ? stage.id : null;
+  const requested = !!stage?.helpRequested;
+  const [lastRequestStageId, setLastRequestStageId] = useState<string | null>(null);
+  const cancelled = stageId !== null && stageId === lastRequestStageId && !requested;
+  useEffect(() => {
+    if (!cancelled) {
+      setLastRequestStageId(requested ? stageId : null);
+      return;
+    }
+    const timer = setTimeout(() => setLastRequestStageId(null), 4000);
+    return () => clearTimeout(timer);
+  }, [stageId, requested, cancelled]);
+  return cancelled;
+}
+
 function ScrollCue({ content }: { content: RefObject<HTMLElement | null> }) {
   const [more, setMore] = useState(false);
   useEffect(() => {
@@ -290,6 +306,13 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
     </div>
   </ModalDialog>;
 
+  const helpNotice = useHelpCancellation(activeStage) && (
+    <p role="status" className="bg-[var(--surface-muted)] px-3 py-2 text-center text-sm font-medium">
+      <Reading>{state.room.status === 'PAUSED'
+        ? '主持人已取消協助請求，遊戲繼續後可重新申請。'
+        : '主持人已取消協助請求，可重新申請。'}</Reading>
+    </p>
+  );
   const assistance = activeStage?.helpRequested ? <p role="status"><Reading>已通知主持人，請在原地等候。</Reading></p> : (
     <button type="button" className="btn-outline w-full" disabled={pending} onClick={() => run(async () => {
       setQrMode(null);
@@ -426,6 +449,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
         <strong className="font-mono-code text-2xl">{formatDurationMs(remainingSec * 1000)}</strong>
         {syncWarning}
         {broadcast}
+        {helpNotice}
         <p><Reading>等待主持人繼續</Reading></p>
         <div className="flex items-center gap-2"><ZhuyinButton /><FullscreenButton compact /></div>
         <button type="button" className="entry-link" onClick={leaveRoom}><Reading>離開房間</Reading></button>
@@ -469,6 +493,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
         </div>
       </header>
       {broadcast}
+      {!qrMode && helpNotice}
 
       <main ref={content} className="player-content flex-1 w-full mx-auto px-4 py-5 flex flex-col gap-5">
         {activeTab !== 'stage' && feedback?.kind === 'err' && (
@@ -834,7 +859,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
         onClose={() => setQrMode(null)}
         onScan={(text) => handleVerifyArrival({ qrToken: text })}
         title={qrMode === 'manual' ? '手動輸入驗證碼' : '掃描現場關卡 QR Code'}
-        assistance={assistance}
+        assistance={<>{helpNotice}{assistance}</>}
         manualHint={
           activeStage?.id === 'st_library'
             ? '示範碼：qr_lib_demo_03'
