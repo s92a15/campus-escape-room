@@ -18,23 +18,28 @@
   background: var(--paper), var(--surface);
 }
 .player-manual h1 { margin: 22px 0 10px; }
+.player-manual :is(h1, h2) { scroll-margin-top: 5rem; }
 .player-manual > p { max-width: 39em; margin: auto; }
-.player-manual nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 12px auto 24px; max-width: 40rem; }
+.player-manual nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 12px auto 24px; max-width: 40rem; }
 .player-manual h2 { color: var(--secondary); font: 900 1.5rem/1.6 var(--font-display); border-bottom: 3px double var(--border-strong); }
 .player-manual h3 { font: 800 1.2rem/1.5 var(--font-display); margin-bottom: 10px; }
 .player-manual figure {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  gap: clamp(14px, 3vw, 36px);
+  gap: 16px;
   padding-block: 24px;
   break-inside: avoid;
 }
 .player-manual figure + figure { border-top: 1px dashed var(--border-strong); }
+.player-manual figcaption, .manual-note { max-width: 44em; }
+.manual-note { padding-block: 24px; }
+.manual-note p + p, .player-manual ol + p { margin-top: .75rem; }
+.manual-note p + h3 { margin-top: 1.5rem; }
 .player-manual ol { counter-reset: callout; }
 .player-manual li { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); gap: .6rem; }
 .player-manual li + li { margin-top: .55rem; }
-.player-manual li::before, .manual-callout b {
+.player-manual li::before, .manual-shot span {
   display: grid;
   place-items: center;
   width: 1.5rem;
@@ -45,54 +50,32 @@
   font: 800 1rem/1 var(--font-display);
 }
 .player-manual li::before { counter-increment: callout; content: counter(callout); margin-top: .15rem; }
-.manual-tablet {
+.manual-shot {
   position: relative;
-  display: grid;
-  grid-template-rows: auto 1fr 1fr;
-  gap: .65em;
-  width: min(100%, 23rem);
-  margin: auto;
-  padding: .85em 1em 1em;
-  border: .55em solid var(--ink);
-  border-inline-width: 1em;
-  border-radius: 1.35em;
-  box-shadow: 0 5px 8px var(--cast);
-  background: var(--paper), var(--surface-muted);
-  font-size: clamp(.875rem, 1.6vw, 1rem);
-  font-weight: 700;
-  line-height: 1.45;
-  text-align: center;
-}
-.manual-tablet::before { content: ''; position: absolute; top: 48%; left: -.72em; width: .42em; height: .42em; border-radius: 50%; background: var(--border-strong); }
-.manual-callout {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: .45em;
-  min-height: 3.6em;
-  padding: .45em .3em .45em 1em;
-  border: 1px dashed var(--secondary);
+  display: block;
+  width: 100%;
+  cursor: zoom-in;
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  box-shadow: 0 3px 10px var(--cast);
 }
-.manual-callout b { position: absolute; left: -.75rem; }
-.manual-callout svg { width: 1.3em; height: 1.3em; flex: none; }
-.manual-callout :is(strong, span, samp) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: .35em;
-  padding: .35em .5em;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
+.manual-shot img { display: block; width: 100%; height: auto; border-radius: inherit; }
+.manual-shot span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--secondary-ink);
+  box-shadow: 0 2px 4px var(--cast);
+  pointer-events: none;
 }
-.manual-callout strong { background: var(--primary); color: var(--primary-ink); }
-.manual-callout samp { background: var(--surface-raised); font-family: var(--font-body); }
-.manual-callout .manual-route { width: 100%; justify-content: space-around; background: var(--paper), var(--atlas) center / cover; }
+.manual-portrait .manual-shot { max-width: 19rem; margin-inline: auto; }
+@media (min-width: 740px) {
+  .player-manual .manual-portrait {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: clamp(20px, 4vw, 48px);
+  }
+  .manual-portrait .manual-shot { grid-area: 1 / 1; }
+}
 @media (max-width: 739px) {
-  .player-manual figure { grid-template-columns: minmax(0, 1fr); }
   .player-manual nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .player-manual header .btn-outline { padding-inline: 8px; }
+  .manual-shot span { width: 1.25rem; height: 1.25rem; font-size: .875rem; }
 }

@@ -101,6 +101,16 @@ it('keeps non-join routes, AI and the camera out of the initial production JS gr
     expect(await load(scope + asset.fileName, 'cors')).toBe(scope + asset.fileName);
   }
   expect(fetch).toHaveBeenCalledTimes(6);
+  const screenshots = result.output.filter(file => /\/\d{2}-[^/]+\.png$/.test(file.fileName));
+  expect(screenshots).toHaveLength(17);
+  expect(screenshots.some(file => cached.has(scope + file.fileName))).toBe(false);
+  network.onLine = true;
+  const screenshotUrl = scope + screenshots[0].fileName;
+  const screenshot = new Response('screenshot', { headers: { 'Content-Type': 'image/png' } });
+  fetch.mockResolvedValueOnce(screenshot);
+  expect(await load(screenshotUrl, 'cors')).toBe(screenshot);
+  network.onLine = false;
+  expect(await load(screenshotUrl, 'cors')).toBe(screenshotUrl);
   const respondWith = vi.fn();
   listeners.get('fetch')?.({ request: { method: 'GET', headers: new Headers({ Authorization: 'fixture' }) }, respondWith });
   expect(respondWith).not.toHaveBeenCalled();

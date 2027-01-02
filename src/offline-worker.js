@@ -3,8 +3,9 @@ const shell = prefix + version;
 const clues = prefix + 'clues';
 const paths = new Set(files.map(file => new URL(file, self.registration.scope).href));
 const readingAssets = new Set([...paths].filter(url => /\/(zhuyinFont-[^/]+\.js|campus-zhuyin-[^/]+\.woff2)$/.test(url)));
+const deferredAssets = new Set([...paths].filter(url => readingAssets.has(url) || /\/\d{2}-[^/]+\.png$/.test(url)));
 
-async function loadReadingAsset(url) {
+async function loadDeferredAsset(url) {
   const cache = await caches.open(shell);
   const hit = await cache.match(url);
   if (hit) return hit;
@@ -17,7 +18,7 @@ async function loadReadingAsset(url) {
 
 self.addEventListener('install', event => {
   self.skipWaiting();
-  event.waitUntil(caches.open(shell).then(cache => cache.addAll([...paths].filter(url => !readingAssets.has(url)).map(url => new Request(url, { cache: 'reload' })))));
+  event.waitUntil(caches.open(shell).then(cache => cache.addAll([...paths].filter(url => !deferredAssets.has(url)).map(url => new Request(url, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', event => {
@@ -32,7 +33,7 @@ self.addEventListener('message', event => {
   if (event.data?.type === 'zhuyin') {
     const requested = [...readingAssets].filter(url => event.data.url ? url === event.data.url :
       url.endsWith('.js') || url.includes('/campus-zhuyin-core-'));
-    event.waitUntil(Promise.allSettled(requested.map(loadReadingAsset)));
+    event.waitUntil(Promise.allSettled(requested.map(loadDeferredAsset)));
     return;
   }
   if (event.data?.type !== 'clues' || !Array.isArray(event.data.urls)) return;
@@ -57,8 +58,8 @@ self.addEventListener('fetch', event => {
       if (!response.ok) throw new Error();
       return response;
     }).catch(cached));
-  } else if (readingAssets.has(request.url)) {
-    event.respondWith(loadReadingAsset(request.url));
+  } else if (deferredAssets.has(request.url)) {
+    event.respondWith(loadDeferredAsset(request.url));
   } else if (paths.has(request.url)) {
     event.respondWith(caches.match(request, { cacheName: shell }).then(hit => hit || fetch(request)));
   } else if (['image', 'audio', 'document'].includes(request.destination)) {

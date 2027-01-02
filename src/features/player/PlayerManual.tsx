@@ -1,133 +1,214 @@
-import type { ReactNode } from 'react';
-import {
-  ArrowLeft, ArrowRight, Award, BadgeCheck, Castle, Check, CheckCircle2, Clock, CloudOff, Compass,
-  Flag, Hourglass, Lightbulb, List, Lock, Map, MapPin, Megaphone, Navigation, QrCode, ScanLine,
-  Trophy, UserRound, Users, ZoomIn,
-} from 'lucide-react';
+import { ArrowLeft, List } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import library from '../../../docs/screenshots/01-library.png';
+import editor from '../../../docs/screenshots/02-editor.png';
+import assistant from '../../../docs/screenshots/03-assistant.png';
+import checklist from '../../../docs/screenshots/04-checklist.png';
+import publish from '../../../docs/screenshots/05-publish.png';
+import join from '../../../docs/screenshots/06-join.png';
+import team from '../../../docs/screenshots/07-team.png';
+import lobby from '../../../docs/screenshots/08-lobby.png';
+import map from '../../../docs/screenshots/09-map.png';
+import route from '../../../docs/screenshots/10-route.png';
+import question from '../../../docs/screenshots/11-question.png';
+import hint from '../../../docs/screenshots/12-hint.png';
+import reward from '../../../docs/screenshots/13-reward.png';
+import badges from '../../../docs/screenshots/14-badges.png';
+import consoleView from '../../../docs/screenshots/15-console.png';
+import projector from '../../../docs/screenshots/16-projector.png';
+import results from '../../../docs/screenshots/17-results.png';
 import { Reading, ZhuyinButton } from '../../components/ui/Reading';
 import './manual.css';
 
-type Callout = [detail: ReactNode, explanation: string];
-type Step = { title: string; screen: string; callouts: [Callout, Callout] };
+const desktop = { width: 1440, height: 900 };
+const mobile = { width: 860, height: 1864 };
+const projection = { width: 1920, height: 1080 };
+
+type Callout = [leftPercent: number, topPercent: number, explanation: string];
+type Step = {
+  title: string;
+  src: string;
+  size: { width: number; height: number };
+  alt: string;
+  callouts: [Callout, Callout, ...Callout[]];
+  note?: string;
+};
 
 const chapters = [
+  { title: '老師備課與開房', steps: [
+    {
+      title: '圖 01｜從劇本庫挑選劇本', src: library, size: desktop,
+      alt: '劇本庫中的「百年校史館之謎」和發布按鈕',
+      callouts: [
+        [19, 51, '先看劇本名稱、關卡數和限時。要改題目，點劇本右下角的「更多操作」，再選「編輯」。'],
+        [35, 70, '如果要直接使用這份劇本，點「發布並建立房間」，跳到圖 05 設定分隊。'],
+      ],
+    },
+    {
+      title: '圖 02｜編輯題目，對照玩家預覽', src: editor, size: desktop,
+      alt: '舊圖書館迴廊的題目編輯區、線索附件與右側玩家預覽',
+      callouts: [
+        [32, 22, '在左側選關卡，切到「題目」，填入玩家抵達後要解的謎題。需要圖片或音訊時，在下方加入線索附件。'],
+        [87, 38, '對照右側「玩家預覽」，確認選對關卡，題目和線索都看得清楚。'],
+      ],
+    },
+    {
+      title: '圖 03｜挑選 AI 助手的地點謎語', src: assistant, size: desktop,
+      alt: 'AI 助手列出三份本機示範草稿，每份都有套用按鈕',
+      callouts: [
+        [65, 29, '在「AI 助手」選「產生地點謎語」後，逐一讀過草稿，確認線索符合現場，也不會直接說出答案。'],
+        [57, 39.5, '在選好的草稿下點「套用此版本」，再到「抵達」檢查謎語。'],
+      ],
+    },
+    {
+      title: '圖 04｜按檢核表布置場地', src: checklist, size: desktop,
+      alt: 'A4 列印包末頁的場地張貼檢核表，每關列有名稱、地點和勾選框',
+      callouts: [
+        [55, 52, '打開「A4 列印包」的最後一頁，按關卡名稱和地點整理道具。第一站是校門石碑。'],
+        [22, 60, '到現場核對每一關的道具，貼好並確認玩家看得到，再勾選左邊的方框。'],
+      ],
+    },
+    {
+      title: '圖 05｜設定分隊，建立房間', src: publish, size: desktop,
+      alt: '發布視窗已選分組團隊賽，隊名清單預覽了四支小隊',
+      callouts: [
+        [55, 52, '選「主持人建隊，玩家選隊」時，每行輸入一個隊名。核對下方預覽的隊名和隊數。'],
+        [67, 83, '確認能否分頭闖關、本場限時和開賽後能否加入，再點「發布並建立房間」，把加入方式告訴玩家。'],
+      ],
+    },
+  ] },
   { title: '加入與分隊', steps: [
     {
-      title: '找到老師的房間', screen: '加入遊戲', callouts: [
-        [<strong><QrCode/>掃描房間 QR Code</strong>, '點「掃描房間 QR Code」，允許使用相機，把投影幕上的圖碼對準掃描框。圖碼存在相簿時，選「選擇 QR Code 圖片」。'],
-        [<>房間代碼 <samp>＿ ＿ ＿ ＿ ＿ ＿</samp></>, '也可以直接輸入老師公布的 6 碼房間代碼。這是加入遊戲用的房碼，不是關卡現場的驗證碼。'],
+      title: '圖 06｜找到老師的房間，填寫暱稱', src: join, size: desktop,
+      alt: '加入遊戲頁右側依序是掃描按鈕、房碼輸入格、冒險暱稱和進入大廳',
+      callouts: [
+        [60, 33, '點「掃描房間 QR Code」，允許使用相機並對準老師的圖碼。圖碼在相簿時，選「選擇 QR Code 圖片」。也可以輸入老師公布的 6 碼房間代碼。'],
+        [73, 55, '填入老師和隊友認得的冒險暱稱，點「進入大廳」。若同名的是別人，選「換個暱稱加入」。已玩過這場請看「暫停與接續」。'],
       ],
     },
     {
-      title: '取一個認得出的暱稱', screen: '加入遊戲', callouts: [
-        [<><UserRound/>冒險暱稱 <samp>小樹</samp></>, '輸入老師和隊友認得的暱稱。若同名的是別人，點「換個暱稱加入」，不要接續別人的進度。'],
-        [<strong>進入大廳<ArrowRight/></strong>, '點「進入大廳」。如果顯示的劇本不是這一場，點「換房間」重新輸入。已經玩過這場？請看最後一節的接續方式。'],
+      title: '圖 07｜和隊友選同一隊', src: team, size: mobile,
+      alt: '小滿已選取星河小隊，下方是進入大廳按鈕',
+      callouts: [
+        [78, 47, '核對劇本，不對就點「換房間」。和隊友選同一隊，圖中選的是星河小隊。若可自訂隊名，請一人建立，其他人再選。'],
+        [69, 54, '選好後點「進入大廳」。全隊共用進度和分數。個人賽或由主持人分隊時，不必自己選隊。'],
       ],
     },
     {
-      title: '和隊友選同一隊', screen: '選擇小隊', callouts: [
-        [<><strong><Check/>微風小隊</strong><span>星辰小隊</span></>, '團隊賽若出現隊名，先和隊友說好，再點同一隊。若可自訂隊名，請一人建立，其他人選剛建立的小隊。'],
-        [<strong><Users/>進入大廳</strong>, '選好後再點「進入大廳」。全隊共用進度和分數。個人賽或由主持人分隊的場次，不必自己選隊。'],
-      ],
-    },
-    {
-      title: '在大廳確認名單', screen: '等待主持人開始', callouts: [
-        [<><Users/>玩家名單<span>微風小隊：小樹、小河</span></>, '展開「玩家名單」，確認暱稱和隊友。若分錯隊，請先告訴主持人。需要注音時，可隨時打開「注音」。'],
-        [<><Clock/>共 4 關<span>限時 45:00</span></>, '看清關卡數、限時和計分規則，等主持人開始。開賽後會自動進入遊戲，不必重複加入。'],
+      title: '圖 08｜在大廳確認名單', src: lobby, size: mobile,
+      alt: '候場畫面顯示團隊賽規則，展開的玩家名單中已有八人',
+      callouts: [
+        [70, 51, '看清關卡數、限時和計分規則，等主持人開始。開賽後會自動進入遊戲，不必重複加入。'],
+        [53, 62, '展開「玩家名單」，確認暱稱和隊友。分錯隊請先告訴主持人。需要注音時，打開下方的「注音」。'],
       ],
     },
   ] },
   { title: '選關與抵達', steps: [
     {
-      title: '看懂地圖和時間', screen: '選關地圖', callouts: [
-        [<><Clock/>38:20 <span>120 分</span><Megaphone/>廣播</>, '上方顯示剩餘時間和積分。看到廣播，先讀完主持人的指示。展開地圖上方的「故事開場」和「計分規則」了解任務。'],
-        [<><strong><Map/>選關地圖</strong><Compass/>目前關卡</>, '底部點地圖可看全區，點「目前關卡」回到正在解的題目。地圖分區時，用「上一區」「下一區」找其他關卡。'],
+      title: '圖 09｜在地圖上選關', src: map, size: mobile,
+      alt: '立體校園地圖上方有計分規則，下方有校門石碑等關卡地標',
+      callouts: [
+        [44, 14, '上方顯示剩餘時間和積分。展開「計分規則」和「故事開場」了解任務。自由選關可挑任一開放的關卡，依序闖關則要先過目前這關。'],
+        [16, 69.5, '點地圖上的關卡，例如「校門石碑」。鎖頭表示尚未開放，打勾的關卡可以回顧。顯示「不可分頭」時，全隊要一起挑戰同一關。'],
+        [61, 96, '底部點「目前關卡」回到正在解的題目，點「選關地圖」看全區。地圖分區時，用「上一區」「下一區」找其他關卡。'],
       ],
     },
     {
-      title: '點地圖上的關卡標記', screen: '自由選關 · 計分規則', callouts: [
-        [<span className="manual-route"><BadgeCheck/>1<Flag/>2<Lock/>終</span>, '自由選關可點任一已開放的標記。依序闖關要先過目前這關。鎖頭表示尚未開放，打勾的關卡可以回顧。'],
-        [<><Users/>不可分頭<span>全隊挑戰第 2 關</span></>, '團隊賽顯示「不可分頭」時，請和隊友一起完成同一關，再選下一關。若允許分頭，先商量各自負責的地點。'],
+      title: '圖 10｜依地點線索找到校門石碑', src: route, size: mobile,
+      alt: '開啟注音的地點謎語、查看地點提示和抵達確認按鈕',
+      callouts: [
+        [36, 38, '先讀「地點線索」，有圖可以點開放大。這時要找的是地點，還不用答題。走路時收起裝置，到安全的地方再看。'],
+        [72, 56, '找不到路時，點「查看地點提示」，看清是否扣分再確認。'],
+        [76, 64, '真的走到指定地點後，才點「我到了，開始解謎」。若這關要求輸入地點暗號，請找現場標示，填好後點「送出暗號」。'],
       ],
-    },
-    {
-      title: '依地點線索找路', screen: '第 2 關 · 生態池木棧道', callouts: [
-        [<><Navigation/>地點線索<span><ZoomIn/>放大</span></>, '先讀「地點線索」，有圖可以點開放大。這時要找的是地點，還不用答題。走路時收起平板，到安全的地方再看。'],
-        [<span><Lightbulb/>查看地點提示（扣 5 分）</span>, '找不到路時，點「查看地點提示」，看清是否扣分再確認。到現場後，依畫面指示自行確認、輸入暗號或掃碼。'],
-      ],
-    },
-    {
-      title: '自行確認或輸入地點暗號', screen: '抵達現場', callouts: [
-        [<strong><MapPin/>我到了，開始解謎</strong>, '若看到「我到了，開始解謎」，先確認真的走到指定地點，再按這個按鈕開題。'],
-        [<><samp>地點暗號</samp><strong>送出暗號</strong></>, '若看到輸入欄，找出現場標示的地點暗號，依序填好再點「送出暗號」。暗號只用來確認抵達，不是通關答案。'],
-      ],
-    },
-    {
-      title: '掃描現場的關卡圖碼', screen: '關卡驗證', callouts: [
-        [<strong><ScanLine/>掃描關卡 QR Code</strong>, '點「掃描關卡 QR Code」，掃描這一關現場的圖碼。掃錯關時先核對關卡名稱，再重新掃描。'],
-        [<span>手動輸入驗證碼</span>, '相機無法使用時，點「手動輸入驗證碼」，輸入現場提供的驗證代碼並送出。若仍無法開題，點「請主持人協助解鎖」，在原地等候。'],
-      ],
+      note: '如果這關要掃碼，點「掃描關卡 QR Code」，掃描現場這一關的圖碼，不是加入房間的圖碼。相機無法使用時，點「手動輸入驗證碼」，輸入現場提供的驗證代碼。仍無法開題時，點「請主持人協助解鎖」，在原地等候。',
     },
   ] },
   { title: '解題與得分', steps: [
     {
-      title: '閱讀題目和附件', screen: '解謎線索', callouts: [
-        [<span><ZoomIn/>放大線索圖</span>, '抵達驗證成功後才會出現題目。讀完文字，點圖片放大、播放音訊或開啟附件。看完回到「目前關卡」。'],
-        [<><samp>輸入通關答案</samp><strong>提交答案</strong></>, '填答題請依題意輸入文字、數字或符號。若有分格，確認每格都正確，再點「提交答案」。'],
+      title: '圖 11｜讀題，選出石碑上的校訓', src: question, size: mobile,
+      alt: '校門石碑的單選題，題目下方有四個選項',
+      callouts: [
+        [36, 35.5, '確認抵達後才會出現題目。讀完題目，別忘了觀察現場。若有線索附件，可以放大圖片、播放音訊或開啟附件。'],
+        [40, 50.5, '「選一個答案」是單選，點另一項就能改選。「選出所有正確答案」是多選，要選齊也不能多選，再點已選項目可以取消。填答題則依題意輸入文字、數字或符號。'],
       ],
     },
     {
-      title: '分清單選和多選', screen: '選出所有正確答案', callouts: [
-        [<><strong><Check/>甲</strong><span>乙</span><strong><Check/>丙</strong></>, '「選一個答案」是單選，點另一項就能改選。「選出所有正確答案」是多選，再點已選項目可以取消。'],
-        [<>已選 2 項<strong>提交答案</strong></>, '核對下方的已選數量，再點「提交答案」。多選題要選齊所有正確項目，也不能多選。'],
+      title: '圖 12｜查看提示，提交答案', src: hint, size: mobile,
+      alt: '已選取一個答案，第一則解題提示已開啟，右下方可提交答案',
+      callouts: [
+        [30, 53, '展開「解題提示」。若有倒數，請等倒數結束。點「開啟提示」，看清扣分再選「確定開啟」或「取消」。隊友共用同一則提示，只扣一次。'],
+        [69, 79, '核對已選數量或填答內容，再點「提交答案」。答錯時重新檢查線索。連續答錯達到上限，要等「冷卻」倒數結束才能重試。'],
       ],
     },
     {
-      title: '想不出來時開提示', screen: '解題提示', callouts: [
-        [<><Hourglass/>提示 2<span>尚需等待 00:20</span></>, '展開「解題提示」。部分提示要等倒數結束才開放，先觀察現場或和隊友討論。'],
-        [<>扣 5 分<span>取消</span><strong>確定開啟</strong></>, '點「開啟提示」，確認免費或扣幾分，再選「確定開啟」或「取消」。團隊共用同一則提示，只扣一次。'],
+      title: '圖 13｜核對得分，領取徽章', src: reward, size: mobile,
+      alt: '過關後展開的計分明細、取得的徽章與故事片段',
+      callouts: [
+        [57, 18, '答對後展開「計分明細」，查看本關基礎分、提示扣分、首通獎勵和總積分。'],
+        [71, 48, '確認拿到的徽章，讀完故事片段和解答說明，再點「繼續冒險」回地圖。'],
       ],
     },
     {
-      title: '答錯重試，答對領章', screen: '目前關卡', callouts: [
-        [<><Hourglass/>答案不正確<span>冷卻 10 秒</span></>, '答錯時重新檢查線索。連續答錯達到本場上限後，要等「冷卻」倒數結束才能再提交。'],
-        [<><Award/>已獲得徽章<strong>繼續冒險</strong></>, '答對可拿徽章和基礎分。展開「計分明細」看提示扣分與首通獎勵，讀完故事或解答說明，再點「繼續冒險」回地圖。'],
+      title: '圖 14｜從徽章牆回顧與查榜', src: badges, size: mobile,
+      alt: '徽章收藏牆已有兩枚徽章，下方是各隊的即時排行榜',
+      callouts: [
+        [40, 37.5, '點底部「徽章牆」看還缺哪一枚。點已取得徽章下方的「回顧」可重看題目與過關紀錄，不會重複得分。'],
+        [56, 67, '往下看即時排行榜。完賽者優先；未完賽先比徽章數，再比總分。同分時，耗時較短的排前面。'],
       ],
-    },
-    {
-      title: '從徽章牆回顧與查榜', screen: '徽章收藏牆', callouts: [
-        [<><Award/>已收集 3 / 4 枚<span>回顧</span></>, '點底部「徽章牆」看還缺哪一枚。點已取得徽章下方的「回顧」可以重看題目與過關紀錄，不會重複得分。'],
-        [<><Trophy/>即時排行榜<span>第 2 名</span></>, '往下看即時排行榜。完賽者優先；未完賽先比徽章數，再比總分。同分時，耗時較短的排前面。'],
-      ],
-    },
-    {
-      title: '完成最終關，查看成績', screen: '恭喜完成挑戰！', callouts: [
-        [<><Castle/>最終關<span>徽章 4 / 4</span></>, '若有最終關，集滿前面各關的徽章後，回地圖點「終」。通過全部關卡才算完賽。若本場有完賽獎勵，會一併計分。'],
-        [<><Trophy/>計分明細與徽章<span>離開房間</span></>, '成績頁可看分數、耗時和名次。展開「計分明細與徽章」核對各關得分與主持人調分。等成績同步後，再點「離開房間」並確認。'],
-      ],
+      note: '若有最終關，集滿前面各關的徽章後，回地圖點「終」。通過全部關卡才算完賽。',
     },
   ] },
-  { title: '暫停與接續', steps: [
+  { title: '現場控場與結算', steps: [
     {
-      title: '暫停、時間到或斷線', screen: '遊戲狀態', callouts: [
-        [<><Clock/>遊戲已暫停<span>等待主持人繼續</span></>, '暫停時請留在原畫面。時間到就停止作答，若主持人加時會自動繼續。看到「遊戲已結束」才是本場正式結算。'],
-        [<><CloudOff/>離線 · 已存本機</>, '看到「已存本機」時，先保留原裝置和頁面，恢復連線後等待同步。暫計分數可能改變；若顯示儲存空間不足或無法同步，請把畫面給主持人看。'],
+      title: '圖 15｜主持人查看各隊進度', src: consoleView, size: desktop,
+      alt: '主持人控場台左側列出各隊進度，右側顯示松果小隊的即時救援',
+      callouts: [
+        [13, 69, '主持人從進度表查看各隊卡在哪一關，點隊名選取需要協助的小隊。'],
+        [92, 20, '在「即時救援」核對隊名、隊員和關卡，再決定如何協助。玩家送出求助後，請在原地等候。'],
       ],
     },
     {
-      title: '接續原來的進度', screen: '接續遊戲', callouts: [
-        [<><CheckCircle2/>找到遊戲紀錄<strong>繼續遊戲</strong></>, '同一台裝置重新掃描房間圖碼。看到「找到遊戲紀錄」時，核對房間和暱稱，點「繼續遊戲」，不要選「重新開始」。'],
-        [<><UserRound/>用房碼找回進度<span>小樹</span></>, '換裝置或找不到紀錄時，輸入原房碼，點「用房碼找回進度」，再點自己的名字。請主持人在 5 分鐘內核准，等候時不要離開。選錯可取消申請。'],
+      title: '圖 16｜留意投影看板的廣播', src: projector, size: projection,
+      alt: '投影看板上方是走廊慢走的廣播，中間是排行榜，右側是隊伍進度',
+      callouts: [
+        [48, 7, '看板最上方會顯示主持人的全場廣播。先讀完安全提醒或任務指示，再繼續闖關。'],
+        [58, 31, '從中間的排行榜查看名次，右側可看各關的通關進度。比賽還沒結束，名次仍會變動。'],
+      ],
+    },
+    {
+      title: '圖 17｜查看最終成績', src: results, size: mobile,
+      alt: '遊戲結束後，星河小隊的最終分數、耗時、徽章數與排行榜',
+      callouts: [
+        [21, 36, '查看最終分數、遊戲耗時和徽章數，再往下看排行榜。主持人結束遊戲時，還沒闖完所有關卡也會看到成績。'],
+        [24, 56, '展開「計分明細與徽章」，核對各關得分、主持人調分和完賽獎勵。等成績同步後，再點「離開房間」並確認。'],
       ],
     },
   ] },
 ] satisfies { title: string; steps: Step[] }[];
 
+const recoveryTitle = '暫停與接續';
+const contents = [...chapters.map(chapter => chapter.title), recoveryTitle];
+
 function jumpTo(id: string) {
   const heading = document.getElementById(id);
   heading?.focus({ preventScroll: true });
   heading?.scrollIntoView({ block: 'start' });
+}
+
+function ManualFigure({ step }: { step: Step }) {
+  return <figure className={step.size.height > step.size.width ? 'manual-portrait' : undefined}>
+    <figcaption>
+      <h3><Reading>{step.title}</Reading></h3>
+      <ol>{step.callouts.map(([, , explanation]) => <li key={explanation}><Reading>{explanation}</Reading></li>)}</ol>
+      {step.note && <p><Reading>{step.note}</Reading></p>}
+    </figcaption>
+    <a className="manual-shot" href={step.src} target="_blank" rel="noreferrer" aria-label={`另開原圖：${step.alt}`}>
+      <img src={step.src} alt={step.alt} {...step.size} loading="lazy" decoding="async" />
+      {step.callouts.map(([left, top, explanation], index) =>
+        <span key={explanation} aria-hidden="true" style={{ left: `${left}%`, top: `${top}%` }}>{index + 1}</span>)}
+    </a>
+  </figure>;
 }
 
 export function PlayerManualPage() {
@@ -143,27 +224,27 @@ export function PlayerManualPage() {
         <ZhuyinButton />
       </header>
       <h1 id="manual-title" tabIndex={-1} className="ornament-title"><Reading>玩家操作手冊</Reading></h1>
-      <p><Reading>在時間內找到指定地點、解開謎題，集滿徽章。對照平板圖上的編號，看每一步怎麼做。圖中的分數、時間和關卡都是範例，以老師開的場次為準。</Reading></p>
+      <p><Reading>玩家從「加入與分隊」開始，跟著小滿闖關。對照截圖上的圓圈編號閱讀說明，點圖可另開原圖。圖中的房碼和圖碼只供示範，請使用老師提供的資料。</Reading></p>
       <nav aria-label="手冊目錄">
-        {chapters.map(chapter => <button type="button" className="entry-link" key={chapter.title} onClick={() => jumpTo(chapter.title)}>
-          <Reading>{chapter.title}</Reading>
+        {contents.map(title => <button type="button" className="entry-link" key={title} onClick={() => jumpTo(title)}>
+          <Reading>{title}</Reading>
         </button>)}
       </nav>
       {chapters.map(chapter => <section key={chapter.title}>
         <h2 id={chapter.title} tabIndex={-1}><Reading>{chapter.title}</Reading></h2>
-        {chapter.steps.map(step => <figure key={step.title}>
-          <div className="manual-tablet" role="img" aria-label={`${step.screen}平板標註圖：${step.title}`}>
-            <div>{step.screen}</div>
-            {step.callouts.map(([detail, explanation], index) => <div className="manual-callout" key={explanation}>
-              <b>{index + 1}</b>{detail}
-            </div>)}
-          </div>
-          <figcaption>
-            <h3><Reading>{step.title}</Reading></h3>
-            <ol>{step.callouts.map(([, explanation]) => <li key={explanation}><Reading>{explanation}</Reading></li>)}</ol>
-          </figcaption>
-        </figure>)}
+        {chapter.steps.map(step => <ManualFigure step={step} key={step.src} />)}
       </section>)}
+      <section>
+        <h2 id={recoveryTitle} tabIndex={-1}><Reading>{recoveryTitle}</Reading></h2>
+        <div className="manual-note">
+          <h3><Reading>暫停、時間到或斷線</Reading></h3>
+          <p><Reading>暫停時請留在原畫面。時間到就停止作答，若主持人加時會自動繼續。看到「遊戲已結束」才是本場正式結算。</Reading></p>
+          <p><Reading>離線時若看到「已存本機」，請保留原裝置和頁面，恢復連線後等待同步。暫計分數可能改變。若儲存空間不足或無法同步，請把畫面給主持人看。</Reading></p>
+          <h3><Reading>接續原來的進度</Reading></h3>
+          <p><Reading>同一台裝置重新掃描房間圖碼。看到「找到遊戲紀錄」時，核對房間和暱稱，點「繼續遊戲」，不要選「重新開始」。</Reading></p>
+          <p><Reading>換裝置或找不到紀錄時，輸入原房碼，點「用房碼找回進度」，再點自己的名字。請主持人在 5 分鐘內核准，等候時不要離開。選錯可取消申請。</Reading></p>
+        </div>
+      </section>
     </article>
   </main>;
 }

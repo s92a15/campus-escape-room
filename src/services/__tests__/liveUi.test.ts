@@ -567,10 +567,21 @@ it.each([false, true])('offers the player manual without joining or signing in (
     if (element.tagName === 'FIGURE') figures.push(element);
     return false;
   });
-  expect(figures).toHaveLength(17);
-  for (const figure of figures) {
-    expect(figure.find(element => element.attributes.get('role') === 'img')?.attributes.get('aria-label')).toBeTruthy();
-    expect(figure.find(element => element.tagName === 'FIGCAPTION')?.text).toBeTruthy();
+  const screenshots = Object.keys(import.meta.glob('../../../docs/screenshots/*.png')).sort();
+  expect(screenshots).toHaveLength(17);
+  expect(figures).toHaveLength(screenshots.length);
+  for (const [index, figure] of figures.entries()) {
+    const image = figure.find(element => element.tagName === 'IMG');
+    const link = figure.find(element => element.tagName === 'A');
+    const filename = screenshots[index].split('/').pop();
+    expect(image?.attributes.get('src')?.split('/').pop()).toBe(filename);
+    expect(image?.attributes.get('alt')).toBeTruthy();
+    expect(link?.attributes.get('href')).toBe(image?.attributes.get('src'));
+    expect(figure.find(element => element.tagName === 'FIGCAPTION')?.text).toContain(`圖 ${filename?.slice(0, 2)}`);
+    const notes = figure.find(element => element.tagName === 'OL')?.children ?? [];
+    expect(notes.length).toBeGreaterThanOrEqual(2);
+    const markers = link?.children.filter(element => element.tagName === 'SPAN') ?? [];
+    expect(markers.map(marker => marker.text)).toEqual(notes.map((_, position) => String(position + 1)));
   }
   for (const topic of ['掃描房間 QR Code', '進入大廳', '自由選關', '依序闖關', '地點暗號', '手動輸入驗證碼',
     '解題提示', '提交答案', '冷卻', '徽章牆', '最終關', '離線', '用房碼找回進度']) expect(container.text).toContain(topic);
