@@ -17,16 +17,17 @@ import { CopyPrompt } from './CopyPrompt';
 interface PropWorkshopProps {
   blueprint: GameBlueprint;
   stage: StageBlueprint;
+  propPrompt: string;
   onUpdateProps: (update: (props: PropAsset[]) => PropAsset[]) => void;
 }
 
-export function PropWorkshop({ blueprint, stage, onUpdateProps }: PropWorkshopProps) {
+export function PropWorkshop({ blueprint, stage, propPrompt, onUpdateProps }: PropWorkshopProps) {
   const [promptFormat, setPromptFormat] = useState<'natural' | 'tagged'>('natural');
 
   const stageProps = blueprint.props.filter((p) => p.stageId === stage.id);
 
   const handlePlanProps = async () => {
-    const suggested = await backend.planStageProps(blueprint, stage);
+    const suggested = await backend.planStageProps(blueprint, stage, propPrompt);
     onUpdateProps(props => [...props, ...suggested]);
   };
 
@@ -64,7 +65,7 @@ export function PropWorkshop({ blueprint, stage, onUpdateProps }: PropWorkshopPr
                   {prop.title}
                   <span className="block text-xs text-[var(--ink-muted)]">
                     {prop.usageType === 'PRINTABLE_POSTER'
-                      ? '現場 A4 列印張貼'
+                      ? '現場 A4 列印道具'
                       : prop.usageType === 'BADGE'
                       ? '關卡專屬徽章'
                       : '題目線上附圖'}

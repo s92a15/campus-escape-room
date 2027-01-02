@@ -1,7 +1,7 @@
 import { useState, type Dispatch, type SetStateAction } from 'react';
 import { Download, Link2, Trash2, Upload } from 'lucide-react';
-import { stageLabel } from '../../lib/blueprint';
-import { buildPropImagePrompt, downloadBlob, generateId } from '../../lib/gameLogic';
+import { downloadBlob, generateId } from '../../lib/gameLogic';
+import { printableProp } from '../../services/questionProps';
 import { errorMessage, useAction } from '../../lib/useAction';
 import { backend } from '../../services/backend';
 import type { GameBlueprint, MediaAttachment, PropAsset, StageBlueprint } from '../../types/domain';
@@ -44,16 +44,6 @@ function ImagePreview({ url, title }: { url: string; title: string }) {
   </figure>;
 }
 
-function printableImage(blueprint: GameBlueprint, stage: StageBlueprint, title: string, promptZh: string): PropAsset {
-  const poster = {
-    id: generateId('prop'), blueprintId: blueprint.id, stageId: stage.id, title, promptZh,
-    usageType: 'PRINTABLE_POSTER', textOverlayMode: 'NO_TEXT', aspectRatio: '3:4',
-    clueSpec: [stage.questionContent || stageLabel(stage)], status: 'PROMPT_ONLY',
-    printNote: `建議彩印 A4 直式 1 張，張貼於：${stage.locationNote || '關卡現場'}`,
-  } satisfies Omit<PropAsset, 'promptEn' | 'negativePrompt'>;
-  return { ...poster, ...buildPropImagePrompt(poster, blueprint) };
-}
-
 type UploadTarget = 'image' | 'file' | 'poster' | PropAsset;
 
 type RemovedMedia = { kind: 'poster'; item: PropAsset; index: number }
@@ -89,7 +79,7 @@ export function QuestionMedia({ blueprint, stage, setBlueprint, manual, propProm
       if (!file.size || !type || (target !== 'file' && type !== 'image')) {
         throw new Error(target === 'file' ? '請選擇非空白的圖片、音訊或 PDF 檔。' : '請選擇非空白的圖片檔。');
       }
-      const prop = target === 'poster' ? printableImage(blueprint, stage, file.name, propPrompt)
+      const prop = target === 'poster' ? printableProp(blueprint, stage, propPrompt, file.name)
         : typeof target === 'object' ? target : undefined;
       const folder = `${prop ? 'props' : 'clues'}/${blueprint.id}/${stage.id}`;
       const url = await backend.uploadMediaFile(file, folder);

@@ -11,7 +11,8 @@ type AssistProps = {
   htmlFor?: string;
 } & (
   | { field: 'scriptTitle' | 'scriptDescription'; stage?: never; onApply: (text: string) => void }
-  | { field: 'stageTitle' | 'routeRiddle' | 'questionContent' | 'explanation' | 'storyFragment' | 'locationCode'; stage: StageBlueprint; onApply: (text: string) => void }
+  | { field: 'stageTitle' | 'routeRiddle' | 'explanation' | 'storyFragment' | 'locationCode'; stage: StageBlueprint; onApply: (text: string) => void }
+  | { field: 'questionContent'; stage: StageBlueprint; onApply: (text: string, prompts?: AiFieldAssistResult['imagePrompts']) => void }
   | { field: 'hintContent'; stage: StageBlueprint; hintIndex: number; onApply: (text: string) => void }
   | { field: 'puzzleHints'; stage: StageBlueprint; onApply: (hints: NonNullable<AiFieldAssistResult['hintsDraft']>) => void }
   | { field: 'acceptedAnswers'; stage: StageBlueprint; onApply: (answers: string[]) => void }
@@ -58,7 +59,8 @@ export function InlineAssist(props: AssistProps) {
       } else {
         const text = result.suggestions[0]?.trim();
         if (!text) throw new Error('沒有可填入的內容。');
-        props.onApply(field === 'scriptTitle' || field === 'stageTitle' ? text.replace(/[\r\n]+/g, ' ') : text);
+        if (props.field === 'questionContent') props.onApply(text, result.imagePrompts);
+        else props.onApply(field === 'scriptTitle' || field === 'stageTitle' ? text.replace(/[\r\n]+/g, ' ') : text);
       }
       setState({ kind: 'idle' });
     } catch (failure) {

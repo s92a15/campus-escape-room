@@ -49,7 +49,7 @@ export function QuestionDesigner({ work, onWork, onQuestion, ...media }: Questio
       }
       const text = result.suggestions[0]?.trim();
       if (!text) throw new Error('沒有收到題目草稿，請重試或改用手動模式。');
-      applyDraft(text, result.imagePrompts);
+      applyDraft(text, result.imagePrompts ?? questionImagePrompts(blueprint, { ...stage, questionContent: text }, idea));
     });
   }
 
@@ -98,7 +98,7 @@ export function QuestionDesigner({ work, onWork, onQuestion, ...media }: Questio
       </div>
       <section id="stage-props" tabIndex={-1} aria-label="道具工坊">
         <Suspense fallback={<p role="status">正在載入道具工坊…</p>}>
-          <PropWorkshop blueprint={blueprint} stage={stage}
+          <PropWorkshop blueprint={blueprint} stage={stage} propPrompt={prompts.prop}
             onUpdateProps={update => setBlueprint(current => current.stages.some(item => item.id === stage.id)
               ? { ...current, props: update(current.props) } : current)}/>
         </Suspense>

@@ -1,6 +1,5 @@
 import {
   buildLeaderboard,
-  buildPropImagePrompt,
   checkAnswer,
   computeAnswerSlotCount,
   computeEffectiveElapsedMs,
@@ -19,6 +18,7 @@ import {
 import { prepareNewBlueprint } from './importBlueprint';
 import { checkPublishable, publishIssues } from '../lib/blueprint';
 import { demoFieldDraft, fieldAssistPrompt } from './fieldAssist';
+import { printableProp } from './questionProps';
 import { playerDetails } from '../lib/joinForm';
 import { createSeedBlueprint, createSeedDemoRoom } from '../data/seedBlueprint';
 import type {
@@ -47,7 +47,6 @@ import type {
   Team,
 } from '../types/domain';
 import { makeOfflineKit } from './offlineRules';
-import { THEMES } from '../themes/themes';
 
 const STORAGE_KEY = 'campus_escape_room_local_db_v1';
 const HOST_KEY = 'campus_escape_room_local_host_v1';
@@ -1187,28 +1186,8 @@ const local: BackendAdapter = {
     };
   },
 
-  async planStageProps(blueprint: GameBlueprint, stage: StageBlueprint): Promise<PropAsset[]> {
-    const basePoster: Omit<PropAsset, 'promptEn' | 'negativePrompt'> = {
-      id: generateId('prop'),
-      blueprintId: blueprint.id,
-      stageId: stage.id,
-      usageType: 'PRINTABLE_POSTER',
-      title: `張貼海報：${stage.title}線索圖`,
-      clueSpec: [
-        `visual motif matching ${stage.title}`,
-        'clear focal landmarks for observation puzzle',
-        'high contrast ink linework suitable for A4 printing',
-      ],
-      aspectRatio: '3:4',
-      textOverlayMode: 'BLANK_ZONE_OVERLAY',
-      overlayTitle: `${stage.title}｜現場線索卡`,
-      overlayText: stage.acceptedAnswers.length ? `請仔細觀察海報細節，找出關鍵密碼（共 ${computeAnswerSlotCount(stage.acceptedAnswers).slotCount} 字）。` : '請仔細觀察海報細節，找出關鍵密碼。',
-      promptZh: `配合「${THEMES[blueprint.themeId].name}」畫風的 A4 直式線索海報，中央保留乾淨留白區供系統自動疊加繁體中文說明。`,
-      status: 'PROMPT_ONLY',
-      printNote: `建議彩印 A4 直式 1 張，張貼於：${stage.locationNote || '關卡現場'}`,
-    };
-    const promptData = buildPropImagePrompt(basePoster, blueprint, 'natural');
-    return [{ ...basePoster, ...promptData }];
+  async planStageProps(blueprint: GameBlueprint, stage: StageBlueprint, propPrompt?: string): Promise<PropAsset[]> {
+    return [printableProp(blueprint, stage, propPrompt)];
   },
 
   async runBlueprintQa(blueprint: GameBlueprint): Promise<AiQaReport> {

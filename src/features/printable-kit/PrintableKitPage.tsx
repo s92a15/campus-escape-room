@@ -93,7 +93,7 @@ export function PrintableKitPage() {
             }`}
           >
             <div className="w-full flex items-center justify-between text-xs text-[var(--ink-muted)]">
-              <span>{bp.title} · 現場道具海報</span>
+              <span>{bp.title} · 現場列印道具</span>
               <span>{prop.aspectRatio}</span>
             </div>
             <div className="relative w-full flex-1 flex items-center justify-center border border-[var(--border)] bg-[var(--surface-muted)] overflow-hidden p-4">
@@ -109,7 +109,7 @@ export function PrintableKitPage() {
                 </div>
               )}
             </div>
-            <p className="text-xs text-[var(--ink-muted)] w-full text-left">張貼指引：{prop.printNote}</p>
+            <p className="text-xs text-[var(--ink-muted)] w-full text-left">佈置指引：{prop.printNote}</p>
           </section>
         ))}
 

@@ -618,8 +618,8 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
       };
     },
 
-    async planStageProps(blueprint: GameBlueprint, stage: StageBlueprint): Promise<PropAsset[]> {
-      return localAdapter.planStageProps(blueprint, stage);
+    async planStageProps(blueprint: GameBlueprint, stage: StageBlueprint, propPrompt?: string): Promise<PropAsset[]> {
+      return localAdapter.planStageProps(blueprint, stage, propPrompt);
     },
 
     async runBlueprintQa(blueprint: GameBlueprint): Promise<AiQaReport> {

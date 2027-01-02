@@ -305,7 +305,7 @@ export function buildPropImagePrompt(
     prop.usageType === 'BADGE'
       ? 'Clean centered emblem icon suitable for a collectible game badge.'
       : prop.usageType === 'PRINTABLE_POSTER'
-      ? 'High-contrast printable A4 escape room poster illustration with crisp readable details.'
+      ? 'High-contrast printable A4 puzzle material with crisp readable details.'
       : 'Digital clue illustration optimized for mobile screen zoom inspection.';
 
   const textRule =

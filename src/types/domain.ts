@@ -549,7 +549,7 @@ export interface BackendAdapter {
   getAiSettings(): Promise<HostAiSettings>;
   saveAiSettings(settings: HostAiSettings): Promise<HostAiSettings>;
   runFieldAssist(req: AiFieldAssistRequest): Promise<AiFieldAssistResult>;
-  planStageProps(blueprint: GameBlueprint, stage: StageBlueprint): Promise<PropAsset[]>;
+  planStageProps(blueprint: GameBlueprint, stage: StageBlueprint, propPrompt?: string): Promise<PropAsset[]>;
   runBlueprintQa(blueprint: GameBlueprint): Promise<AiQaReport>;
   // Realtime subscription
   subscribeRoom(roomId: string, onChange: () => void, audience?: 'host' | 'player', onDisconnect?: () => void): () => void;

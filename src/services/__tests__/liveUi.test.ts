@@ -1733,6 +1733,31 @@ it('由白話想法產生可編輯的題目，分開複製兩種提示詞，切�
   expect(saved?.stages[1].questionContent).toBe('自己寫的第二關');
 });
 
+it('原地改寫保留 AI 的道具規格，工坊與手動改題使用當下這一版', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  await openEditor(blueprint.id);
+  await exactButton('題目');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  const question = (element: TestElement) => element.id === 'question-content';
+  await fire('input', question, '骰子下面藏了什麼？');
+  const imagePrompts = { prop: 'A4 骰子展開圖，每面印一枚不同的金色葉紋。', stage: '4:3 林間的遊戲桌。' };
+  vi.spyOn(backend, 'runFieldAssist').mockResolvedValueOnce({
+    suggestions: ['桌面吻住了哪一片葉？'], imagePrompts, providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false,
+  });
+  await fire('click', labelled('AI 輔助：解謎題目內容'));
+  expect(container.find(labelled('道具圖片提示詞'))?.value).toBe(imagePrompts.prop);
+  expect(container.find(labelled('關卡圖片提示詞'))?.value).toBe(imagePrompts.stage);
+  await press('AI 規劃新道具');
+  expect(container.find(labelled('生圖提示詞'))?.value).toContain('金色葉紋');
+  await fire('input', question, '牆上的動物各藏了幾顆糖？');
+  expect(container.find(labelled('道具圖片提示詞'))?.value).not.toContain('骰子');
+  await fire('click', labelled('儲存劇本'));
+  const saved = await backend.getBlueprint(blueprint.id);
+  expect(saved?.props[0]).toMatchObject({ promptZh: imagePrompts.prop, textOverlayMode: 'NO_TEXT' });
+  expect(saved?.props[0].printNote).toMatch(/裁.*摺.*黏/);
+});
+
 it('產生失敗或等待時已手動修改，不會覆蓋原題或其他關卡', async () => {
   await backend.signInHostWithEmail('', '');
   const [blueprint] = await backend.listBlueprints();
