@@ -74,7 +74,8 @@ try {
 
   async function check(name, selector, targets = []) {
     await ready(selector);
-    for (const [width, height] of sizes) {
+    const viewports = name === 'lobby' ? [[320, 960], [375, 960], [480, 960], ...sizes] : sizes;
+    for (const [width, height] of viewports) {
       await page.setViewportSize({ width, height });
       await toggleFullscreen(page, name, true);
       const errors = await page.evaluate(async ({ primary, screen }) => {
@@ -130,6 +131,14 @@ try {
         if (screen === 'lobby' || screen === 'plain lobby') {
           const tools = visible('.lobby .sound-button,.lobby .zhuyin-button,.lobby .fullscreen-button');
           if (tools.some(button => Math.abs(rect(button).top - rect(tools[0]).top) > 1)) failures.push('wrapped lobby controls');
+          const bar = rect(scope.querySelector('.lobby-tools'));
+          if (tools.some(button => rect(button).left < bar.left - 1 || rect(button).right > bar.right + 1)) failures.push('overflowing lobby controls');
+          const fullscreen = scope.querySelector('.lobby-tools .fullscreen-button');
+          if (fullscreen) {
+            const [label] = visible('.lobby-tools .fullscreen-button .reading');
+            if (screen === 'lobby' && innerWidth >= 375 && label?.textContent !== fullscreen.getAttribute('aria-label')) failures.push('missing fullscreen reading');
+            if (!visible('.lobby-tools .fullscreen-button > :is(svg,span)').length) failures.push('empty fullscreen button');
+          }
           const heading = scope.querySelector('.lobby h1');
           const walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);
           const lines = [];

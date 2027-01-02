@@ -13,12 +13,11 @@ import { readDraft } from './studioDraft';
 import { savedTime } from './studioTime';
 import { useStudioDraft } from './useStudioDraft';
 import { HintEditor } from './HintEditor';
+import { InlineAssist } from '../ai-assistant/InlineAssist';
 import { HostSession } from '../auth/HostSession';
 import { HostLoading } from '../../components/ui/HostLoading';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import type {
-  AiFieldAssistRequest,
-  AiFieldAssistResult,
   AiQaIssue,
   AiQaReport,
   ArrivalMode,
@@ -31,13 +30,13 @@ import { SwitchControl } from '../../components/ui/SwitchControl';
 import '../../styles/host.css';
 
 const AiCopilotPanel = lazy(() => import('../ai-assistant/AiCopilotPanel').then(module => ({ default: module.AiCopilotPanel })));
+const PropWorkshop = lazy(() => import('../ai-assistant/AiCopilotPanel').then(module => ({ default: module.PropWorkshop })));
 const sections = ['劇本', '關卡', '抵達', '題目', '答案', '提示', '過關', 'AI 助手'] as const;
 const arrivalInstructions = {
   QR_CODE: '抵達後掃描 QR Code', LOCATION_CODE: '抵達後輸入地點暗號', SELF_CONFIRM: '抵達後自行確認',
 } satisfies Record<ArrivalMode, string>;
 type Section = typeof sections[number];
 type StageInputs = Partial<Record<'answer' | 'choice' | 'linkTitle' | 'linkUrl', string>>;
-type AiTab = 'assist' | 'props' | 'qa';
 
 const targets = {
   標題: '#script-title', 簡介: '#script-description', 限時: '#script-limit', 新增關卡: '.stage-index button',
@@ -98,18 +97,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
   const [selectedStageId, setSelectedStageId] = useState(typeof returning?.stageId === 'string' ? returning.stageId : initial.stages[0]?.id);
   const [removal, setRemoval] = useState<Removal>();
   const [undo, setUndo] = useState<Removal>();
-  const [aiTab, setAiTab] = useState<AiTab>(() => {
-    try {
-      const saved = sessionStorage.getItem('studio:ai-tab');
-      return saved === 'props' || saved === 'qa' ? saved : 'assist';
-    } catch { return 'assist'; }
-  });
   const jumpTarget = useRef<string>('');
-  const [assistResult, setAssistResult] = useState<AiFieldAssistResult | null>(null);
-  const [assistField, setAssistField] = useState<AiFieldAssistRequest['field']>();
-  const [assistError, setAssistError] = useState('');
-  const [assistLoading, setAssistLoading] = useState(false);
-  const requestNumber = useRef(0);
   const [qaResult, setQaResult] = useState<{ source: GameBlueprint; report: AiQaReport }>();
   const [qaError, setQaError] = useState('');
   const { pending: qaLoading, run: runQa } = useAction(failure => setQaError(errorMessage(failure)));
@@ -138,24 +126,15 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
 
   useEffect(() => { applyTheme(bp.themeId); }, [bp.themeId]);
   useEffect(() => {
-    try { sessionStorage.setItem('studio:ai-tab', aiTab); } catch {}
-  }, [aiTab]);
-  useEffect(() => {
     if (!jumpTarget.current) return;
     const field = document.querySelector?.<HTMLElement>(jumpTarget.current)
       ?? (jumpTarget.current === targets.答案 ? document.querySelector?.<HTMLElement>(targets.選項) : null);
     jumpTarget.current = '';
     field?.focus();
     field?.scrollIntoView({ block: 'nearest' });
-  }, [activeStage?.id, section, aiTab]);
+  }, [activeStage?.id, section]);
 
   const selectStage = (id: string, next: Section = '關卡') => {
-    if (id !== activeStage?.id) {
-      requestNumber.current++;
-      setAssistLoading(false);
-      setAssistResult(null);
-      setAssistError('');
-    }
     setSelectedStageId(id);
     setHintIndex(undefined);
     setSection(next);
@@ -175,8 +154,8 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
       jumpTarget.current = targets.限時;
       setSection('劇本');
     } else if (issue.category === 'preflight') {
-      selectStage(issue.stageId, 'AI 助手');
-      setAiTab('props');
+      jumpTarget.current = '#stage-props';
+      selectStage(issue.stageId, '題目');
     } else {
       const field = issue.category === 'hints' ? '提示' : issue.category === 'routing' ? '謎語' : '答案';
       jumpTarget.current = targets[field];
@@ -223,27 +202,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
     setBp({ ...bp, themeId, styleAnchor: THEMES[themeId].styleAnchor });
   };
 
-  const triggerFieldAssist = async (field: AiFieldAssistRequest['field']) => {
-    setAiTab('assist');
-    setSection('AI 助手');
-    if (assistLoading) return;
-    const request = ++requestNumber.current;
-    setAssistField(field);
-    setAssistLoading(true);
-    setAssistError('');
-    setAssistResult(null);
-    try {
-      const result = await backend.runFieldAssist({ field, blueprint: bp, stage: activeStage });
-      if (request === requestNumber.current) setAssistResult(result);
-    } catch (failure) {
-      if (request === requestNumber.current) setAssistError(errorMessage(failure));
-    } finally {
-      if (request === requestNumber.current) setAssistLoading(false);
-    }
-  };
-
   const handleRunQa = () => runQa(async () => {
-    setAiTab('qa');
     setSection('AI 助手');
     setQaError('');
     setQaResult(undefined);
@@ -334,7 +293,10 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
           </nav>
           <section className="editor-fields" aria-label={section} key={`${activeStage?.id}:${section}`}>
           {section === '劇本' && <>
-          <label className="grid gap-1 text-sm font-semibold">劇本標題
+          <p className="text-sm text-[var(--ink-muted)]">建議先設計關卡，再用 AI 依已建立的關卡撰寫標題和簡介。有原文時，AI 會直接改寫；空白時才會自行設計。</p>
+          <div className="grid gap-1">
+            <InlineAssist blueprint={bp} field="scriptTitle" label="劇本標題" htmlFor="script-title"
+              onApply={title => setBp(current => ({ ...current, title }))} />
             <input
               id="script-title"
               type="text"
@@ -343,11 +305,13 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
               value={bp.title}
               onChange={(e) => setBp({ ...bp, title: e.target.value })}
             />
-          </label>
-          <label className="grid gap-1 text-sm font-semibold">劇本簡介
+          </div>
+          <div className="grid gap-1">
+            <InlineAssist blueprint={bp} field="scriptDescription" label="劇本簡介" htmlFor="script-description"
+              onApply={description => setBp(current => ({ ...current, description }))} />
             <textarea id="script-description" className="field-input" rows={2} placeholder="故事背景與玩家任務" value={bp.description}
               onChange={event => setBp({ ...bp, description: event.target.value })} />
-          </label>
+          </div>
           <label className="grid gap-1 text-sm font-semibold">遊戲限時（5–240 分鐘）
             <input id="script-limit" className="field-input" type="number" min={5} max={240} value={bp.timeLimitSec / 60 || ''}
               onChange={event => setBp({ ...bp, timeLimitSec: Number(event.target.value) * 60 })} />
@@ -375,9 +339,10 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
           </>}
           {activeStage && section === '關卡' && (
             <>
-              <div className="flex items-start justify-between gap-3 pb-4 border-b border-[var(--border)]">
+              <div className="flex items-end justify-between gap-3 pb-4 border-b border-[var(--border)]">
                 <div className="flex-1 min-w-0">
-                  <label htmlFor="stage-title" className="text-sm font-semibold">關卡名稱</label>
+                  <InlineAssist blueprint={bp} stage={activeStage} field="stageTitle" label="關卡名稱" htmlFor="stage-title"
+                    onApply={title => updateStage({ title })} />
                   <input
                     id="stage-title"
                     placeholder="例如：走廊的腳印"
@@ -391,7 +356,7 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                   <button
                     type="button"
                     aria-label="刪除本關"
-                    className="btn-outline text-[var(--danger)] mt-5"
+                    className="btn-outline text-[var(--danger)]"
                     onClick={() => setRemoval({
                       kind: 'stage', stage: activeStage,
                       props: bp.props.flatMap((prop, index) => prop.stageId === activeStage.id ? [{ index, prop }] : []),
@@ -459,13 +424,8 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
           )}
           {activeStage && section === '抵達' && <>
               <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <label htmlFor="route-riddle" className="text-sm font-semibold">前往目的地謎語</label>
-                  <button type="button" className="btn-outline text-xs min-h-[34px] px-2.5" onClick={() => triggerFieldAssist('routeRiddle')}>
-                    <Sparkles size={14} className="text-[var(--primary)]" />
-                    AI 輔助
-                  </button>
-                </div>
+                <InlineAssist blueprint={bp} stage={activeStage} field="routeRiddle" label="前往目的地謎語" htmlFor="route-riddle"
+                  onApply={routeRiddle => updateStage({ routeRiddle })} />
                 <textarea
                   rows={3}
                   className="field-input"
@@ -505,8 +465,11 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                 </div>
                 {activeStage.arrivalMode === 'QR_CODE' && <Link className="print-link" to={`/host/print/${bp.id}`} state={printPosition}>列印關卡 QR Code</Link>}
                 {activeStage.arrivalMode === 'LOCATION_CODE' && (
-                  <div className="flex flex-wrap gap-2 items-center mt-1">
+                  <div className="grid gap-2 mt-1">
+                    <InlineAssist blueprint={bp} stage={activeStage} field="locationCode" label="地點暗號" htmlFor="arrival-code"
+                      onApply={arrivalCode => updateStage({ arrivalCode })} />
                     <input
+                      id="arrival-code"
                       type="text"
                       className="field-input font-mono-code"
                       placeholder="輸入現場實體暗號，例如 LEAF"
@@ -515,22 +478,14 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                       onChange={(e) => updateStage({ arrivalCode: e.target.value })}
                     />
                     <button type="button" className="btn-outline text-sm" onClick={() => updateStage({ arrivalCode: generateCode() })}>隨機產生暗號</button>
-                    <button type="button" className="btn-outline text-xs shrink-0" onClick={() => triggerFieldAssist('locationCode')}>
-                      AI 建議
-                    </button>
                   </div>
                 )}
               </div>
 
           </>}
           {activeStage && section === '題目' && <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <label htmlFor="question-content" className="text-sm font-semibold">解謎題目內容</label>
-                  <button type="button" className="btn-outline text-xs min-h-[34px] px-2.5" onClick={() => triggerFieldAssist('questionContent')}>
-                    <Sparkles size={14} className="text-[var(--primary)]" />
-                    AI 輔助
-                  </button>
-                </div>
+                <InlineAssist blueprint={bp} stage={activeStage} field="questionContent" label="解謎題目內容" htmlFor="question-content"
+                  onApply={questionContent => updateStage({ questionContent })} />
                 <textarea
                   rows={4}
                   className="field-input"
@@ -539,6 +494,13 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
                   placeholder="玩家抵達後要解開的題目"
                   onChange={(e) => updateStage({ questionContent: e.target.value })}
                 />
+                <section id="stage-props" tabIndex={-1} aria-label="道具工坊">
+                  <Suspense fallback={<p role="status">正在載入道具工坊…</p>}>
+                    <PropWorkshop blueprint={bp} stage={activeStage}
+                      onUpdateProps={update => setBp(current => current.stages.some(stage => stage.id === activeStage.id)
+                        ? { ...current, props: update(current.props) } : current)} />
+                  </Suspense>
+                </section>
                 <div className="surface-muted p-3 rounded-[var(--radius-sm)] border border-[var(--border)] flex flex-col gap-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[var(--ink-muted)]">
@@ -641,13 +603,10 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
               </div>}
 
           {activeStage && section === '答案' && <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold">題型與正解</span>
-                  {activeStage.questionType === 'PASSWORD' && <button type="button" className="btn-outline text-xs min-h-[34px] px-2.5" onClick={() => triggerFieldAssist('acceptedAnswers')}>
-                    <Sparkles size={14} className="text-[var(--primary)]" />
-                    AI 補全答案
-                  </button>}
-                </div>
+                {activeStage.questionType === 'PASSWORD'
+                  ? <InlineAssist blueprint={bp} stage={activeStage} field="acceptedAnswers" label="題型與正解"
+                    onApply={answers => updateStage({ acceptedAnswers: Array.from(new Set([...activeStage.acceptedAnswers, ...answers])) })} />
+                  : <span className="text-sm font-semibold">題型與正解</span>}
                 <select
                   aria-label="題型"
                   className="field-input"
@@ -852,84 +811,30 @@ function Editor({ initial, missing, storageKey }: { initial: GameBlueprint; miss
               </div>}
 
           {activeStage && section === '提示' && <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold">漸進式提示</span>
-                  <button type="button" className="btn-outline text-xs min-h-[34px] px-2.5" onClick={() => triggerFieldAssist('puzzleHints')}>
-                    <Sparkles size={14} className="text-[var(--primary)]" />
-                    AI 切分三段提示
-                  </button>
-                </div>
-                <HintEditor hints={hints} selected={selectedHint} onSelect={setHintIndex}
-                  onChange={puzzleHints => updateStage({ puzzleHints })} />
-              </div>}
-
-          {activeStage && section === '過關' && <div className="flex flex-col gap-3">
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="stage-explanation" className="text-sm font-semibold">解答解析</label>
-                  <textarea
-                    id="stage-explanation"
-                    rows={2}
-                    className="field-input text-sm"
-                    value={activeStage.explanation}
-                    onChange={(e) => updateStage({ explanation: e.target.value })}
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="stage-story" className="text-sm font-semibold">過關故事</label>
-                  <textarea
-                    id="stage-story"
-                    rows={2}
-                    className="field-input text-sm"
-                    value={activeStage.storyFragment}
-                    onChange={(e) => updateStage({ storyFragment: e.target.value })}
-                  />
-                </div>
-              </div>}
-          {activeStage && section === 'AI 助手' && <>
-          <Suspense fallback={<aside role="status" className="p-5">正在載入 AI 助手…</aside>}>
-          <AiCopilotPanel
-            blueprint={bp}
-            stage={activeStage}
-            activeTab={aiTab}
-            onTabChange={setAiTab}
-            assistResult={assistResult?.answersDraft && activeStage.questionType !== 'PASSWORD' ? null : assistResult}
-            assistLoading={assistLoading}
-            assistError={assistError}
-            onAssist={triggerFieldAssist}
-            onRetry={() => assistField && triggerFieldAssist(assistField)}
-            preflight={issues}
-            onJump={jumpToIssue}
-            onPublish={() => navigate('/host/dashboard')}
-            qaError={qaError}
-            onApplyText={(text) => {
-              if (assistField === 'routeRiddle') updateStage({ routeRiddle: text });
-              else if (assistField === 'questionContent') updateStage({ questionContent: text });
-              else if (assistField === 'locationCode') updateStage({ arrivalCode: text });
-              setSection(assistField === 'questionContent' ? '題目' : '抵達');
-            }}
-            onApplyHints={hints => {
-              const existing = activeStage.puzzleHints;
-              setHintIndex(existing.length);
-              updateStage({ puzzleHints: [...existing, ...hints.map((hint, index) => ({
-                id: generateId('h'), orderIndex: existing.length + index, ...hint,
-              }))] });
-              setAssistResult(null);
-              setSection('提示');
-            }}
-            onApplyAnswers={(answers) => {
-              updateStage({
-                acceptedAnswers: Array.from(new Set([...activeStage.acceptedAnswers, ...answers])),
-              });
-              setSection('答案');
-            }}
-            onUpdateProps={update => setBp(current => current.stages.some(stage => stage.id === activeStage.id)
-              ? { ...current, props: update(current.props) } : current)}
-            qaReport={qaResult?.source === bp ? qaResult.report : null}
-            qaLoading={qaLoading}
-            onRunQa={handleRunQa}
-          />
-          </Suspense>
+            <HintEditor blueprint={bp} stage={activeStage} selected={selectedHint} onSelect={setHintIndex}
+              onChange={puzzleHints => updateStage({ puzzleHints })} />
+          </div>}
+          {activeStage && section === '過關' && <>
+            <div className="grid gap-1">
+              <InlineAssist blueprint={bp} stage={activeStage} field="explanation" label="解答解析" htmlFor="stage-explanation"
+                onApply={explanation => updateStage({ explanation })} />
+              <textarea id="stage-explanation" rows={2} className="field-input text-sm" value={activeStage.explanation}
+                onChange={event => updateStage({ explanation: event.target.value })} />
+            </div>
+            <div className="grid gap-1">
+              <InlineAssist blueprint={bp} stage={activeStage} field="storyFragment" label="過關故事" htmlFor="stage-story"
+                onApply={storyFragment => updateStage({ storyFragment })} />
+              <textarea id="stage-story" rows={2} className="field-input text-sm" value={activeStage.storyFragment}
+                onChange={event => updateStage({ storyFragment: event.target.value })} />
+            </div>
           </>}
+          {activeStage && section === 'AI 助手' && (
+            <Suspense fallback={<aside role="status" className="p-5">正在載入 AI 助手…</aside>}>
+              <AiCopilotPanel blueprint={bp} preflight={issues} onJump={jumpToIssue}
+                onPublish={() => navigate('/host/dashboard')} qaError={qaError}
+                qaReport={qaResult?.source === bp ? qaResult.report : null} qaLoading={qaLoading} onRunQa={handleRunQa} />
+            </Suspense>
+          )}
           </section>
         </main>
         <figure className="skin-proof surface-panel" aria-label="玩家預覽">

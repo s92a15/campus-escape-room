@@ -116,6 +116,20 @@
 .lobby details[open] summary { position: sticky; top: 0; background: var(--surface); }
 .lobby-roster { overflow-wrap: anywhere; }
 .lobby-roster p { padding-block: 4px; }
+.lobby-tools { container: lobby-tools / inline-size; }
+.lobby-tools .btn-outline { white-space: nowrap; gap: 4px; padding-inline: 6px; }
+.zhuyin-on .lobby-tools .btn-outline { font-size: .875rem; padding-inline: 4px; }
+@container lobby-tools (width < 26rem) {
+  .lobby-tools .sound-button { width: 44px; padding: 0; }
+  .lobby-tools .sound-button span { display: none; }
+}
+@container lobby-tools (19rem <= width < 26rem) {
+  .zhuyin-on .fullscreen-button svg { display: none; }
+}
+@container lobby-tools (width < 19rem) {
+  .lobby-tools .fullscreen-button { width: 44px; padding: 0; }
+  .lobby-tools .fullscreen-button span { display: none; }
+}
 .puzzle-choices button { overflow-wrap: anywhere; }
 .puzzle-choices button[data-long='true'], .puzzle-choices button:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .puzzle-choices button[aria-pressed='true'] { font-weight: 800; outline: 2px solid var(--primary); outline-offset: 1px; }
@@ -224,9 +238,6 @@
   .lobby .wind-rose { width: 84px; }
   .report-scroll .wax { width: 48px; }
   .lobby.surface-panel { padding: 18px; gap: 12px; }
-  .lobby-tools .btn-outline { padding-inline: 8px; white-space: nowrap; }
-  .lobby-tools .sound-button { width: 44px; padding: 0; }
-  .lobby-tools .sound-button span { display: none; }
   .player-content .stage-page .btn-outline { padding-inline: 10px; }
 }
 @media (max-height: 800px) {

@@ -24,7 +24,7 @@ import {
 import { backend } from '../../services/backend';
 import { startOfflineGame, type DispatchAction, type GameUpdate } from '../../services/offlineGame';
 import { errorMessage, useAction } from '../../lib/useAction';
-import { formatDurationMs } from '../../lib/gameLogic';
+import { formatDurationMs, remainingBroadcastMs } from '../../lib/gameLogic';
 import { isEnded, useRoomSeconds } from '../../components/ui/RoomCountdown';
 import { chime, SoundButton, WindRose } from '../../components/ui/Adventure';
 import { FullscreenButton } from '../../components/ui/FullscreenButton';
@@ -47,7 +47,6 @@ import { AudioCluePlayer } from '../../components/ui/AudioCluePlayer';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 
 type PlayerTab = 'map' | 'stage' | 'badges';
-const broadcastDurationMs = 30_000;
 
 function useHelpCancellation(stage: PlayerSafeStageView | undefined) {
   const stageId = stage?.status === 'NAVIGATING' && stage.arrivalMode === 'QR_CODE' ? stage.id : null;
@@ -245,7 +244,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
   }, [activeStage?.id, activeStage?.status]);
   const myRank = state.leaderboard.findIndex(entry => entry.participantId === state.participantId) + 1;
   const latestBroadcast = state.broadcasts[0];
-  const remainingNoticeMs = latestBroadcast ? Date.parse(latestBroadcast.createdAt) + broadcastDurationMs - nowMs : 0;
+  const remainingNoticeMs = latestBroadcast ? remainingBroadcastMs(latestBroadcast, nowMs) : 0;
   const showBroadcast = latestBroadcast && latestBroadcast.id !== dismissedBroadcastId && remainingNoticeMs > 0;
   useEffect(() => {
     if (!showBroadcast || state.room.status === 'PLAYING') return;
@@ -427,7 +426,7 @@ export function PlayerGame({ state, session, nowMs, refresh, syncWarning, dispat
             {otherTeams.map(team => <p key={team.participantId}><strong><ReadingName>{team.name}</ReadingName>：</strong><ReadingName>{team.memberNames.join('、')}</ReadingName></p>)}
             {others.length > 0 && <p><Reading>{state.room.playMode === 'TEAM' ? '尚未分隊' : '個人賽'}：</Reading><ReadingName>{others.join('、')}</ReadingName></p>}
           </details>
-          <div className="lobby-tools flex justify-center gap-2"><SoundButton /><ZhuyinButton /><FullscreenButton compact /></div>
+          <div className="lobby-tools flex justify-center gap-1.5"><SoundButton /><ZhuyinButton /><FullscreenButton /></div>
           <button
             type="button"
             className="btn-outline"

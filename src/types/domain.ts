@@ -375,21 +375,18 @@ export interface AiQaReport {
   issues: AiQaIssue[];
 }
 
-export interface AiFieldAssistRequest {
-  field:
-    | 'routeRiddle'
-    | 'routeHint'
-    | 'locationCode'
-    | 'questionContent'
-    | 'acceptedAnswers'
-    | 'puzzleHints'
-    | 'introOutro'
-    | 'explanation';
+export type AiFieldAssistRequest = {
   blueprint: GameBlueprint;
-  stage?: StageBlueprint;
   tone?: 'easy' | 'standard' | 'hard';
   userPrompt?: string;
-}
+} & (
+  | { field: 'hintContent'; stage: StageBlueprint; hintIndex: number }
+  | {
+    field: 'scriptTitle' | 'scriptDescription' | 'stageTitle' | 'routeRiddle' | 'routeHint' | 'locationCode'
+      | 'questionContent' | 'acceptedAnswers' | 'puzzleHints' | 'introOutro' | 'explanation' | 'storyFragment';
+    stage?: StageBlueprint;
+  }
+);
 
 export interface AiFieldAssistResult {
   providerLabel: string;

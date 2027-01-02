@@ -373,17 +373,10 @@ dialog.app-dialog:has(.draft-compare)::backdrop { background: var(--bg); }
 }
 .stage-editor [aria-label^='移除答案'] { flex: none; font-size: .8rem; text-decoration: underline; }
 .stage-editor :is(label,span) + .btn-outline { flex-shrink: 0; }
-.copilot-tabs { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; margin-bottom: 12px; }
-.copilot-tabs button {
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 2px;
-  font-weight: 700;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm) var(--radius-sm) 2px 2px;
-  background: var(--surface-muted);
-}
-.copilot-tabs button[aria-pressed='true'] { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
+.field-assist { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: .875rem; font-weight: 600; }
+.field-assist > button { margin-inline-start: auto; color: var(--secondary); }
+.field-assist > :is(div, p) { flex-basis: 100%; font-weight: 500; }
+#stage-props { border-top: 1px solid var(--border); padding-block: 12px; margin-top: 6px; }
 .copilot-body { font-size: .9rem; }
 .qa-count { min-width: 1.5em; padding-inline: .3em; border-radius: var(--radius-full); background: var(--danger); color: var(--surface); font-size: .875rem; line-height: 1.5; font-weight: 700; }
 .qa-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; border-bottom: 1px solid var(--border); padding-block: 4px; }

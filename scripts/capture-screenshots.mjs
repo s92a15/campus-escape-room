@@ -83,9 +83,13 @@ async function capture(browser) {
   await click(button(host.locator('.editor-tabs'), '題目'));
   await host.locator('.editor-fields img').first().waitFor();
   await shot(host, '02-editor', host.locator('#question-content'));
-  await click(button(host.locator('.editor-tabs'), 'AI 助手'));
-  await click(button(host, '產生地點謎語'));
-  await shot(host, '03-assistant', button(host, '套用此版本').first());
+  await click(button(host.locator('.editor-tabs'), '抵達'));
+  const riddle = host.locator('#route-riddle');
+  const original = await riddle.inputValue();
+  await click(button(host, 'AI 輔助：前往目的地謎語'));
+  await host.waitForFunction(before => document.querySelector('#route-riddle').value !== before, original);
+  await shot(host, '03-assistant', riddle);
+  await enter(riddle, original);
   await click(button(host, 'A4 列印包'));
   await host.locator('.setup-checklist').evaluate(sheet => sheet.scrollIntoView({ block: 'start' }));
   await shot(host, '04-checklist', host.locator('.setup-checklist h1'));

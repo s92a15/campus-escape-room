@@ -3,7 +3,7 @@
   border-bottom: 3px double var(--border-strong);
   box-shadow: 0 4px 12px var(--cast);
 }
-.paired-actions, .journal-tools, .library-tools, .workshop-tools, .copilot-tabs {
+.paired-actions, .journal-tools, .library-tools, .workshop-tools {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;

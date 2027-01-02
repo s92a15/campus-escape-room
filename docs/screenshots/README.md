@@ -4,9 +4,9 @@
 
 ## 老師備課與開房
 
-| [01 劇本庫](01-library.png) | [02 編輯題目與玩家預覽](02-editor.png) | [03 AI 助手的本機示範草稿](03-assistant.png) |
+| [01 劇本庫](01-library.png) | [02 編輯題目與玩家預覽](02-editor.png) | [03 地點謎語的 AI 輔助](03-assistant.png) |
 | --- | --- | --- |
-| ![劇本庫](01-library.png) | ![舊圖書館迴廊的題目與線索附件](02-editor.png) | ![三份地點謎語草稿](03-assistant.png) |
+| ![劇本庫](01-library.png) | ![舊圖書館迴廊的題目與線索附件](02-editor.png) | ![地點謎語的本機示範](03-assistant.png) |
 | [04 A4 場地張貼檢核表](04-checklist.png) | [05 發布並建立房間](05-publish.png) | [06 玩家加入遊戲](06-join.png) |
 | ![列印包的最後一頁](04-checklist.png) | ![預先建立四支小隊](05-publish.png) | ![玩家加入頁](06-join.png) |
 

@@ -531,9 +531,25 @@ it('keeps an unfinished entry and sound setting through the teacher route, then 
   expect(sessionStorage.getItem('join:name')).toBeFalsy();
 });
 
+it('暱稱重複時在接續名單說明原因，也能改名加入', async () => {
+  const info = await backend.peekRoomInfo(SEED_ROOM_CODE);
+  if (!info?.players.length) throw new Error('Missing demo players');
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(JoinPage))));
+  await press('用示範碼');
+  await fire('input', element => element.id === 'player-name', info.players[0].displayName);
+  await submit();
+  expect(disclosure('點自己的名字接續')).toBeDefined();
+  expect(container.text).toContain('暱稱已有人用');
+  await press('換個暱稱加入');
+  await fire('input', element => element.id === 'player-name', '小溪');
+  expect(container.text).not.toContain('暱稱已有人用');
+  expect(container.text).toContain('進入大廳');
+});
+
 it('offers resume without requiring a new nickname and distinguishes a finished room', async () => {
   const join = vi.spyOn(backend, 'joinRoom');
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(JoinPage))));
+  expect(container.text).toContain('接續免填');
   await press('用示範碼');
   await press('用房碼找回進度');
   const players = disclosure('點自己的名字接續');
@@ -849,6 +865,27 @@ it.each(['link', 'scanner'])('offers a clean nickname form for a saved room via 
   expect((await backend.peekRoomInfo(room.roomCode))?.players.map(player => player.displayName)).toEqual(['小溪', '小雨']);
 });
 
+it('重新開始後仍可從找回進度入口接續本機紀錄，不必申請換裝置', async () => {
+  const [blueprint] = await backend.listBlueprints();
+  const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
+    allowLateJoin: false, allowSplitTeam: false });
+  const session = await backend.joinRoom({ roomCode: room.roomCode, displayName: '小溪' });
+  savePlayerSession(session);
+  await backend.updateRoomStatus(room.id, 'PLAYING');
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/?room=${room.roomCode}`] },
+    createElement(Routes, null,
+      createElement(Route, { path: '/', element: createElement(JoinPage) }),
+      createElement(Route, { path: '/play', element: '已進入遊戲' })))));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await press('重新開始');
+  await press('用房碼找回進度');
+  expect(container.text).toMatch(/小溪.*繼續遊戲/);
+  expect(disclosure('點自己的名字接續')).toBeUndefined();
+  await press('繼續遊戲');
+  expect(container.text).toContain('已進入遊戲');
+  expect(loadPlayerSession()?.playerId).toBe(session.playerId);
+});
+
 it('offers only the scanned room and leaves the latest player alone until continue is chosen', async () => {
   const [blueprint] = await backend.listBlueprints();
   const create = () => backend.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
@@ -954,6 +991,35 @@ it('includes first clear and hint deductions before and after reconnecting witho
   expect(container.text).not.toContain(blueprint.stages[1].routeRiddle);
   await press(blueprint.stages[1].title);
   expect(container.text).toContain(blueprint.stages[1].routeRiddle);
+});
+
+it('大廳開啟注音後，全螢幕按鈕的進入與退出標籤都能讀取注音', async () => {
+  const [blueprint] = await backend.listBlueprints();
+  const room = await backend.createRoom({ blueprintId: blueprint.id, playMode: 'SOLO', teamRule: 'PRESET_SELECT',
+    allowLateJoin: true, allowSplitTeam: false });
+  const session = await backend.joinRoom({ roomCode: room.roomCode, displayName: '小溪' });
+  savePlayerSession(session);
+  const sync = startOfflineGame(backend, session, vi.fn(), vi.fn());
+  await sync.refresh();
+  sync.stop();
+  const change = (element: Element | null) => {
+    Object.assign(document, { fullscreenElement: element });
+    document.dispatchEvent(new Event('fullscreenchange'));
+  };
+  vi.stubGlobal('FontFace', class { load = vi.fn().mockResolvedValue(undefined); });
+  Object.assign(document, { fonts: new Set(), fullscreenEnabled: true, exitFullscreen: () => change(null) });
+  Object.assign(document.documentElement, { requestFullscreen: () => change(document.documentElement) });
+  await act(async () => root.render(createElement(MemoryRouter, null,
+    createElement(ReadingProvider, { children: createElement(PlayPage) }))));
+  await fire('click', labelled('注音'));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(container.text).toContain('等待主持人開始');
+  for (const label of ['全螢幕', '退出全螢幕']) {
+    const button = container.find(labelled(label));
+    expect(button?.find(element => element.attributes.get('class') === 'reading')?.text).toBe(label);
+    await fire('click', labelled(label));
+  }
+  expect(container.find(labelled('全螢幕'))?.attributes.get('aria-pressed')).toBe('false');
 });
 
 it('explains the rules and roster, confirms leaving and keeps same-device resume available', async () => {
@@ -1601,21 +1667,26 @@ it('opens the missing field on its own stage from the publication checklist', as
   expect(container.find(element => element.id === 'question-content')?.value).toBe('');
 });
 
-it('remembers the selected AI tool across editor visits and honors the explicit check shortcut', async () => {
+it('在題目之後顯示本關道具，完整度檢查可直接跳回工坊', async () => {
   const host = await backend.signInHostWithEmail('', '');
   const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
-  const activeTool = () => container.find(labelled('AI 工具'))?.find(element => element.attributes.get('aria-pressed') === 'true')?.text;
   await openEditor(blueprint.id);
-  await exactButton('AI 助手');
+  await exactButton('題目');
   await act(async () => { await vi.dynamicImportSettled(); });
-  expect(activeTool()).toBe('欄位助手');
-  await exactButton('道具工坊');
-  await act(async () => root.render(null));
-  await openEditor(blueprint.id);
-  await exactButton('AI 助手');
-  expect(activeTool()).toBe('道具工坊');
+  expect(container.text).toMatch(/解謎題目內容.*道具工坊.*線索附件/s);
+  await press('AI 規劃新道具');
+  expect(container.find(labelled('道具工坊'))?.text).toContain('待上傳成品');
+  await press('新增關卡');
+  await exactButton('題目');
+  expect(container.find(labelled('道具工坊'))?.text).toContain('本關尚無道具');
   await fire('click', labelled('完整度檢查'));
-  expect(activeTool()).toBe('完整度檢查6');
+  expect(container.text).not.toContain('欄位助手');
+  expect(container.find(labelled('道具工坊'))).toBeUndefined();
+  await fire('click', labelled('第 1 關 · 有 1 張道具圖尚未上傳'));
+  expect(container.find(element => element.id === 'question-content')).toBeDefined();
+  expect(container.find(labelled('道具工坊'))?.text).toContain('待上傳成品');
+  await fire('click', labelled('儲存劇本'));
+  expect((await backend.getBlueprint(blueprint.id))?.props.map(prop => prop.stageId)).toEqual([blueprint.stages[0].id]);
 });
 
 it('omits self-confirmation station sheets while retaining numbering and the setup checklist', async () => {
@@ -1725,37 +1796,153 @@ it('confirms and restores a stage with its props and an answer without rolling b
   expect(container.text).toContain('劇本已儲存');
 });
 
-it('retries AI inline with the latest hand-written hint and discards only on explicit request', async () => {
+it('每個文字欄位都會在原頁直接改寫，空白時才生成，並儲存到正確欄位', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  await openEditor(blueprint.id);
+  expect(container.text).toContain('建議先設計關卡');
+  const fields = [
+    ['關卡', 'stage-title', '關卡名稱'], ['抵達', 'route-riddle', '前往目的地謎語'],
+    ['題目', 'question-content', '解謎題目內容'], ['過關', 'stage-explanation', '解答解析'],
+    ['過關', 'stage-story', '過關故事'], ['劇本', 'script-title', '劇本標題'], ['劇本', 'script-description', '劇本簡介'],
+  ];
+  const edited: Record<string, string> = {};
+  for (const [section, id, label] of fields) {
+    await exactButton(section);
+    const control = (element: TestElement) => element.id === id;
+    const assist = labelled(`AI 輔助：${label}`);
+    await fire('input', control, '  ');
+    expect(container.find(assist)?.text).toContain('AI 生成');
+    await fire('click', assist);
+    const generated = container.find(control)?.value ?? '';
+    expect(generated.trim()).not.toBe('');
+    if (section === '劇本') expect(generated).toContain(edited['stage-title']);
+    const original = `手寫的${label}`;
+    await fire('input', control, original);
+    expect(container.find(assist)?.text).toContain('AI 改寫');
+    await fire('click', assist);
+    edited[id] = container.find(control)?.value ?? '';
+    expect(edited[id]).toContain(original);
+    expect(edited[id]).not.toBe(original);
+    expect(container.text).not.toContain('套用此版本');
+  }
+  await fire('click', labelled('儲存劇本'));
+  const saved = await backend.getBlueprint(blueprint.id);
+  expect(saved?.title).toBe(edited['script-title']);
+  expect(saved?.description).toBe(edited['script-description']);
+  expect(saved?.stages[0]).toMatchObject({ title: edited['stage-title'], routeRiddle: edited['route-riddle'],
+    questionContent: edited['question-content'], explanation: edited['stage-explanation'], storyFragment: edited['stage-story'] });
+  await act(async () => root.render(null));
+  await openEditor(blueprint.id);
+  await exactButton('題目');
+  expect(container.find(element => element.id === 'question-content')?.value).toBe(edited['question-content']);
+});
+
+it('空回覆不清除原文，重試後直接使用第一份成稿', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  await openEditor(blueprint.id);
+  const metadata = { providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false };
+  vi.spyOn(backend, 'runFieldAssist')
+    .mockResolvedValueOnce({ ...metadata, suggestions: ['  '] })
+    .mockResolvedValueOnce({ ...metadata, suggestions: ['  夜訪鐘樓  ', '第二份'] });
+  const title = (element: TestElement) => element.id === 'script-title';
+  await fire('input', title, '鐘樓');
+  await fire('click', labelled('AI 輔助：劇本標題'));
+  expect(container.find(title)?.value).toBe('鐘樓');
+  await press('重試 AI 輔助');
+  expect(container.find(title)?.value).toBe('夜訪鐘樓');
+});
+
+it('暗號與可接受答案仍由作者選擇，不自動覆寫遊戲規則', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const draft = blankBlueprint(host.id);
+  draft.stages[0].arrivalMode = 'LOCATION_CODE';
+  draft.stages[0].arrivalCode = 'CAMPUS';
+  draft.stages[0].acceptedAnswers = ['1911'];
+  const blueprint = await backend.saveBlueprint(draft, 'insert');
+  await openEditor(blueprint.id);
+  await exactButton('抵達');
+  await press('AI 建議');
+  expect(container.find(labelled('地點暗號'))?.value).toBe('CAMPUS');
+  await exactButton('BELL');
+  expect(container.find(labelled('地點暗號'))?.value).toBe('BELL');
+  await exactButton('答案');
+  await press('AI 補全答案');
+  expect(container.find(labelled('移除答案 1911年'))).toBeUndefined();
+  await exactButton('加入可接受答案');
+  expect(container.find(labelled('移除答案 1911年'))).toBeDefined();
+  expect(container.find(labelled('移除答案 1911'))).toBeDefined();
+});
+
+it('三段提示可原地重試，重複執行不追加，單段改寫不影響其他段落', async () => {
   const host = await backend.signInHostWithEmail('', '');
   const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
   const assist = vi.spyOn(backend, 'runFieldAssist').mockRejectedValueOnce(new Error('暫時無法讀取主持人資料'));
   await openEditor(blueprint.id);
   await exactButton('提示');
-  await press('AI 切分三段提示');
-  await act(async () => { await vi.dynamicImportSettled(); });
+  await press('AI 生成三段提示');
   expect(container.text).toContain('暫時無法讀取主持人資料');
-  await exactButton('提示');
   await fire('input', labelled('提示 1 內容'), '人工提示');
-  await exactButton('AI 助手');
   await press('重試 AI 輔助');
   expect(assist.mock.calls[1][0].stage?.puzzleHints[0].content).toBe('人工提示');
-  const preview = container.find(labelled('即將加入的解題提示'));
-  expect(preview?.children.map(row => row.text)).toEqual([
-    expect.stringMatching(/先仔細檢查.*等待 0 秒 · 開啟扣 10 分/),
-    expect.stringMatching(/把找到的線索.*等待 30 秒 · 開啟扣 20 分/),
-    expect.stringMatching(/核對線索的順序.*等待 60 秒 · 開啟扣 30 分/),
-  ]);
-  expect(container.find(labelled('提示 2 內容'))).toBeUndefined();
-  await press('加入提示，保留手寫內容');
-  expect(container.find(labelled('提示 1 內容'))?.value).toBe('人工提示');
-  for (const [index, row] of (preview?.children ?? []).entries()) {
-    expect(row.text).toContain(container.find(labelled(`提示 ${index + 2} 內容`))?.value);
-  }
+  const contents = () => [1, 2, 3].map(index => container.find(labelled(`提示 ${index} 內容`))?.value);
+  expect(contents()[0]).toContain('人工提示');
+  expect(contents()[0]).not.toBe('人工提示');
+  expect(contents().every(content => content?.trim())).toBe(true);
+  await press('AI 改寫三段提示');
+  expect(container.find(labelled('提示 4 內容'))).toBeUndefined();
+  const before = contents();
+  await fire('change', labelled('編輯提示'), '1');
+  await fire('click', labelled('AI 輔助：提示 2 內容'));
+  expect(contents()[1]).not.toBe(before[1]);
+  expect(contents()[0]).toBe(before[0]);
+  expect(contents()[2]).toBe(before[2]);
   await exactButton('返回');
   await exactButton('不儲存');
   expect(container.text).toContain('回到劇本庫');
   expect(localStorage.getItem(draftKey(blueprint))).toBeNull();
   expect(await backend.getBlueprint(blueprint.id)).toEqual(blueprint);
+});
+
+it('改寫前三段只更新文字，保留圖片、等待時間、扣分及第四段', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const draft = blankBlueprint(host.id);
+  const hints = [0, 1, 2, 3].map(orderIndex => ({ id: `hint-${orderIndex}`, orderIndex,
+    title: `小標${orderIndex}`, content: `觀察${orderIndex}`, imageUrl: 'clue.png', unlockDelaySec: 15, penaltyPoints: 4 }));
+  draft.stages[0].puzzleHints = hints;
+  const blueprint = await backend.saveBlueprint(draft, 'insert');
+  await openEditor(blueprint.id);
+  await exactButton('提示');
+  await press('AI 改寫三段提示');
+  await fire('click', labelled('儲存劇本'));
+  const saved = (await backend.getBlueprint(blueprint.id))?.stages[0].puzzleHints;
+  expect(saved).toHaveLength(4);
+  for (const [index, { title, content, ...metadata }] of hints.slice(0, 3).entries()) {
+    expect(saved?.[index]).toMatchObject(metadata);
+    expect(saved?.[index].content).toContain(content);
+    expect(saved?.[index].content).not.toBe(content);
+    expect(saved?.[index].title).toContain(title);
+  }
+  expect(saved?.[3]).toEqual(hints[3]);
+});
+
+it('AI 回覆不能覆蓋同欄較新的手動輸入，其他欄位仍可獨立使用', async () => {
+  const host = await backend.signInHostWithEmail('', '');
+  const blueprint = await backend.saveBlueprint(blankBlueprint(host.id), 'insert');
+  await openEditor(blueprint.id);
+  let finish!: () => void;
+  vi.spyOn(backend, 'runFieldAssist').mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { finish = resolve; });
+    return { suggestions: ['較早的回覆'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false };
+  });
+  await fire('click', labelled('AI 輔助：劇本標題'));
+  await fire('input', element => element.id === 'script-title', '最新標題');
+  await fire('click', labelled('AI 輔助：劇本簡介'));
+  await act(async () => finish());
+  expect(container.find(element => element.id === 'script-title')?.value).toBe('最新標題');
+  expect(container.find(element => element.id === 'script-description')?.value).toBeTruthy();
+  expect(container.text).toContain('已保留你的編輯');
 });
 
 it('keeps edits made while a save is in flight and ignores AI suggestions from the previous stage', async () => {
@@ -1781,12 +1968,10 @@ it('keeps edits made while a save is in flight and ignores AI suggestions from t
     await new Promise<void>(resolve => { finishAssist = resolve; });
     return { suggestions: ['上一關的回覆'], providerLabel: '示範', fallbackPrompt: '', isFallbackCopyOnly: false };
   });
-  await exactButton('提示');
-  await press('AI 切分三段提示');
+  await fire('click', labelled('AI 輔助：關卡名稱'));
   await press('新增關卡');
   await act(async () => finishAssist());
-  await exactButton('AI 助手');
-  expect(container.text).not.toContain('上一關的回覆');
+  expect(container.find(element => element.id === 'stage-title')?.value).toBe('');
   await exactButton('抵達');
   await press('輸入地點暗號');
   expect(container.find(labelled('地點暗號'))?.value).toMatch(/^[A-Z2-9]{6}$/);
@@ -2682,6 +2867,25 @@ it('投影空班等候加入，沒有廣播時不留廣播列', async () => {
   expect(container.text).not.toMatch(/全員完賽|NaN|Infinity/);
 });
 
+it('投影廣播依發送時間退場，輪詢不重播舊訊息或延長時限', async () => {
+  const state = await backend.getHostConsoleState(SEED_ROOM_ID);
+  const message = { ...state.broadcasts[0], createdAt: new Date(Date.now() - 30_000).toISOString() };
+  const read = vi.spyOn(backend, 'getProjectorState').mockResolvedValue({ ...state, broadcasts: [message] });
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_CODE}`] },
+    createElement(Routes, null, createElement(Route, { path: '/:roomCode', element: createElement(ProjectorPage) })))));
+  const broadcast = () => container.find(labelled('全場廣播'))?.text;
+  expect(broadcast()).toBeUndefined();
+  read.mockResolvedValue({ ...state, broadcasts: [{ ...message, id: 'new', content: '集合', createdAt: new Date().toISOString() }] });
+  await advance(3000);
+  expect(broadcast()).toBe('集合');
+  await advance(26_999);
+  expect(broadcast()).toBe('集合');
+  await advance(1);
+  expect(broadcast()).toBeUndefined();
+  await advance(3000);
+  expect(broadcast()).toBeUndefined();
+});
+
 it('投影廣播每兩行換頁，輪詢不打斷輪播，換新訊息與轉向時回到第一頁', async () => {
   let measure!: (lines: number) => void;
   vi.stubGlobal('getComputedStyle', () => ({ lineHeight: '28px' }));
@@ -2694,7 +2898,7 @@ it('投影廣播每兩行換頁，輪詢不打斷輪播，換新訊息與轉向�
   });
   const state = await backend.getHostConsoleState(SEED_ROOM_ID);
   const content = '集合\n地點\n時間\n路線\n注意事項';
-  const message = { ...state.broadcasts[0], content };
+  const message = { ...state.broadcasts[0], content, createdAt: new Date().toISOString() };
   const read = vi.spyOn(backend, 'getProjectorState').mockResolvedValue({ ...state, broadcasts: [message] });
   await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [`/${SEED_ROOM_CODE}`] },
     createElement(Routes, null, createElement(Route, { path: '/:roomCode', element: createElement(ProjectorPage) })))));
@@ -2707,6 +2911,9 @@ it('投影廣播每兩行換頁，輪詢不打斷輪播，換新訊息與轉向�
   expect(broadcast()).toBe(`${content}3/3`);
   await advance(6000);
   expect(broadcast()).toBe(`${content}1/3`);
+  read.mockResolvedValue({ ...state, broadcasts: [{ ...message, id: 'repeat', createdAt: new Date().toISOString() }] });
+  await advance(3000);
+  act(() => measure(5));
   await advance(11000);
   act(() => measure(6));
   await advance(5000);
@@ -2715,9 +2922,16 @@ it('投影廣播每兩行換頁，輪詢不打斷輪播，換新訊息與轉向�
   expect(broadcast()).toBe(`${content}1/2`);
   await advance(6000);
   expect(broadcast()).toBe(`${content}2/2`);
-  read.mockResolvedValue({ ...state, broadcasts: [{ ...message, id: 'new', content: '集合' }] });
+  read.mockResolvedValue({ ...state, broadcasts: [{ ...message, id: 'new', content: '集合', createdAt: new Date().toISOString() }] });
   await advance(3000);
   act(() => measure(2));
   await advance(12000);
   expect(broadcast()).toBe('集合');
+  read.mockResolvedValue({ ...state, broadcasts: [{ ...message, id: 'long', createdAt: new Date().toISOString() }] });
+  await advance(3000);
+  act(() => measure(12));
+  await advance(30_000);
+  expect(broadcast()).toBe(`${content}6/6`);
+  await advance(6000);
+  expect(broadcast()).toBeUndefined();
 });

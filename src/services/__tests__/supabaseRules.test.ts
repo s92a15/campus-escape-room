@@ -160,6 +160,7 @@ it.each([
   ['routeRiddle', { suggestions: ['OK'], error: 'failed' }],
   ['acceptedAnswers', { suggestions: ['OK'], answersDraft: [''] }],
   ['puzzleHints', { suggestions: ['OK'] }],
+  ['puzzleHints', { suggestions: ['OK'], hintsDraft: [{ title: 'one', content: 'x', unlockDelaySec: 1, penaltyPoints: 0 }] }],
   ['puzzleHints', { suggestions: ['OK'], hintsDraft: [{ title: 'one', content: 'x', unlockDelaySec: 1, penaltyPoints: -1 }] }],
 ] as const)('rejects unusable %s responses: %j', async (field, data) => {
   client.functions.invoke.mockResolvedValueOnce({ data, error: null });
@@ -186,11 +187,39 @@ it('checks the latest stored blueprint before creating a room, even if the dashb
 });
 
 it('returns usable AI drafts with provider, prompt and application metadata', async () => {
-  const hintsDraft = [{ title: '觀察', content: '向北看', unlockDelaySec: 5, penaltyPoints: 0 }];
+  const hintsDraft = ['向北看', '找出星座', '連線'].map(content => ({ title: '觀察', content, unlockDelaySec: 5, penaltyPoints: 0 }));
   client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['提示'], hintsDraft, providerLabel: 'Gemini' }, error: null });
   const result = await remote.runFieldAssist({ field: 'puzzleHints', blueprint: createSeedBlueprint() });
   expect(result).toMatchObject({ hintsDraft, suggestions: ['提示'], providerLabel: 'Gemini', isFallbackCopyOnly: false });
   expect(result.fallbackPrompt).toContain('puzzleHints');
+});
+
+it.each(['scriptTitle', 'scriptDescription'] as const)('依已填關卡撰寫 %s，不夾帶整份劇本', async field => {
+  const blueprint = createSeedBlueprint();
+  const input = field === 'scriptTitle' ? blueprint.title : blueprint.description;
+  blueprint.stages.push(blankBlueprint('owner').stages[0]);
+  client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['成稿'] }, error: null });
+  await remote.runFieldAssist({ field, blueprint });
+  const { userPrompt, systemPrompt } = client.functions.invoke.mock.calls[0][1].body;
+  const payload = JSON.parse(userPrompt);
+  expect(systemPrompt).toContain('以原文為基礎改寫');
+  expect(payload.input).toBe(input);
+  expect(payload.stages.map((stage: { questionContent: string }) => stage.questionContent))
+    .toEqual(blueprint.stages.slice(0, -1).map(stage => stage.questionContent));
+  expect(Object.keys(payload.stages[0])).toEqual(['title', 'locationNote', 'routeRiddle', 'questionContent', 'storyFragment']);
+  expect(payload).not.toHaveProperty('blueprint');
+});
+
+it('只在指定段落空白時自行設計，並參考同關的其他提示', async () => {
+  const blueprint = createSeedBlueprint();
+  const stage = blueprint.stages[0];
+  stage.puzzleHints[1].content = '  \n';
+  client.functions.invoke.mockResolvedValueOnce({ data: { suggestions: ['成稿'] }, error: null });
+  await remote.runFieldAssist({ field: 'hintContent', hintIndex: 1, blueprint, stage });
+  const { userPrompt, systemPrompt } = client.functions.invoke.mock.calls[0][1].body;
+  expect(systemPrompt).toContain('原文空白');
+  expect(JSON.parse(userPrompt)).toMatchObject({ input: '', hintNumber: 2, stage: { questionContent: stage.questionContent } });
+  expect(userPrompt).toContain(stage.puzzleHints[0].content);
 });
 
 it.each(['PRESET_SELECT', 'PLAYER_CREATE', 'HOST_RANDOM'] as const)('creates only configured Supabase teams in %s', async teamRule => {

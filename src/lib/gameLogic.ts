@@ -1,5 +1,6 @@
 import type {
   AntiCheatConfig,
+  BroadcastMessage,
   CreateRoomParams,
   GameBlueprint,
   LeaderboardEntry,
@@ -161,6 +162,11 @@ export function computeRemainingSeconds(room: Pick<RoomSession, 'startedAt' | 'p
   if (!room.startedAt) return room.timeLimitSec;
   const elapsedSec = Math.floor(computeEffectiveElapsedMs(room, nowMs) / 1000);
   return Math.max(0, room.timeLimitSec - elapsedSec);
+}
+
+export function remainingBroadcastMs(message: BroadcastMessage, nowMs: number) {
+  const ageMs = nowMs - Date.parse(message.createdAt);
+  return Number.isFinite(ageMs) ? Math.max(0, 30_000 - Math.max(0, ageMs)) : 0;
 }
 
 export function formatDurationMs(ms: number): string {

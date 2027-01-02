@@ -278,9 +278,11 @@ try {
   await activate(page.locator('.journal-menu summary').first());
   await checkPendingRoute('BlueprintEditorPage', 'studio', () => click('編輯'));
   const tools = ['[aria-label="儲存劇本"]', '.editor-tabs button:last-child', '.skin-proof', '.skin-proof .zhuyin-button', '.preview-content', '.stage-index button'];
-  for (const [tab, field] of [['劇本', '.editor-fields input'], ['關卡', '#stage-title'], ['抵達', '#route-riddle'], ['題目', '#question-content'], ['答案', '[aria-label="題型"]'], ['提示', '[aria-label="提示 1 內容"]'], ['過關', '.editor-fields textarea'], ['AI 助手', '.copilot-tabs button']]) {
+  for (const [tab, field] of [['劇本', '.editor-fields input'], ['關卡', '#stage-title'], ['抵達', '#route-riddle'], ['題目', '#question-content'], ['答案', '[aria-label="題型"]'], ['提示', '[aria-label="提示 1 內容"]'], ['過關', '.editor-fields textarea'], ['AI 助手', '.copilot-body .btn-primary']]) {
     await activate(page.locator('.editor-tabs').getByRole('button', { name: tab, exact: true }));
-    await check(tab, [field, ...tools]);
+    if (tab === '題目') await ready('#stage-props .btn-primary');
+    await check(tab, [field, ...(['答案', 'AI 助手'].includes(tab) ? [] : ['.field-assist button']), ...tools]);
+    if (tab === '題目') await check('prop-workshop', ['#stage-props .btn-primary', ...tools]);
     if (tab === '劇本') {
       await activate(page.getByRole('switch', { name: '注音', checked: false }));
       await ready('.preview-content .reading');
@@ -307,23 +309,28 @@ try {
       await choose('0');
       assert.equal(await preview.innerText(), original);
       await choose(added);
-      await activate(page.locator('.hint-row:visible button'));
+      await activate(page.locator('.hint-row:visible [aria-label^="移除提示"]'));
     }
   }
   await click('完整度檢查');
   await check('checklist', ['.copilot-body .btn-primary', ...tools]);
+  await click('題目');
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.locator('.editor-fields').evaluate(frame => {
     frame.scrollTop = frame.scrollHeight;
     return frame.scrollTop > 0;
   }));
   await check('editor-scrolled', tools);
-  await click('題目');
+  await page.locator('.editor-fields').evaluate(frame => { frame.scrollTop = 0; });
   await enter('#question-content', '找出校園的鐘聲。');
+  await click('AI 輔助：解謎題目內容');
+  const rewritten = await page.inputValue('#question-content');
+  assert.notEqual(rewritten, '找出校園的鐘聲。');
+  assert.match(rewritten, /校園的鐘聲/);
   await click('答案');
   assert.match(await page.innerText('.preview-content'), /校園的鐘聲/);
   await click('題目');
-  assert.equal(await page.inputValue('#question-content'), '找出校園的鐘聲。');
+  assert.equal(await page.inputValue('#question-content'), rewritten);
   await click('返回');
   await click('不儲存');
   await activate(page.locator('.journal-menu summary').first());

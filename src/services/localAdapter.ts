@@ -18,6 +18,7 @@ import {
 } from '../lib/gameLogic';
 import { prepareNewBlueprint } from './importBlueprint';
 import { checkPublishable, publishIssues } from '../lib/blueprint';
+import { demoFieldDraft, fieldAssistPrompt } from './fieldAssist';
 import { playerDetails } from '../lib/joinForm';
 import { createSeedBlueprint, createSeedDemoRoom } from '../data/seedBlueprint';
 import type {
@@ -1177,79 +1178,12 @@ const local: BackendAdapter = {
 
   async runFieldAssist(req: AiFieldAssistRequest): Promise<AiFieldAssistResult> {
     const db = loadDb();
-    const { field, blueprint, stage, tone = 'standard' } = req;
-    const toneLabel = tone === 'easy' ? '簡單直白' : tone === 'hard' ? '進階推理' : '適中趣味';
-    const fallbackPrompt = [
-      `你是校園實境密室逃脫關卡設計師。`,
-      `劇本：${blueprint.title}｜主題：${THEMES[blueprint.themeId].name}｜對象：${blueprint.targetAudience}｜難度：${toneLabel}`,
-      stage ? `目前關卡：${stage.title}（地點：${stage.locationNote}｜標準答案：${stage.acceptedAnswers[0] ?? '未設定'}）` : '',
-      `任務：協助生成/優化「${field}」，請提供 3 個繁體中文候選方案。`,
-    ]
-      .filter(Boolean)
-      .join('\n');
-
+    const { systemPrompt, userPrompt } = fieldAssistPrompt(req);
     db.aiSettings.platformQuotaUsed = Math.min(db.aiSettings.platformQuotaLimit, db.aiSettings.platformQuotaUsed + 1);
     saveDb(db);
-
-    const providerLabel = db.aiSettings.useByok
-      ? `示範預覽（已設定 BYOK: ${db.aiSettings.provider}）`
-      : '本機智慧示範助手（連上 Supabase Edge Function 後改走真實 API）';
-
-    if (field === 'routeRiddle') {
-      const loc = stage?.locationNote || '指定教室門口';
-      return {
-        providerLabel,
-        fallbackPrompt,
-        isFallbackCopyOnly: false,
-        suggestions: [
-          `【韻文版】順著廊道仔細尋，答案靜靜待光臨。記下現場的小線索，${loc.slice(0, 4)}附近藏著門。`,
-          `【偵探版】根據遺失手帳的註記，下一位證人就在「${loc.slice(0, 2)}」周邊的醒目位置，仔細觀察牆面與標示牌。`,
-          `【簡潔版】跟著腳步尋找校園裡最具代表性的角落，當你看見與「${stage?.title || '本關'}」相符的景物時，就抵達目的地了。`,
-        ],
-      };
-    }
-    if (field === 'acceptedAnswers') {
-      const base = (stage?.acceptedAnswers[0] || '').trim();
-      const drafts = base ? [base, `${base}年`, `西元${base}`].filter((v, i, arr) => arr.indexOf(v) === i) : ['1928', '1928年'];
-      return {
-        providerLabel,
-        fallbackPrompt,
-        isFallbackCopyOnly: false,
-        suggestions: drafts,
-        answersDraft: drafts,
-      };
-    }
-    if (field === 'puzzleHints') {
-      return {
-        providerLabel,
-        fallbackPrompt,
-        isFallbackCopyOnly: false,
-        suggestions: ['已自動切分三段漸進式提示（不暴雷 → 提示方法 → 臨門一腳）'],
-        hintsDraft: [
-          { title: '提示 1 · 觀察方向', content: `先仔細檢查「${stage?.title || '現場'}」的邊角標記與顏色排列。`, unlockDelaySec: 0, penaltyPoints: 10 },
-          { title: '提示 2 · 解碼線索', content: '把找到的線索依照由左至右或由上至下的順序重新排列組合。', unlockDelaySec: 30, penaltyPoints: 20 },
-          { title: '提示 3 · 臨門一腳', content: stage?.acceptedAnswers.length
-            ? `將整理好的結果轉化為 ${computeAnswerSlotCount(stage.acceptedAnswers).slotCount} 個字元輸入下方答案格。`
-            : '核對線索的順序，再輸入整理好的答案。', unlockDelaySec: 60, penaltyPoints: 30 },
-        ],
-      };
-    }
-    if (field === 'locationCode') {
-      return {
-        providerLabel,
-        fallbackPrompt,
-        isFallbackCopyOnly: false,
-        suggestions: ['BELL', 'GATE', 'STAR', 'BOOK'],
-      };
-    }
     return {
-      providerLabel,
-      fallbackPrompt,
-      isFallbackCopyOnly: false,
-      suggestions: [
-        `結合「${blueprint.title}」的${THEMES[blueprint.themeId].name}氛圍，將原本的敘述改寫得更有臨場感，並引導玩家注意現場細節。`,
-        `【精簡版】${stage?.questionContent || blueprint.introContent}`,
-      ],
+      ...demoFieldDraft(req), providerLabel: '本機示範',
+      fallbackPrompt: [systemPrompt, userPrompt].join('\n'), isFallbackCopyOnly: false,
     };
   },
 

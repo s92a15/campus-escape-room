@@ -28,6 +28,7 @@ import { checkPublishable } from '../lib/blueprint';
 import { answerResult, offlineKit, parseLeaderboard, parsePlayerState, playerSession, stageActionResult } from '../lib/contracts';
 import { aiFailure, invalidResponse, parseSuggestions } from '../../supabase/functions/ai-copilot/contract';
 import { localAdapter } from './localAdapter';
+import { fieldAssistPrompt } from './fieldAssist';
 import { prepareNewBlueprint } from './importBlueprint';
 import * as z from 'zod/v4/mini';
 
@@ -596,11 +597,7 @@ export function createSupabaseAdapter(url: string, anonKey: string): BackendAdap
     },
 
     async runFieldAssist(req: AiFieldAssistRequest): Promise<AiFieldAssistResult> {
-      const userPrompt = JSON.stringify(req);
-      const draftFormat = req.field === 'puzzleHints'
-        ? '另附由淺入深的三段提示 hintsDraft 陣列，各項包含 title、content 字串及 unlockDelaySec、penaltyPoints 非負整數。'
-        : req.field === 'acceptedAnswers' ? '另附非空 answersDraft 字串陣列。' : '';
-      const systemPrompt = `只回傳 JSON 物件，suggestions 為非空的繁體中文建議字串陣列。${draftFormat}`;
+      const { userPrompt, systemPrompt } = fieldAssistPrompt(req);
       const { data, error } = await supabase.functions.invoke('ai-copilot', {
         body: { action: 'field_assist', field: req.field, userPrompt, systemPrompt },
       });

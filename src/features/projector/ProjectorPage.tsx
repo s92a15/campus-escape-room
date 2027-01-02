@@ -64,7 +64,7 @@ export function ProjectorPage() {
   return (
     <div className="projection">
       <GameBackdrop theme={room.blueprintSnapshot.themeId} />
-      {!ended && latest && <ProjectorBroadcast key={latest.id} content={latest.content} />}
+      {!ended && latest && <ProjectorBroadcast key={latest.id} message={latest} />}
       {error && <p role="alert">同步失敗，正在重試：{error}</p>}
       <header>
         {room.blueprintSnapshot.themeId !== 'campus' && <img className="projection-art" src={themeArt[room.blueprintSnapshot.themeId]} alt=""/>}

@@ -235,7 +235,7 @@ function JoinForm({ linkCode, restartRoom }: { linkCode?: string; restartRoom?: 
     controller.current?.abort();
     controller.current = new AbortController();
     const { signal } = controller.current;
-    const result = await lookupRoom(roomCode, signal, entry.kind === 'restart');
+    const result = await lookupRoom(roomCode, signal, !resume && entry.kind === 'restart');
     if (signal.aborted) return;
     if (result.kind === 'saved') {
       setEntry(result);
@@ -293,6 +293,7 @@ function JoinForm({ linkCode, restartRoom }: { linkCode?: string; restartRoom?: 
   const canJoin = !roomInfo || roomInfo.status === 'WAITING' || (roomInfo.allowLateJoin && !['ENDED', 'ARCHIVED'].includes(roomInfo.status));
   const joining = canJoin && !showPlayers;
   const showForm = !waiting && (entry.kind === 'join' || entry.kind === 'restart');
+  const nameAlert = nameError && <p className="entry-error" role="alert" id="name-error"><Reading>{nameError}</Reading></p>;
   const teamRequired = joining && roomInfo?.playMode === 'TEAM' && roomInfo.teamRule !== 'HOST_RANDOM';
   useEffect(() => {
     if (teamRequired) teamPrompt.current?.focus({ preventScroll: true });
@@ -372,6 +373,7 @@ function JoinForm({ linkCode, restartRoom }: { linkCode?: string; restartRoom?: 
               {roomError && <p className="entry-error" role="alert" id="room-error"><Reading>{roomError}</Reading></p>}
             </div>
 
+            {showPlayers && nameAlert}
             {showPlayers && !!roomInfo?.players.length && (
               <details id="resume-list" className="returning-players" open>
                 <summary><Users size={18}/><Reading>點自己的名字接續</Reading><ChevronDown size={18}/></summary>
@@ -390,7 +392,7 @@ function JoinForm({ linkCode, restartRoom }: { linkCode?: string; restartRoom?: 
             {joining && <>
             <div className="join-field">
               <label htmlFor="player-name">
-                <UserRound size={17}/><Reading>冒險暱稱</Reading> <small><Reading>必填</Reading></small>
+                <UserRound size={17}/><Reading>冒險暱稱</Reading> <small><Reading>接續免填</Reading></small>
                 <span id="name-count" className="entry-hint ml-auto"><Reading>{Array.from(displayName).length} / {playerNameLimit} 字</Reading></span>
               </label>
               <input
@@ -403,7 +405,7 @@ function JoinForm({ linkCode, restartRoom }: { linkCode?: string; restartRoom?: 
                 aria-invalid={!!nameError}
                 aria-describedby={nameError ? 'name-error name-count' : 'name-count'}
               />
-              {nameError && <p className="entry-error" role="alert" id="name-error"><Reading>{nameError}</Reading></p>}
+              {nameAlert}
             </div>
 
             {teamRequired && (

@@ -7,7 +7,7 @@ const hint = z.object({ title: text, content: text, unlockDelaySec: count, penal
 const suggestions = z.object({
   suggestions: texts,
   answersDraft: z.optional(texts),
-  hintsDraft: z.optional(z.array(hint).check(z.minLength(1))),
+  hintsDraft: z.optional(z.array(hint).check(z.length(3))),
   note: z.optional(text),
   providerLabel: z.optional(text),
   fallbackPrompt: z.optional(text),
