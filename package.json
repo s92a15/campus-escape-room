@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "screenshots": "npm run build && node scripts/capture-screenshots.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "bench:player": "vite-node scripts/bench-player-state.mjs",
