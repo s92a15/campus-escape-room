@@ -24,3 +24,7 @@ This account's sessions are limited to about 100 rounds (calls), 100 assistant t
 ## 協作方式（Chang 2027-01-01 定）
 - Muse 提出改動或設計要求時，不要無腦照做。先思考、分析、規劃；若有更好的方法、或任何值得討論的地方，先提出來與 Muse 討論，取得共識後再動工。
 - 一般討論與最佳方案由 Muse 與 GPT 自行決定，不必逐項向 Chang 匯報；只有較大的變化（方向、架構、體驗大幅改變）才由 Muse 向 Chang 說明。
+
+## 部署注意（2027-01-02 事故後加）
+- 正式站建置必須帶 `VITE_SUPABASE_URL` 與 `VITE_SUPABASE_ANON_KEY`（放 `.env.local`，gitignore 不進版控，或環境變數）。缺了前端會變本機示範模式：AI 不呼叫模型、產出本機模板。`scripts/deploy-pages.sh` 已加防呆，缺設定或 bundle 驗證不過會中止部署，不要繞過。
+- 部署後驗證正式站 bundle 同時含 Supabase 設定與逐字版預設提示詞關鍵段落（「嚴格錨定（防腦補與幽靈道具）」「雙區強制複用」），不能只看部署成功訊息。
